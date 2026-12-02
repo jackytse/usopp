@@ -108,27 +108,44 @@ install_node_22() {
     fi
   fi
 
-  # 2) 目录页解析真实文件名，不写死版本号（写死版本号容易 404）
+  # 2) 目录页解析真实文件名，不写死版本号（写死版本号容易 404）。
+  #    国内自建节点访问 nodejs.org 可能极慢甚至卡死——给每次 curl 加
+  #    --connect-timeout / --max-time 硬上限，并准备 npmmirror 镜像回退：
+  #    官方源任一环节失败就用镜像重来，避免流水线被单个源拖到超时。
+  local -a NODE_MIRRORS=(
+    "https://nodejs.org/dist"
+    "https://npmmirror.com/mirrors/node"
+  )
+  local base listing="" name=""
   start_keepalive "Node.js 22 LTS 目录页读取 / 下载"
-  listing="$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://nodejs.org/dist/latest-v22.x/)" || {
-    stop_keepalive
-    fail "无法读取 Node.js 22 LTS 目录页" "请检查 https://nodejs.org/dist/latest-v22.x/ 是否可访问"
-  }
-  name="$(printf '%s\n' "$listing" | grep -oE "node-v[0-9]+\.[0-9]+\.[0-9]+-darwin-${os_arch}\.tar\.gz" | sort -V -u | tail -1 || true)"
+  for base in "${NODE_MIRRORS[@]}"; do
+    echo "尝试 Node 源: $base"
+    if listing="$(curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 --retry-all-errors --retry-delay 2 "$base/latest-v22.x/")"; then
+      name="$(printf '%s\n' "$listing" | grep -oE "node-v[0-9]+\.[0-9]+\.[0-9]+-darwin-${os_arch}\.tar\.gz" | sort -V -u | tail -1 || true)"
+      [ -n "$name" ] && break
+    fi
+  done
   if [ -z "$name" ]; then
     stop_keepalive
-    fail "无法解析 Node.js 22 LTS 安装包文件名" "目录页首 200 字符: $(printf '%s' "$listing" | head -c 200)"
+    fail "无法解析 Node.js 22 LTS 安装包文件名" "官方源与 npmmirror 均不可用，请检查网络"
   fi
+  echo "选定: $name（源: $base）"
 
   # 3) 下载 + 解压；解压过的版本直接复用，不重复下载
   archive="$node_home/$name"
   node_dir="$node_home/${name%.tar.gz}"
   if [ ! -x "$node_dir/bin/node" ]; then
-    echo "下载: https://nodejs.org/dist/latest-v22.x/$name"
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$archive" "https://nodejs.org/dist/latest-v22.x/$name" || {
+    local downloaded=0
+    for base in "${NODE_MIRRORS[@]}"; do
+      echo "下载: $base/latest-v22.x/$name"
+      if curl -fsSL --connect-timeout 10 --max-time 300 --retry 2 --retry-all-errors --retry-delay 2 -o "$archive" "$base/latest-v22.x/$name"; then
+        downloaded=1 && break
+      fi
+    done
+    if [ "$downloaded" -ne 1 ]; then
       stop_keepalive
-      fail "下载 Node.js 22 LTS 失败" "请检查网络，或手动下载到 $archive"
-    }
+      fail "下载 Node.js 22 LTS 失败" "官方源与 npmmirror 均下载失败，请检查网络"
+    fi
     echo "解压到 $node_home"
     tar -xzf "$archive" -C "$node_home" || {
       stop_keepalive
@@ -172,15 +189,47 @@ fi
 echo "pnpm: $(pnpm -v)"
 
 # ---------- 3. Rust 工具链 ----------
-# 构建机没装 rust 时自动补装 rustup（官方脚本，最小化交互）。
-# 两个关键点：
-#   --profile minimal 只装 rustc/cargo/rust-std，比 default 少下文档、
-#     clippy 等一堆组件，构建机不需要它们；
-#   keepalive 循环定期输出一行日志——CNB 的「无输出超时」是 10 分钟，
-#     rustup 静默下载大组件时极易被误杀（实测 9.8 分钟被掐），
-#     心跳输出可保持流水线认为任务活跃。
-if ! command -v cargo >/dev/null; then
+# 关键点：
+#   (1) 先显式前置 ~/.cargo/bin —— 构建机可能已装 rustup，只是 PATH 没带，
+#       旧逻辑用 `command -v cargo` 判断会误判为"没装"而跑全量 rustup-init；
+#   (2) 已有 rustup 时走 toolchain 更新/重装路径，不要跑 rustup-init 全量重装：
+#       CNB 自建 Mac 节点残留半损坏的 stable toolchain 时，全量重装会卡在
+#       "could not rename ... Directory not empty / librustc-stable_rt.asan.dylib
+#       detected conflict" 十分钟后失败（实测）；
+#   (3) clean 临时目录 ~/.rustup/tmp 后再装，避免 rename 冲突；
+#   (4) --profile minimal 只装 rustc/cargo/rust-std，不下载 docs/clippy；
+#   (5) keepalive 定期输出——CNB「无输出超时」10 分钟，rustup 静默下载会被误杀。
+export PATH="$HOME/.cargo/bin:$PATH"
+hash -r 2>/dev/null || true
+
+if [ -d "$HOME/.rustup/tmp" ]; then
+  rm -rf "$HOME/.rustup/tmp"/* 2>/dev/null || true
+fi
+
+rust_ready() {
+  command -v cargo >/dev/null 2>&1 && cargo --version >/dev/null 2>&1 \
+    && command -v rustc >/dev/null 2>&1 && rustc --version >/dev/null 2>&1
+}
+
+if rust_ready; then
+  echo "Rust 工具链已就绪: $(cargo --version) / $(rustc --version)"
+elif command -v rustup >/dev/null 2>&1; then
+  # 已有 rustup 但工具链不可用：卸载损坏的 stable 再最小重装，避免文件冲突
+  echo "已有 rustup 但工具链不可用，重装 stable（minimal profile）..."
+  start_keepalive "rustup toolchain 重装"
+  rustup toolchain uninstall stable 2>/dev/null || true
+  rm -rf "$HOME/.rustup/tmp"/* 2>/dev/null || true
+  if rustup toolchain install stable --profile minimal --component rust-std; then
+    rustup default stable >/dev/null 2>&1 || true
+  else
+    stop_keepalive
+    fail "rustup toolchain 重装失败" "请检查网络，或手动执行 rustup toolchain install stable --profile minimal"
+  fi
+  stop_keepalive
+else
+  # 完全没有 rustup：首次安装（此时清理残留的半损坏配置）
   echo "cargo 未安装，安装 rustup（minimal profile）..."
+  [ -f "$HOME/.rustup/settings.toml" ] && rm -rf "$HOME/.rustup" 2>/dev/null || true
   start_keepalive "rustup 安装"
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     | sh -s -- -y --profile minimal --default-toolchain stable
@@ -188,6 +237,10 @@ if ! command -v cargo >/dev/null; then
   stop_keepalive
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
+hash -r 2>/dev/null || true
+if ! rust_ready; then
+  fail "Rust 工具链安装后仍不可用" "请检查 ~/.cargo/bin 是否在 PATH，或手动安装 rustup"
+fi
 echo "cargo: $(cargo --version)"
 echo "rustc: $(rustc --version)"
 
