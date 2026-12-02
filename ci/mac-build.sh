@@ -31,6 +31,21 @@
 #   6. 输出体积 + sha256 指纹留档。
 set -euo pipefail
 
+# mac-setup.sh 会把符合要求的 Node 22 装到 ~/.cache/nodejs/current，并在
+# profile 里写 PATH。但 CNB 自建 runner 的 stage 之间是新 shell，未必读取
+# profile——这里显式前置 current/bin，确保本阶段用的仍是合格 Node，
+# 而不是系统自带的 v20（vite-plus / Vite 8 要求 >=22.12.0）。
+if [ -x "$HOME/.cache/nodejs/current/bin/node" ]; then
+  export PATH="$HOME/.cache/nodejs/current/bin:$PATH"
+fi
+echo "node: $(node -v 2>/dev/null || echo 'not found')"
+NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+NODE_MINOR="$(node -p 'process.versions.node.split(".")[1]' 2>/dev/null || echo 0)"
+if [ "$NODE_MAJOR" -lt 22 ] || { [ "$NODE_MAJOR" -eq 22 ] && [ "$NODE_MINOR" -lt 12 ]; }; then
+  echo "✗ Node $(node -v) 低于 usopp 要求的 >=22.12.0，请检查 ci/mac-setup.sh 是否成功补装" >&2
+  exit 1
+fi
+
 export PATH="$HOME/.cargo/bin:$PATH"
 
 # 自建 Mac 节点的 HOME 持久：把 release 编译产物放在 HOME 下的固定目录，
