@@ -1,0 +1,36 @@
+[package]
+name = "usopp"
+version = "0.1.0"
+description = "TCP/UDP 数据中转工具"
+authors = ["usopp"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "usopp_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "usopp"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-fs = "2"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+chrono = "0.4"
+uuid = { version = "1", features = ["v4"] }
+futures = "0.3"
+# 应用自动更新：检测/下载走自定义命令，插件本体在 lib.rs 注册
+tauri-plugin-updater = "2"
+# 更新安装完成后的重启（前端 relaunch）
+tauri-plugin-process = "2"
+# updater_builder().endpoints() 需要 url::Url（IntoUrl）
+url = "2"

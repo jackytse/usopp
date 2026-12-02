@@ -1,0 +1,12 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+docs/
+pnpm-lock.yaml
+# Nuxt UI Vite 插件在 dev/build 时自动生成，格式由插件控制，不能人工格式化
+auto-imports.d.ts
+components.d.ts
+
+# WorkBuddy 工具生成的记忆/元数据文件，非项目源码
+.workbuddy/

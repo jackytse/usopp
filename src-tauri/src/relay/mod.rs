@@ -1,0 +1,183 @@
+//! 转发模块：事件出口、共享上下文与 TCP/UDP/任务实现。
+
+pub mod forward;
+pub mod instance;
+pub mod manager;
+pub mod tcp;
+pub mod udp;
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use tauri::{AppHandle, Emitter};
+
+use crate::error::RelayError;
+use crate::models::events::{
+    InstanceStatus, RelayDataEvent, RelayErrorEvent, TimeoutEvent, EVENT_DATA, EVENT_ERROR,
+    EVENT_STATUS, EVENT_TIMEOUT,
+};
+
+pub use forward::ForwardTask;
+pub use instance::RelayInstance;
+pub use manager::RelayManager;
+pub use tcp::TcpRelay;
+pub use udp::UdpRelay;
+
+use crate::models::config::RelayMode;
+
+/// 数据事件批量窗口：32ms / 每批最多 200 条，避免高频 IPC 淹没 WebView。
+pub const DATA_BATCH_WINDOW_MS: u64 = 32;
+pub const DATA_BATCH_SIZE: usize = 200;
+
+/// 事件出口：Tauri 模式下向 WebView emit；测试模式为空实现。
+#[derive(Clone)]
+pub struct EventSink {
+    app: Option<AppHandle>,
+    pending: Arc<Mutex<Vec<RelayDataEvent>>>,
+}
+
+/// 架构文档中的 TauriEventSink 即绑定 AppHandle 的 EventSink。
+pub type TauriEventSink = EventSink;
+
+impl EventSink {
+    pub fn new(app: AppHandle) -> Self {
+        let sink = Self {
+            app: Some(app),
+            pending: Arc::new(Mutex::new(Vec::new())),
+        };
+        let flusher = sink.clone();
+        // 本方法在 Tauri setup 回调中调用，该上下文没有 Tokio 1.x reactor。
+        // 裸 tokio::spawn 会 panic（there is no reactor running），必须改用
+        // Tauri 自带的 async runtime（底层为 Tokio），与 lib.rs 中的轮询任务一致。
+        tauri::async_runtime::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_millis(DATA_BATCH_WINDOW_MS));
+            loop {
+                ticker.tick().await;
+                flusher.flush_data();
+            }
+        });
+        sink
+    }
+
+    /// 无窗口的纯逻辑测试使用。
+    pub fn null() -> Self {
+        Self {
+            app: None,
+            pending: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    pub fn emit_data(&self, event: RelayDataEvent) {
+        let batch: Vec<RelayDataEvent> = {
+            let mut pending = lock_mutex(&self.pending);
+            pending.push(event);
+            if pending.len() >= DATA_BATCH_SIZE {
+                pending.drain(..).collect()
+            } else {
+                Vec::new()
+            }
+        };
+        if !batch.is_empty() {
+            self.emit_batch(batch);
+        }
+    }
+
+    /// 由 32ms 定时器调用，把窗口内积累的事件一次性推送。
+    pub fn flush_data(&self) {
+        let batch: Vec<RelayDataEvent> = lock_mutex(&self.pending).drain(..).collect();
+        if !batch.is_empty() {
+            self.emit_batch(batch);
+        }
+    }
+
+    fn emit_batch(&self, batch: Vec<RelayDataEvent>) {
+        if let Some(app) = &self.app {
+            let _ = app.emit(EVENT_DATA, batch);
+        }
+    }
+
+    pub fn emit_status(&self, status: InstanceStatus) {
+        if let Some(app) = &self.app {
+            let _ = app.emit(EVENT_STATUS, status);
+        }
+    }
+
+    pub fn emit_error(&self, error: RelayErrorEvent) {
+        if let Some(app) = &self.app {
+            let _ = app.emit(EVENT_ERROR, error);
+        }
+    }
+
+    pub fn emit_timeout(&self, event: TimeoutEvent) {
+        if let Some(app) = &self.app {
+            let _ = app.emit(EVENT_TIMEOUT, event);
+        }
+    }
+}
+
+/// 所有转发组件共享的上下文。
+#[derive(Clone)]
+pub struct RelayContext {
+    pub instance_id: String,
+    pub sink: EventSink,
+    pub status: Arc<Mutex<InstanceStatus>>,
+    pub forward_flag: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// 中毒的 Mutex 视为可恢复：取内部值继续运行，避免单个任务 panic 拖垮应用。
+pub(crate) fn lock_mutex<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// 超限提示 1 秒去重，避免高频报文刷屏。
+pub fn should_emit_limit_alert(last: &mut Option<Instant>, now: Instant) -> bool {
+    if let Some(previous) = *last {
+        if now.duration_since(previous) < Duration::from_secs(1) {
+            return false;
+        }
+    }
+    *last = Some(now);
+    true
+}
+
+/// 去掉常见的 URL 前缀，得到可用于 DNS 解析的 host。
+pub fn normalize_host(input: &str) -> String {
+    let trimmed = input.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    without_scheme
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+/// 解析平台/终端地址；支持 IP 与域名。
+pub async fn resolve_socket_addr(
+    host: &str,
+    port: u16,
+    instance_id: &str,
+) -> Result<SocketAddr, RelayError> {
+    let normalized = normalize_host(host);
+    if normalized.is_empty() || port == 0 {
+        return Err(RelayError::invalid_param(
+            instance_id,
+            "IP/域名与端口不能为空",
+        ));
+    }
+    let mut addresses = tokio::net::lookup_host((normalized.as_str(), port))
+        .await
+        .map_err(|err| RelayError::connect_failed(instance_id, &err.to_string()))?;
+    addresses
+        .next()
+        .ok_or_else(|| RelayError::connect_failed(instance_id, "地址解析结果为空"))
+}
+
+/// 实例运行所需的协议（新建实例时由标签决定）。
+pub fn default_mode() -> RelayMode {
+    RelayMode::Tcp
+}

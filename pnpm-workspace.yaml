@@ -1,0 +1,8 @@
+# pnpm 12 将包覆盖设置从 package.json 移动到 pnpm-workspace.yaml。
+# Vite+ 1.8.0 内置 Vite 8（@voidzero-dev/vite-plus-core），将 vite 别名到同一份实现，
+# 避免 vite.config.ts 与 vp 内置 Vite 出现两份实例。
+packages:
+  - "."
+
+overrides:
+  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001

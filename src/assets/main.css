@@ -1,0 +1,69 @@
+@import "tailwindcss";
+@import "@nuxt/ui";
+
+:root {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #0f172a;
+  background: #f8fafc;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+.usopp-panel {
+  @apply rounded-md border border-slate-200 bg-white px-3 py-2 shadow-sm;
+}
+
+.usopp-label {
+  @apply text-xs font-medium text-slate-600;
+}
+
+.usopp-field {
+  @apply w-full rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-800 outline-none focus:border-blue-500;
+}
+
+.usopp-btn {
+  @apply rounded border border-slate-300 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+.usopp-group {
+  @apply rounded border border-slate-300 bg-slate-50/70 p-2;
+}
+
+.usopp-group-title {
+  @apply mb-2 text-xs font-semibold text-slate-700;
+}
+
+.usopp-data {
+  @apply h-full w-full overflow-auto whitespace-pre-wrap break-all bg-slate-950 p-2 font-mono text-xs leading-5 text-slate-100;
+}
+
+.usopp-data-hex {
+  color: #93c5fd;
+}
+
+.usopp-data-direction {
+  color: #f87171;
+}
+
+.status-dot {
+  @apply inline-block h-2.5 w-2.5 rounded-full align-middle;
+}
+
+.status-dot--idle {
+  background: #ef4444;
+}
+
+.status-dot--running {
+  background: #22c55e;
+}
+
+.status-dot--warning {
+  background: #eab308;
+}

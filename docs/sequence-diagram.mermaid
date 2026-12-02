@@ -1,0 +1,146 @@
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant UI as 前端界面(App/TabBar/DataViewer)
+    participant PS as Pinia Store(AppState)
+    participant API as Tauri API(invoke/listen)
+    participant CMD as Tauri Commands(Rust)
+    participant SI as single-instance 插件
+    participant MGR as RelayManager
+    participant ST as Store(usopp-config.txt)
+    participant TR as TcpRelay / ForwardTask
+    participant UR as UdpRelay
+
+    Note over U,UR: ===== 场景一：应用启动 → 单实例校验(单窗口/不限进程) → 恢复配置 → 创建标签 =====
+    U->>UI: 双击启动应用（第二个应用实例）
+    UI->>API: 启动 Tauri App
+    API->>SI: single_instance::init 注册
+    SI-->>API: 检测到已有应用 → 聚焦已有窗口，不新开应用(单窗口)
+    Note right of SI: 首个应用继续(Tauri 默认多进程模型不限进程数)
+    API->>CMD: load_config()
+    CMD->>MGR: loadConfig()
+    MGR->>ST: 读取 usopp-config.txt(JSON 内容)
+    ST-->>MGR: PersistedConfig(tabs, activeTabId, global, sendHistory)
+    MGR-->>CMD: PersistedConfig
+    CMD-->>API: {code:0, data:config}
+    API-->>PS: hydrate(tabs, activeTabId, global, sendHistory)
+    PS->>UI: 渲染标签栏与配置区
+    alt 无历史配置
+        U->>UI: 点击「新建标签」
+        UI->>PS: addTab(TCP)
+        PS->>API: invoke create_instance(tabId, mode)
+        API->>CMD: create_instance
+        CMD->>MGR: createInstance(tabMeta)
+        MGR-->>CMD: instanceId
+        CMD-->>PS: {code:0, data:instanceId}
+    end
+
+    Note over U,UR: ===== 场景二：启动 TCP 转发 → 连接平台 + 监听终端 → 双向转发 → 推送数据 =====
+    U->>UI: 填写平台 IP/端口、本地监听端口
+    U->>UI: 点击「启动实例」(或连接服务器 + 开始监听)
+    UI->>PS: startTcp(tabId, cfg)
+    PS->>API: invoke tcp_connect + tcp_listen
+    API->>CMD: tcp_connect / tcp_listen
+    CMD->>MGR: startTcp(instanceId, cfg)
+    par 连接平台
+        MGR->>TR: connectPlatform(cfg.platformIp, port)
+        TR-->>MGR: 平台连接成功
+    and 监听终端
+        MGR->>TR: listenTerminal(cfg.localListenPort)
+        TR-->>MGR: 监听已建立(端口占用则回 PORT_IN_USE)
+    end
+    MGR->>TR: spawnBidirectional(平台流 ↔ 终端流)
+    MGR->>API: emit relay://status {instanceId, CONNECTED/LISTENING}
+    API-->>PS: listen relay://status → updateStatus
+    PS->>UI: 状态灯变绿 + 状态栏文字同步
+
+    loop 双向透传（收到任一链路数据）
+        TR->>TR: recv(平台/终端) → bytes
+        TR->>API: emit relay://data {instanceId, direction, ts, bytes}
+        API-->>PS: listen relay://data → appendData(按 instanceId 过滤)
+        PS->>UI: 追加渲染(节流/环形缓冲)
+        alt forwardFlag = true
+            TR->>TR: send(对端链路) 透传
+        else forwardFlag = false
+            Note right of TR: 仅本地显示，不转发（R-04 即时生效）
+        end
+    end
+    opt 连接态异常（平台/终端连接失败、断开、未连接，持续超过 set_timeout 阈值）
+        MGR->>TR: RelayInstance.evaluateConnectionState()
+        TR->>API: emit relay://timeout {instanceId, target, state, message}
+        API-->>PS: listen → 状态灯黄 + 状态栏提示(R-14)
+        Note right of PS: 不按收包间隔计时；连接恢复后由新 status 清除黄灯
+    end
+
+    Note over U,UR: ===== 场景三：手动发送（平台 / 终端）=====
+    U->>UI: 勾选「发送至平台」填写内容点击「发送1」
+    UI->>PS: sendToPlatform(tabId, text) → 记入 sendHistory(target=platform)
+    PS->>API: invoke send_to_platform(instanceId, bytes)
+    API->>CMD: send_to_platform
+    CMD->>MGR: sendToPlatform(instanceId, bytes)
+    alt 平台未连接或未勾选
+        MGR-->>CMD: Err(NOT_CONNECTED)
+        CMD-->>API: {code:4xxx, message:"平台未连接"}
+        API-->>PS: toast 提示，不发送
+    else 已连接
+        MGR->>TR: send(平台流, bytes)
+        TR-->>MGR: 写入完成(方向 LR)
+        MGR->>API: emit relay://data {direction: LR, ...}
+        MGR-->>CMD: Ok
+        CMD-->>API: {code:0, data:null}
+    end
+    Note right of UI: 「发送至终端」(发送2)= 用户填写的具体报文内容，发往 terminalIp:terminalPort；无终端回 NO_TERMINAL；方向 RR
+
+    Note over U,UR: ===== 场景四：UDP 启停与转发（终端地址 = 转发目标）=====
+    U->>UI: 切到 UDP 模式，填写平台/本地端口/终端地址，点击「开启UDP」
+    UI->>PS: startUdp(tabId, cfg)
+    PS->>API: invoke udp_start(instanceId, cfg)
+    API->>CMD: udp_start
+    CMD->>MGR: startUdp(instanceId, cfg)
+    MGR->>UR: start(cfg) 绑定本地端口 + 解析 terminalIp:terminalPort 为转发目标
+    UR-->>MGR: UDP socket ready
+    MGR->>UR: spawnBidirectional(本地 socket ↔ 终端地址 terminalIp:terminalPort)
+    MGR->>API: emit relay://status {instanceId, RUNNING}
+    loop UDP 收发
+        UR->>UR: recv_from(bytes, peer)
+        UR->>API: emit relay://data {direction, ts, bytes}
+        alt forwardFlag = true 且 len ≤ recvCharLimit
+            UR->>UR: send_to(终端地址, bytes) 完整转发
+        else len > recvCharLimit
+            UR->>API: emit relay://error {code:4007, message:"报文 N 字节超过上限 M"}
+            API-->>PS: toast + 状态栏/数据区标记（不截断、不丢弃）
+        end
+    end
+    U->>UI: 点击「关闭UDP」
+    UI->>PS: stopUdp(tabId)
+    PS->>API: invoke udp_stop(instanceId)
+    API->>CMD: udp_stop
+    CMD->>MGR: stopUdp(instanceId)
+    MGR->>UR: abort 任务 + 释放本地端口
+    MGR->>API: emit relay://status {IDLE, "UDP关闭."}
+    API-->>PS: updateStatus → 状态栏显示「UDP关闭.」
+
+    Note over U,UR: ===== 场景五：关闭标签 / 退出 → 释放资源 =====
+    U->>UI: 关闭某标签 / 退出应用
+    UI->>PS: removeTab(tabId) / shutdown
+    PS->>API: invoke dispose_instance(instanceId) / shutdown_all
+    API->>CMD: dispose_instance / shutdown_all
+    CMD->>MGR: disposeInstance / shutdownAll
+    MGR->>TR: abort ForwardTask + 断开 socket
+    MGR->>UR: abort + 释放端口
+    MGR-->>CMD: Ok(资源已释放)
+    CMD-->>API: {code:0, data:null}
+    PS->>UI: 移除标签视图
+
+    Note over U,UR: ===== 场景六：保存参数 / 导出日志 =====
+    U->>UI: 点击「保存参数设置」
+    UI->>PS: saveConfig()
+    PS->>API: invoke save_config(PersistedConfig 快照: 标签结构+复选框状态+发送历史)
+    API->>CMD: save_config
+    CMD->>MGR: saveConfig(cfg)
+    MGR->>ST: 写 usopp-config.txt.tmp → rename 原子替换(JSON 内容)
+    ST-->>MGR: 写入成功
+    MGR-->>CMD: Ok
+    U->>UI: 点击「保存显示区」
+    UI->>API: invoke plugin:fs writeTextFile(路径, 格式化日志)
+    API-->>UI: 写入成功 toast

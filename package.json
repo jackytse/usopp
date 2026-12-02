@@ -1,0 +1,40 @@
+{
+  "name": "usopp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TCP/UDP 数据中转工具 - Tauri v2 + Vue 3 + Vite+ + Nuxt UI",
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "check": "vp check",
+    "test": "vp test --run",
+    "tauri": "node scripts/tauri.js"
+  },
+  "dependencies": {
+    "@nuxt/ui": "^4.0.0",
+    "@tauri-apps/api": "^2.9.0",
+    "@tauri-apps/plugin-fs": "^2.6.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
+    "pinia": "^3.0.0",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@iconify-json/lucide": "^1.2.0",
+    "@tailwindcss/vite": "^4.1.0",
+    "@tauri-apps/cli": "^2.9.0",
+    "@types/node": "^22.15.0",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "~5.9.3",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+    "vite-plus": "^1.8.0",
+    "vitest": "5.1.1",
+    "vue-tsc": "^3.0.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

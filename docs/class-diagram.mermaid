@@ -1,0 +1,271 @@
+classDiagram
+    direction LR
+
+    %% ============ 枚举 ============
+    class RelayMode {
+        <<enumeration>>
+        TCP
+        UDP
+    }
+
+    class ConnState {
+        <<enumeration>>
+        IDLE
+        CONNECTING
+        CONNECTED
+        LISTENING
+        RUNNING
+        ERROR
+        TIMEOUT
+    }
+
+    class Direction {
+        <<enumeration>>
+        RR
+        LR
+    }
+
+    class ErrorCode {
+        <<enumeration>>
+        PORT_IN_USE
+        CONNECT_FAILED
+        NOT_CONNECTED
+        NO_TERMINAL
+        INVALID_PARAM
+        ALREADY_RUNNING
+        RECV_LIMIT_EXCEEDED
+        IO_ERROR
+    }
+
+    %% ============ 配置数据模型 ============
+    class TcpConfig {
+        +platformIp: String
+        +platformUrl: String
+        +platformPort: u16
+        +localListenPort: u16
+        +forwardEnabled: bool
+        +hexDisplay: bool
+        +timeoutSeconds: u32
+    }
+
+    class UdpConfig {
+        +platformIp: String
+        +platformUrl: String
+        +platformPort: u16
+        +localPort: u16
+        +terminalIp: String
+        +terminalPort: u16
+        +recvCharLimit: u32
+        +forwardEnabled: bool
+        +hexDisplay: bool
+        +timeoutSeconds: u32
+    }
+
+    class PersistedConfig {
+        +version: u32
+        +tabs: TabMeta[]
+        +activeTabId: String
+        +global: GlobalSettings
+        +sendHistory: SendHistoryEntry[]
+        +toJson() String
+        +fromJson(json: String) PersistedConfig
+    }
+
+    class GlobalSettings {
+        +hexDisplayDefault: bool
+        +forwardDefault: bool
+        +timeoutSeconds: u32
+        +autoScroll: bool
+        +sendAreaVisible: bool
+    }
+
+    class TabMeta {
+        +tabId: String
+        +title: String
+        +mode: RelayMode
+        +tcpConfig: TcpConfig
+        +udpConfig: UdpConfig
+        +createdAt: i64
+    }
+
+    class SendHistoryEntry {
+        +instanceId: String
+        +target: String
+        +content: String
+        +timestampMs: i64
+    }
+
+    %% ============ 事件与状态模型 ============
+    class RelayDataEvent {
+        +instanceId: String
+        +direction: Direction
+        +timestampMs: i64
+        +payload: Vec~u8~
+        +textPreview: String
+    }
+
+    class InstanceStatus {
+        +instanceId: String
+        +state: ConnState
+        +platformConnected: bool
+        +terminalConnected: bool
+        +message: String
+    }
+
+    class TimeoutEvent {
+        +instanceId: String
+        +target: String
+        +state: ConnState
+        +message: String
+    }
+
+    class RelayError {
+        +code: ErrorCode
+        +message: String
+        +instanceId: String
+    }
+
+    %% ============ 后端服务类 ============
+    class ConfigStore {
+        -path: PathBuf
+        +configPath() PathBuf
+        +load() Result~PersistedConfig~
+        +save(cfg: PersistedConfig) Result~void~
+    }
+
+    class RelayManager {
+        -instances: HashMap~String, RelayInstance~
+        -config: PersistedConfig
+        -eventSink: EventSink
+        -store: ConfigStore
+        +createInstance(tab: TabMeta) Result~String~
+        +disposeInstance(instanceId: String) Result~void~
+        +getInstance(instanceId: String) Option~RelayInstance~
+        +startTcp(instanceId: String, cfg: TcpConfig) Result~void~
+        +stopTcp(instanceId: String) Result~void~
+        +startUdp(instanceId: String, cfg: UdpConfig) Result~void~
+        +stopUdp(instanceId: String) Result~void~
+        +sendToPlatform(instanceId: String, bytes: Vec~u8~) Result~void~
+        +sendToTerminal(instanceId: String, bytes: Vec~u8~) Result~void~
+        +setForward(instanceId: String, enabled: bool) Result~void~
+        +shutdownAll() Result~void~
+        +loadConfig() Result~PersistedConfig~
+        +saveConfig(cfg: PersistedConfig) Result~void~
+    }
+
+    class RelayInstance {
+        +instanceId: String
+        +mode: RelayMode
+        +status: InstanceStatus
+        -tcpRelay: Option~TcpRelay~
+        -udpRelay: Option~UdpRelay~
+        -forwardTask: Option~ForwardTask~
+        -forwardFlag: Arc~AtomicBool~
+        +start(cfg) Result~void~
+        +stop() Result~void~
+        +status() InstanceStatus
+        +evaluateConnectionState() void
+        +sendToPlatform(bytes: Vec~u8~) Result~void~
+        +sendToTerminal(bytes: Vec~u8~) Result~void~
+    }
+
+    class TcpRelay {
+        -platformStream: Option~TcpStream~
+        -listener: Option~TcpListener~
+        -terminalStream: Option~TcpStream~
+        -cfg: TcpConfig
+        +connectPlatform(cfg: TcpConfig) Result~void~
+        +listenTerminal(port: u16) Result~void~
+        +disconnectPlatform() Result~void~
+        +stopListen() Result~void~
+        +isReady() bool
+        +takeIoHandles() (ReadHalf, WriteHalf)
+    }
+
+    class UdpRelay {
+        -platformSocket: Option~UdpSocket~
+        -localSocket: Option~UdpSocket~
+        -terminalAddr: SocketAddr
+        -cfg: UdpConfig
+        +start(cfg: UdpConfig) Result~void~
+        +stop() Result~void~
+        +sendToPlatform(bytes: Vec~u8~) Result~void~
+        +sendToTerminal(bytes: Vec~u8~, peer: SocketAddr) Result~void~
+    }
+
+    class ForwardTask {
+        -forwardFlag: Arc~AtomicBool~
+        -recvLimit: u32
+        -abortHandle: JoinHandle
+        +spawnBidirectional(a, b) ForwardTask
+        +applyForwardFlag(enabled: bool) void
+        +checkRecvLimit(len: u32) void
+        +abort() void
+    }
+
+    class EventSink {
+        <<interface>>
+        +emitData(evt: RelayDataEvent) void
+        +emitStatus(st: InstanceStatus) void
+        +emitError(err: RelayError) void
+        +emitTimeout(evt: TimeoutEvent) void
+    }
+
+    class TauriEventSink {
+        -appHandle: AppHandle
+        +emitData(evt: RelayDataEvent) void
+        +emitStatus(st: InstanceStatus) void
+        +emitError(err: RelayError) void
+        +emitTimeout(evt: TimeoutEvent) void
+    }
+
+    %% ============ 前端状态类（Pinia） ============
+    class AppState {
+        +tabs: TabMeta[]
+        +activeTabId: String
+        +instances: Record~String, InstanceStatus~
+        +dataByTab: Map~String, RelayDataEvent[]~
+        +sendHistoryByTab: Map~String, SendHistoryEntry[]~
+        +sendAreaVisible: boolean
+        +activeInstanceId() String
+        +addTab(mode: RelayMode) String
+        +removeTab(tabId: String) void
+        +switchTab(tabId: String) void
+        +appendData(evt: RelayDataEvent) void
+        +appendSendHistory(entry: SendHistoryEntry) void
+        +clearData(tabId: String) void
+        +updateStatus(st: InstanceStatus) void
+    }
+
+    %% ============ 关系 ============
+    RelayManager "1" *-- "0..*" RelayInstance : 管理
+    RelayManager "1" *-- "1" PersistedConfig : 持有配置
+    RelayManager "1" o-- "1" ConfigStore : 使用(本机 txt)
+    RelayManager ..> EventSink : 依赖(推送)
+    RelayManager ..> TabMeta : 使用
+    TauriEventSink ..|> EventSink : 实现
+
+    RelayInstance "1" *-- "0..1" TcpRelay : TCP 模式
+    RelayInstance "1" *-- "0..1" UdpRelay : UDP 模式
+    RelayInstance "1" *-- "0..*" ForwardTask : 转发任务
+    RelayInstance "1" *-- "1" InstanceStatus : 状态
+    RelayInstance "1" o-- "1" Arc~AtomicBool~ : 转发开关
+
+    TcpRelay ..> TcpConfig : 配置
+    UdpRelay ..> UdpConfig : 配置
+    ForwardTask ..> EventSink : 推送数据
+
+    ConfigStore "1" *-- "1" PersistedConfig : 读写 usopp-config.txt
+    PersistedConfig "1" *-- "0..*" TabMeta : 包含
+    PersistedConfig "1" *-- "1" GlobalSettings : 包含
+    PersistedConfig "1" *-- "0..*" SendHistoryEntry : 包含(上限 200)
+    TabMeta "1" *-- "1" TcpConfig : 持有
+    TabMeta "1" *-- "1" UdpConfig : 持有
+
+    RelayDataEvent ..> Direction : 方向
+    InstanceStatus ..> ConnState : 状态
+    TimeoutEvent ..> ConnState : 连接态
+    RelayError ..> ErrorCode : 错误码
+    AppState "1" o-- "0..*" TabMeta : 前端镜像
+    AppState "1" o-- "0..*" RelayDataEvent : 前端缓存
+    AppState "1" o-- "0..*" SendHistoryEntry : 发送历史

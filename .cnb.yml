@@ -1,0 +1,235 @@
+# ============================================================
+# usopp 云原生构建（CNB）流水线
+#
+# 参考 zoro 项目的成熟实现并按 usopp 实际情况适配：
+#   1. main push            → 质量门禁（前端构建 + 类型检查 + 前端单测 + Rust 单测）
+#   2. Pull Request         → 同一套门禁，作为合入前的检查（缓存卷只读）
+#   3. api_trigger_check    → 手动门禁（不打 push 也能验）
+#   4. api_trigger_release  → 手动完整发布验证（Linux 容器 + macOS 自建节点 +
+#                             Windows 自建节点并行，不打 tag 不上传 release）
+#   5. $: tag_push          → 正式发布（三端并行：打包 + 校验产物 + 建 release +
+#                             上传附件 + 生成双通道更新清单）
+# 另含 ci-image / api_trigger_docker 两条镜像维护链路：Dockerfile.ci 变化时
+# 重建并推送 CI 镜像，避免每个 push 都在全新容器里 apt 装 Tauri 系统依赖。
+#
+# 【发布前必须完成的外部准备 —— 不满足则流水线启动即失败】
+#   必须在 jackytse/secrets 仓库创建 usopp.yaml，内容包含：
+#     TAURI_SIGNING_PRIVATE_KEY: <minisign 私钥全文>
+#     TAURI_SIGNING_PRIVATE_KEY_PASSWORD: <私钥密码，无密码可留空字符串>
+#   未创建前下方 signing-imports 的 imports 会导致流水线启动失败（不是构建失败）。
+#   同时 src-tauri/tauri.conf.json 的 plugins.updater.pubkey 必须替换为同一密钥对
+#   的公钥；私钥与 pubkey 不匹配时，客户端签名校验必然失败。
+#   CI 脚本不在代码里内嵌公钥或私钥，只从 imports 注入的环境变量读取。
+#
+# macOS / Windows 产物跑在根组织的自建节点上（runner.namespace: group + tags 匹配）。
+# 自建节点限制（CNB 文档）：脚本直接跑在宿主机上——docker.image 不生效、
+# runner.cpus 无效；Mac 走 bash 脚本，Windows 走 PowerShell 脚本（PS 5.x 默认 shell，
+# ci/win-*.ps1 必须带 UTF-8 BOM 才能正确解析中文），环境靠 ci/mac-setup.sh /
+# ci/win-setup.ps1 在宿主机就地检查补装；也因此不声明 volumes（宿主 HOME 持久，
+# 工具链与缓存天然复用）。
+# 注意（usopp 特有）：所有 tauri build 必须走 `pnpm tauri build`，即 scripts/tauri.js
+# 包装器——它设置 CI=true 触发 --skip-jenkins，并前置 /usr/bin 绕开 toybox grep，
+# 否则 macOS 无 GUI 环境下报 "A privilege violation occurred (-10004)"。
+#
+# 缓存策略（Linux 容器侧）：
+# /root/.rustup、/root/.cargo、/root/.local/share/pnpm 挂 copy-on-write 数据卷：
+#   - .rustup / .cargo 缓存 Rust 工具链与依赖源码；
+#   - .local/share/pnpm 就是 pnpm store 的默认位置，依赖包下载一次即复用；
+# /root/usopp-target 是 CARGO_TARGET_DIR（ci/*.sh 里导出），缓存编译产物——
+#   增量编译让二次构建从全量重编（约 5 分钟）降到秒级链接。
+# 首次跑要装工具链，之后命中缓存，准备阶段从分钟级降到十来秒。
+# PR 用的卷是只读版（copy-on-write-read-only），避免外部 PR 污染缓存。
+# ============================================================
+
+# 全局环境变量：让 Rust 报错在 CI 日志里可读，失败时能直接看到 backtrace
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+main:
+  push:
+    - name: gate
+      # 打包/编译是 CPU 密集任务：显式申请 16 核（内存 = 核数 × 2GiB 自动推导），
+      # 未配置时默认按节点可用核数限流（zoro 发布实测实际限在 cpus=8）
+      runner: &runner-linux
+        cpus: 16
+      docker: &ci-docker
+        # 自定义 CI 镜像：预装 Tauri Linux 系统库与 pnpm（见 Dockerfile.ci），
+        # 由 ci-image 流水线在 Dockerfile.ci 变化时重建。
+        # 与 zoro 的差别：使用 usopp 专属镜像 docker.cnb.cool/jackytse/usopp:ci，
+        # 而不是共用的 jackytse/docker:ci。理由有二：
+        #   (1) 制品推送到当前仓库 jackytse/usopp 自己的制品库，触发者天然有
+        #       推送权限，不依赖对另一个仓库的授权；
+        #   (2) 两边前端工具链与 Node 阈值不同（usopp engines.node >=22.12.0、
+        #       vite-plus），镜像解耦后改 Dockerfile.ci 不会影响 zoro。
+        image: docker.cnb.cool/jackytse/usopp:ci
+        volumes:
+          - /root/.rustup:copy-on-write
+          - /root/.cargo:copy-on-write
+          - /root/.local/share/pnpm:copy-on-write
+          - /root/usopp-target:copy-on-write
+      stages:
+        - name: prepare environment
+          script: bash ci/setup.sh
+        - name: build and test
+          script: bash ci/test.sh
+      failStages:
+        - name: report failure
+          script: echo "质量门禁未通过：请按上方失败阶段的日志修复后重新提交"
+
+    # CI 预热镜像：把 Tauri 的 Linux 系统库固化进镜像（此前每个 push 都
+    # 要在全新容器里 apt 安装，prepare 因此 3 分钟+）。仅在 Dockerfile.ci
+    # 变化时重建；镜像存放在本仓库 jackytse/usopp 的同名制品
+    # （docker.cnb.cool/jackytse/usopp:ci），也可用 api_trigger_docker 手动重建
+    - name: ci-image
+      ifModify:
+        - Dockerfile.ci
+      services:
+        - docker
+      stages: &ci-image-stages
+        - name: build and push ci image
+          script: |
+            # CNB 流水线内置触发者凭据；推送制品库需显式登录（否则 403）。
+            # 制品归属于 jackytse/usopp 仓库（触发者是其所有者，有推送权限）
+            echo "${CNB_TOKEN}" | docker login "${CNB_DOCKER_REGISTRY}" -u "${CNB_TOKEN_USER_NAME:-cnb}" --password-stdin
+            IMAGE="${CNB_DOCKER_REGISTRY}/jackytse/usopp:ci"
+            docker build -f Dockerfile.ci -t "$IMAGE" .
+            docker push "$IMAGE"
+            echo "✓ CI 镜像已更新: $IMAGE"
+
+  pull_request:
+    - name: pr-gate
+      # 与 push 同一套环境，但缓存卷只读：PR（可能是外部贡献）不能写坏缓存
+      docker:
+        image: docker.cnb.cool/jackytse/usopp:ci
+        volumes:
+          - /root/.rustup:copy-on-write-read-only
+          - /root/.cargo:copy-on-write-read-only
+          - /root/.local/share/pnpm:copy-on-write-read-only
+          - /root/usopp-target:copy-on-write-read-only
+      stages:
+        - name: prepare environment
+          script: bash ci/setup.sh
+        - name: build and test
+          script: bash ci/test.sh
+
+  # 手动重建 CI 镜像（不打 push 也行）：
+  # cnb build start-build --event api_trigger_docker --branch main
+  api_trigger_docker:
+    - name: ci-image-manual
+      services:
+        - docker
+      stages: *ci-image-stages
+
+  # 手动跑一次门禁：cnb build start-build --event api_trigger_check --branch main
+  api_trigger_check:
+    - name: manual-gate
+      runner: *runner-linux
+      docker: *ci-docker
+      stages:
+        - name: prepare environment
+          script: bash ci/setup.sh
+        - name: build and test
+          script: bash ci/test.sh
+
+  # 手动跑完整发布链路（不打 tag 也能验证）：--event api_trigger_release
+  # 与 tag 发布唯一的区别是跳过「tag 名 == 版本号」的一致性校验，且不上传 release。
+  # 同一事件声明三条流水线：Linux 容器出 deb/AppImage、自建 Mac 节点出 .app/.dmg、
+  # 自建 Windows 节点出 NSIS setup.exe/便携 zip，三端并行跑，互不阻塞。
+  # 注意：发布链路不再重复跑质量门禁——tag 与 main 同一 commit，门禁已在
+  # push 阶段通过；这里重复编译 debug 产物只会白白翻倍构建时间。
+  api_trigger_release:
+    - name: manual-release-linux
+      runner: *runner-linux
+      docker: *ci-docker
+      # 注入应用更新签名私钥：从密钥仓库 jackytse/secrets 的 usopp.yaml 导入
+      # TAURI_SIGNING_PRIVATE_KEY / TAURI_SIGNING_PRIVATE_KEY_PASSWORD 环境变量。
+      # 三端构建脚本（ci/release.sh / mac-build.sh / win-build.ps1）检测到该变量才
+      # 追加 createUpdaterArtifacts 配置产出 .sig 签名文件，供 tauri-plugin-updater
+      # 自动升级校验。该私钥必须与 tauri.conf.json 的 pubkey 是同一对。
+      # ⚠️ 发布前必须在 jackytse/secrets 仓库创建 usopp.yaml；未创建前本 imports
+      #    会导致流水线启动失败（不是构建阶段失败），请务必提前准备。
+      # 密钥仓库文件默认仅允许管理员/负责人触发引用，当前触发者即仓库所有者
+      imports: &signing-imports
+        - https://cnb.cool/jackytse/secrets/-/blob/main/usopp.yaml
+      stages: &release-stages
+        - name: prepare environment
+          script: bash ci/setup.sh
+        - name: build desktop bundle
+          script: bash ci/release.sh
+      failStages:
+        - name: report failure
+          script: echo "Linux 发布测试未通过：产物未生成或校验失败，详见上方失败阶段"
+
+    - name: manual-release-mac
+      runner:
+        # 自建节点必须同时给出 namespace 与 tags：
+        # namespace=group 表示在当前仓库根组织下调度，tags 是节点标签的子集
+        namespace: group
+        tags: &runner-mac-tags
+          - mac
+          - arm64
+      imports: *signing-imports
+      stages: &mac-release-stages # Mac 节点没有容器环境，每步都要先自备工具链与依赖
+        - name: prepare mac environment
+          script: bash ci/mac-setup.sh
+        - name: build mac app
+          script: bash ci/mac-build.sh
+      failStages:
+        - name: report failure
+          script: echo "macOS 发布测试未通过：产物未生成或校验失败，详见上方失败阶段"
+
+    - name: manual-release-windows
+      # Windows 自建节点标签为 [win, amd64]，按「与」关系子集匹配
+      runner:
+        namespace: group
+        tags: &runner-win-tags
+          - win
+          - amd64
+      imports: *signing-imports
+      stages: &win-release-stages
+        # Windows 节点同样没有容器环境，stage 默认 shell 是 PowerShell；
+        # 通过 powershell -File 显式调用，-ExecutionPolicy Bypass 绕过脚本执行策略限制
+        - name: prepare windows environment
+          script: powershell -ExecutionPolicy Bypass -File ci/win-setup.ps1
+        - name: build windows app
+          script: powershell -ExecutionPolicy Bypass -File ci/win-build.ps1
+      failStages:
+        - name: report failure
+          script: echo "Windows 发布测试未通过：产物未生成或校验失败，详见上方失败阶段"
+
+# 「$」为兜底分支键：tag 不属于任何分支，用兜底匹配接住所有 tag
+$:
+  tag_push:
+    # 正式发布：Linux deb/AppImage、macOS 应用、Windows 安装包三端并行构建，
+    # 均含「tag 名 == 版本号」校验；各自失败各自上报，互不阻塞。
+    # sign 私钥由 imports 注入；upload-release.sh 在附件上传完后生成
+    # latest.json / latest-beta.json 双通道清单，覆盖到 updater-manifest tag。
+    - name: release-linux
+      runner: *runner-linux
+      docker: *ci-docker
+      imports: *signing-imports
+      stages: *release-stages
+      failStages:
+        - name: report failure
+          script: echo "Linux 版本发布未通过：产物未生成或校验失败，详见上方失败阶段"
+
+    - name: release-mac
+      runner:
+        namespace: group
+        tags: *runner-mac-tags
+      imports: *signing-imports
+      stages: *mac-release-stages
+      failStages:
+        - name: report failure
+          script: echo "macOS 版本发布未通过：产物未生成或校验失败，详见上方失败阶段"
+
+    - name: release-windows
+      runner:
+        namespace: group
+        tags: *runner-win-tags
+      imports: *signing-imports
+      stages: *win-release-stages
+      failStages:
+        - name: report failure
+          script: echo "Windows 版本发布未通过：产物未生成或校验失败，详见上方失败阶段"

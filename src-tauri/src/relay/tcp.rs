@@ -1,0 +1,394 @@
+//! TCP 转发：作为客户端连接平台、作为服务端监听本地端口，两条链路并发双向透传。
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::OwnedWriteHalf;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+use tokio::task::AbortHandle;
+
+use super::{lock_mutex, resolve_socket_addr, RelayContext};
+use crate::error::RelayError;
+use crate::models::config::TcpConfig;
+use crate::models::events::{ConnState, Direction, RelayDataEvent};
+
+pub type TcpWriterHandle = Arc<tokio::sync::Mutex<Option<OwnedWriteHalf>>>;
+
+/// 统一更新状态并通过同一个 InstanceStatus 推送 relay://status。
+pub(crate) fn update_status(
+    ctx: &RelayContext,
+    state: ConnState,
+    platform: Option<bool>,
+    terminal: Option<bool>,
+    message: &str,
+) {
+    let snapshot = {
+        let mut status = lock_mutex(&ctx.status);
+        status.state = state;
+        if let Some(value) = platform {
+            status.platform_connected = value;
+        }
+        if let Some(value) = terminal {
+            status.terminal_connected = value;
+        }
+        status.message = message.to_string();
+        status.clone()
+    };
+    ctx.sink.emit_status(snapshot);
+}
+
+#[derive(Clone)]
+pub struct TcpRelay {
+    cfg: TcpConfig,
+    platform_writer: TcpWriterHandle,
+    terminal_writer: TcpWriterHandle,
+    platform_tx: mpsc::UnboundedSender<Vec<u8>>,
+    terminal_tx: mpsc::UnboundedSender<Vec<u8>>,
+    platform_reader: Arc<Mutex<Option<AbortHandle>>>,
+    terminal_reader: Arc<Mutex<Option<AbortHandle>>>,
+    listener_task: Arc<Mutex<Option<AbortHandle>>>,
+    tasks: Arc<Mutex<Vec<AbortHandle>>>,
+    platform_active: Arc<AtomicBool>,
+    listening: Arc<AtomicBool>,
+}
+
+impl TcpRelay {
+    pub fn new(cfg: TcpConfig, ctx: &RelayContext) -> Self {
+        let platform_writer: TcpWriterHandle = Arc::new(tokio::sync::Mutex::new(None));
+        let terminal_writer: TcpWriterHandle = Arc::new(tokio::sync::Mutex::new(None));
+        let (platform_tx, mut platform_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (terminal_tx, mut terminal_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+
+        // 两条长驻写入任务：手动发送与转发都通过 channel 汇入，避免多处同时持有写半流。
+        let writer = platform_writer.clone();
+        let writer_ctx = ctx.clone();
+        tokio::spawn(async move {
+            while let Some(bytes) = platform_rx.recv().await {
+                let mut guard = writer.lock().await;
+                if let Some(stream) = guard.as_mut() {
+                    if let Err(err) = stream.write_all(&bytes).await {
+                        writer_ctx.sink.emit_error(RelayError::io_error(
+                            &writer_ctx.instance_id,
+                            &format!("写入平台失败: {err}"),
+                        ));
+                    }
+                }
+            }
+        });
+
+        let writer = terminal_writer.clone();
+        let writer_ctx = ctx.clone();
+        tokio::spawn(async move {
+            while let Some(bytes) = terminal_rx.recv().await {
+                let mut guard = writer.lock().await;
+                if let Some(stream) = guard.as_mut() {
+                    if let Err(err) = stream.write_all(&bytes).await {
+                        writer_ctx.sink.emit_error(RelayError::io_error(
+                            &writer_ctx.instance_id,
+                            &format!("写入终端失败: {err}"),
+                        ));
+                    }
+                }
+            }
+        });
+
+        Self {
+            cfg,
+            platform_writer,
+            terminal_writer,
+            platform_tx,
+            terminal_tx,
+            platform_reader: Arc::new(Mutex::new(None)),
+            terminal_reader: Arc::new(Mutex::new(None)),
+            listener_task: Arc::new(Mutex::new(None)),
+            tasks: Arc::new(Mutex::new(Vec::new())),
+            platform_active: Arc::new(AtomicBool::new(false)),
+            listening: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// 连接平台并完成读半流转发循环注册。
+    pub async fn connect_platform(
+        &mut self,
+        cfg: TcpConfig,
+        ctx: &RelayContext,
+    ) -> Result<(), RelayError> {
+        if let Some(handle) = lock_mutex(&self.platform_reader).take() {
+            handle.abort();
+        }
+        *self.platform_writer.lock().await = None;
+        self.platform_active.store(false, Ordering::Relaxed);
+
+        let addr = resolve_socket_addr(&cfg.platform_ip, cfg.platform_port, &ctx.instance_id).await?;
+        let connect = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr)).await;
+        let stream = match connect {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(err)) => {
+                return Err(RelayError::connect_failed(&ctx.instance_id, &err.to_string()))
+            }
+            Err(_) => return Err(RelayError::connect_failed(&ctx.instance_id, "连接超时")),
+        };
+
+        let (mut reader, writer) = stream.into_split();
+        *self.platform_writer.lock().await = Some(writer);
+        self.platform_active.store(true, Ordering::Relaxed);
+        self.cfg = cfg;
+
+        let reader_ctx = ctx.clone();
+        let terminal_tx = self.terminal_tx.clone();
+        let task = tokio::spawn(async move {
+            let mut buffer = vec![0u8; 65_536];
+            loop {
+                match reader.read(&mut buffer).await {
+                    Ok(0) => {
+                        update_status(
+                            &reader_ctx,
+                            ConnState::Error,
+                            Some(false),
+                            None,
+                            "服务器端 … 已经断开",
+                        );
+                        break;
+                    }
+                    Ok(size) => {
+                        let bytes = buffer[..size].to_vec();
+                        reader_ctx.sink.emit_data(RelayDataEvent::new(
+                            reader_ctx.instance_id.clone(),
+                            Direction::RR,
+                            &bytes,
+                        ));
+                        if reader_ctx.forward_flag.load(Ordering::Relaxed) {
+                            let _ = terminal_tx.send(bytes);
+                        }
+                    }
+                    Err(err) => {
+                        reader_ctx.sink.emit_error(RelayError::io_error(
+                            &reader_ctx.instance_id,
+                            &format!("平台读取失败: {err}"),
+                        ));
+                        update_status(
+                            &reader_ctx,
+                            ConnState::Error,
+                            Some(false),
+                            None,
+                            "平台连接异常，读取失败",
+                        );
+                        break;
+                    }
+                }
+            }
+        });
+        let handle = task.abort_handle();
+        *lock_mutex(&self.platform_reader) = Some(handle.clone());
+        lock_mutex(&self.tasks).push(handle);
+        Ok(())
+    }
+
+    /// 绑定本地监听端口；端口占用统一映射 4001。
+    pub async fn listen_terminal(&mut self, port: u16, ctx: &RelayContext) -> Result<(), RelayError> {
+        if self.listening.load(Ordering::Relaxed) {
+            return Err(RelayError::already_running(&ctx.instance_id));
+        }
+        if port == 0 {
+            return Err(RelayError::invalid_param(&ctx.instance_id, "本地监听端口不能为 0"));
+        }
+        let listener = match TcpListener::bind(("0.0.0.0", port)).await {
+            Ok(listener) => listener,
+            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                return Err(RelayError::port_in_use(&ctx.instance_id))
+            }
+            Err(err) => return Err(RelayError::io_error(&ctx.instance_id, &err.to_string())),
+        };
+        self.listening.store(true, Ordering::Relaxed);
+
+        let accept_ctx = ctx.clone();
+        let terminal_writer = self.terminal_writer.clone();
+        let terminal_reader = self.terminal_reader.clone();
+        let platform_tx = self.platform_tx.clone();
+        let platform_active = self.platform_active.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                match listener.accept().await {
+                    Ok((stream, _peer)) => {
+                        if let Some(old) = lock_mutex(&terminal_reader).take() {
+                            old.abort();
+                        }
+                        let (mut reader, writer) = stream.into_split();
+                        *terminal_writer.lock().await = Some(writer);
+                        let state = if platform_active.load(Ordering::Relaxed) {
+                            ConnState::Running
+                        } else {
+                            ConnState::Listening
+                        };
+                        update_status(
+                            &accept_ctx,
+                            state,
+                            None,
+                            Some(true),
+                            "终端已接入，开始双向透传",
+                        );
+
+                        let reader_ctx = accept_ctx.clone();
+                        let platform_tx = platform_tx.clone();
+                        let reader_task = tokio::spawn(async move {
+                            let mut buffer = vec![0u8; 65_536];
+                            loop {
+                                match reader.read(&mut buffer).await {
+                                    Ok(0) => {
+                                        update_status(
+                                            &reader_ctx,
+                                            ConnState::Listening,
+                                            None,
+                                            Some(false),
+                                            "终端连接已断开，等待重新接入",
+                                        );
+                                        break;
+                                    }
+                                    Ok(size) => {
+                                        let bytes = buffer[..size].to_vec();
+                                        reader_ctx.sink.emit_data(RelayDataEvent::new(
+                                            reader_ctx.instance_id.clone(),
+                                            Direction::LR,
+                                            &bytes,
+                                        ));
+                                        if reader_ctx.forward_flag.load(Ordering::Relaxed) {
+                                            let _ = platform_tx.send(bytes);
+                                        }
+                                    }
+                                    Err(err) => {
+                                        reader_ctx.sink.emit_error(RelayError::io_error(
+                                            &reader_ctx.instance_id,
+                                            &format!("终端读取失败: {err}"),
+                                        ));
+                                        update_status(
+                                            &reader_ctx,
+                                            ConnState::Error,
+                                            None,
+                                            Some(false),
+                                            "终端连接异常，读取失败",
+                                        );
+                                        break;
+                                    }
+                                }
+                            }
+                        });
+                        *lock_mutex(&terminal_reader) = Some(reader_task.abort_handle());
+                    }
+                    Err(err) => {
+                        accept_ctx.sink.emit_error(RelayError::io_error(
+                            &accept_ctx.instance_id,
+                            &format!("监听终端失败: {err}"),
+                        ));
+                        break;
+                    }
+                }
+            }
+        });
+        let handle = task.abort_handle();
+        *lock_mutex(&self.listener_task) = Some(handle.clone());
+        lock_mutex(&self.tasks).push(handle);
+        Ok(())
+    }
+
+    pub fn disconnect_platform(&self, ctx: &RelayContext) {
+        if let Some(handle) = lock_mutex(&self.platform_reader).take() {
+            handle.abort();
+        }
+        let writer = self.platform_writer.clone();
+        tokio::spawn(async move {
+            *writer.lock().await = None;
+        });
+        self.platform_active.store(false, Ordering::Relaxed);
+        update_status(
+            ctx,
+            ConnState::Idle,
+            Some(false),
+            None,
+            "服务器端 … 已经断开",
+        );
+    }
+
+    pub fn stop_listen(&self, ctx: &RelayContext) {
+        if let Some(handle) = lock_mutex(&self.listener_task).take() {
+            handle.abort();
+        }
+        if let Some(handle) = lock_mutex(&self.terminal_reader).take() {
+            handle.abort();
+        }
+        let writer = self.terminal_writer.clone();
+        tokio::spawn(async move {
+            *writer.lock().await = None;
+        });
+        self.listening.store(false, Ordering::Relaxed);
+        update_status(
+            ctx,
+            ConnState::Idle,
+            None,
+            Some(false),
+            "服务器套接字连接已经关闭.",
+        );
+    }
+
+    /// 停止全部链路并释放端口（写入任务随实例销毁自然结束）。
+    pub async fn stop(&self, ctx: &RelayContext) {
+        let handles: Vec<AbortHandle> = lock_mutex(&self.tasks).drain(..).collect();
+        for handle in handles {
+            handle.abort();
+        }
+        *lock_mutex(&self.platform_reader) = None;
+        *lock_mutex(&self.terminal_reader) = None;
+        *lock_mutex(&self.listener_task) = None;
+        *self.platform_writer.lock().await = None;
+        *self.terminal_writer.lock().await = None;
+        self.platform_active.store(false, Ordering::Relaxed);
+        self.listening.store(false, Ordering::Relaxed);
+        update_status(
+            ctx,
+            ConnState::Idle,
+            Some(false),
+            Some(false),
+            "中转实例已停止，端口已释放",
+        );
+    }
+
+    pub fn send_to_platform(&self, bytes: Vec<u8>) -> Result<(), RelayError> {
+        self.platform_tx
+            .send(bytes)
+            .map_err(|_| RelayError::not_connected(""))
+    }
+
+    pub fn send_to_terminal(&self, bytes: Vec<u8>) -> Result<(), RelayError> {
+        self.terminal_tx
+            .send(bytes)
+            .map_err(|_| RelayError::no_terminal(""))
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.platform_active.load(Ordering::Relaxed) || self.listening.load(Ordering::Relaxed)
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.platform_active.load(Ordering::Relaxed) && self.listening.load(Ordering::Relaxed)
+    }
+
+    /// 供上层接管读写半流使用；内部写入任务通过同一句柄工作。
+    pub fn take_io_handles(&self) -> (TcpWriterHandle, TcpWriterHandle) {
+        (self.platform_writer.clone(), self.terminal_writer.clone())
+    }
+
+    pub fn cfg(&self) -> &TcpConfig {
+        &self.cfg
+    }
+}
+
+impl Drop for TcpRelay {
+    fn drop(&mut self) {
+        let handles: Vec<AbortHandle> = lock_mutex(&self.tasks).drain(..).collect();
+        for handle in handles {
+            handle.abort();
+        }
+    }
+}

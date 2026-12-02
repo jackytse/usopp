@@ -1,0 +1,18 @@
+graph TD
+    T01["T01 项目基础设施<br/>Vite+/vp CLI + Nuxt UI + Tauri 骨架 + 单实例"]
+    T02["T02 后端模型/状态/事件/usopp-config.txt 存储/命令骨架"]
+    T03["T03 TCP/UDP 转发引擎(含连接态超时与超限提示)"]
+    T04["T04 前端界面与多标签交互(含发送历史)"]
+    T05["T05 单实例/持久化/日志导出/集成验收"]
+
+    T01 --> T02
+    T01 --> T04
+    T02 --> T03
+    T02 --> T05
+    T03 --> T05
+    T04 --> T05
+
+    classDef p0 fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#0f172a;
+    classDef p1 fill:#dcfce7,stroke:#15803d,stroke-width:2px,color:#0f172a;
+    class T01,T02,T03 p0;
+    class T04,T05 p1;
