@@ -272,9 +272,25 @@ finalize_updater_manifest() {
   elif [[ "$code" == "404" ]]; then
     # 首次发布：创建清单承载 Release（tag 不存在时 CNB 会随 release 自动建 tag）。
     # make_latest=false 避免清单 Release 抢走仓库「最新发布」入口；
-    # prerelease=false 保持正式身份（它不是预发布，只是清单载体）
+    # prerelease=false 保持正式身份（它不是预发布，只是清单载体）。
+    # target_commitish 必填：updater-manifest 是独立 tag、不指向发版 commit，
+    # CNB OpenAPI 创建这类 release 时要求显式给出基准 commit（实测缺它报
+    # errcode 2000001 "target_commitish is required"）。取当前构建 commit，
+    # 也可用 CNB_SHA/CNB_COMMIT 等内置变量兜底。
     local body
-    body='{"tag_name":"updater-manifest","name":"updater-manifest","body":"usopp 应用内热更新清单（CI 自动维护，请勿手动编辑）。latest.json = 正式版通道；latest-beta.json = 预发布通道。","make_latest":"false","draft":false,"prerelease":false}'
+    local target_commit="${CNB_SHA:-${CNB_COMMIT:-$(git rev-parse HEAD 2>/dev/null || echo main)}}"
+    body=$(node -e '
+      const commit = process.argv[1];
+      process.stdout.write(JSON.stringify({
+        tag_name: "updater-manifest",
+        name: "updater-manifest",
+        body: "usopp 应用内热更新清单（CI 自动维护，请勿手动编辑）。latest.json = 正式版通道；latest-beta.json = 预发布通道。",
+        target_commitish: commit,
+        make_latest: "false",
+        draft: false,
+        prerelease: false,
+      }));
+    ' "$target_commit")
     code="$(curl -s --retry 5 --retry-all-errors --retry-delay 2 -o "$RESP_FILE" -w '%{http_code}' -X POST \
       -H "$AUTH_HEADER" -H "$ACCEPT_HEADER" -H "Content-Type: application/json" \
       -d "$body" "$RELEASE_API")"
