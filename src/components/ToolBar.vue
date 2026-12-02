@@ -16,6 +16,7 @@ const {
   errorMessage,
   progress,
   isChecking,
+  isDownloading,
   loadCurrentVersion,
   checkForUpdate,
   downloadAndInstall,
@@ -46,6 +47,28 @@ const updateStatusText = computed(() => {
       return "更新出错";
     default:
       return "";
+  }
+});
+
+/** 下载进度百分比；没有 Content-Length 时返回 null，UProgress 显示不确定态。 */
+const downloadPercent = computed<number | null>(() => {
+  const total = progress.value.total;
+  if (!total || total <= 0) return null;
+  return Math.min(100, Math.round((progress.value.downloaded / total) * 100));
+});
+
+/** 仅用于状态徽标的语义色映射，不改变更新状态机本身。 */
+const updateTone = computed(() => {
+  switch (phase.value) {
+    case "latest":
+    case "ready":
+      return "success" as const;
+    case "available":
+      return "warning" as const;
+    case "error":
+      return "error" as const;
+    default:
+      return "neutral" as const;
   }
 });
 
@@ -93,39 +116,96 @@ function setMode(mode: RelayMode): void {
 </script>
 
 <template>
-  <div class="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5">
-    <span class="usopp-label">协议</span>
+  <div
+    class="flex shrink-0 flex-wrap items-center gap-2 border-b border-muted bg-muted/30 px-3 py-2"
+  >
+    <span class="text-xs font-medium text-muted">协议</span>
+    <UFieldGroup size="sm">
+      <UButton
+        v-for="mode in ['TCP', 'UDP'] as RelayMode[]"
+        :key="mode"
+        :variant="appState.activeTab?.mode === mode ? 'solid' : 'outline'"
+        :color="appState.activeTab?.mode === mode ? 'primary' : 'neutral'"
+        :disabled="!tabId"
+        :label="mode"
+        @click="setMode(mode)"
+      />
+    </UFieldGroup>
+
+    <USeparator orientation="vertical" class="mx-1 h-5" />
+
     <UButton
-      v-for="mode in ['TCP', 'UDP'] as RelayMode[]"
-      :key="mode"
-      size="xs"
-      :variant="appState.activeTab?.mode === mode ? 'solid' : 'outline'"
-      :color="appState.activeTab?.mode === mode ? 'primary' : 'neutral'"
-      :disabled="!tabId"
-      @click="setMode(mode)"
-    >
-      {{ mode }}
-    </UButton>
-    <span class="mx-1 h-4 w-px bg-slate-300" />
-    <UButton
-      size="xs"
+      size="sm"
       variant="outline"
+      color="neutral"
+      :icon="appState.sendAreaVisible ? 'i-lucide-eye-off' : 'i-lucide-eye'"
+      :label="appState.sendAreaVisible ? '隐藏发送区域' : '显示发送区域'"
       @click="appState.sendAreaVisible = !appState.sendAreaVisible"
+    />
+    <UTooltip text="将当前所有标签的参数写入 usopp-config.txt">
+      <UButton
+        size="sm"
+        variant="outline"
+        color="neutral"
+        icon="i-lucide-save"
+        label="保存参数"
+        :disabled="!tabId"
+        @click="saveParameters"
+      />
+    </UTooltip>
+
+    <USeparator orientation="vertical" class="mx-1 h-5" />
+
+    <UButton
+      size="sm"
+      variant="outline"
+      color="neutral"
+      icon="i-lucide-refresh-cw"
+      label="检查更新"
+      :loading="isChecking"
+      @click="manualCheck"
+    />
+    <UBadge
+      v-if="updateStatusText"
+      :color="updateTone"
+      variant="soft"
+      size="sm"
+      class="max-w-64 truncate"
     >
-      {{ appState.sendAreaVisible ? "隐藏发送区域" : "显示发送区域" }}
-    </UButton>
-    <UButton size="xs" variant="outline" :disabled="!tabId" @click="saveParameters">
-      保存参数设置
-    </UButton>
-    <span class="mx-1 h-4 w-px bg-slate-300" />
-    <UButton size="xs" variant="outline" :loading="isChecking" @click="manualCheck">
-      检查更新
-    </UButton>
-    <span v-if="updateStatusText" class="text-[11px] text-slate-500">{{ updateStatusText }}</span>
-    <UButton v-if="phase === 'available'" size="xs" color="primary" @click="startDownload">
-      下载更新
-    </UButton>
-    <UButton v-if="phase === 'ready'" size="xs" color="primary" @click="restartApp"> 重启 </UButton>
-    <span class="ml-auto text-[11px] text-slate-400">每个标签独立承载一个中转实例</span>
+      <span
+        class="me-1.5 inline-block size-1.5 shrink-0 rounded-full bg-current"
+        aria-hidden="true"
+      />
+      {{ updateStatusText }}
+    </UBadge>
+    <UProgress
+      v-if="isDownloading"
+      :model-value="downloadPercent"
+      size="xs"
+      color="primary"
+      class="w-24"
+      aria-label="更新下载进度"
+    />
+    <UButton
+      v-if="phase === 'available'"
+      size="sm"
+      color="primary"
+      icon="i-lucide-download"
+      label="下载更新"
+      @click="startDownload"
+    />
+    <UButton
+      v-if="phase === 'ready'"
+      size="sm"
+      color="primary"
+      icon="i-lucide-rotate-ccw"
+      label="重启应用"
+      @click="restartApp"
+    />
+
+    <span class="ms-auto hidden items-center gap-1.5 text-xs text-muted xl:flex">
+      <UIcon name="i-lucide-info" class="size-3.5" />
+      每个标签独立承载一个中转实例
+    </span>
   </div>
 </template>

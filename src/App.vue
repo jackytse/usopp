@@ -24,15 +24,30 @@ onMounted(async () => {
 
 <template>
   <UApp>
-    <div class="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-800">
+    <div class="flex h-screen min-h-0 flex-col overflow-hidden bg-default text-default">
       <header
-        class="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2"
+        class="flex shrink-0 items-center justify-between gap-3 border-b border-muted bg-elevated px-4 py-2.5"
       >
-        <div class="flex items-center gap-2">
-          <span class="text-sm font-bold tracking-wide text-blue-700">USOPP</span>
-          <span class="text-xs text-slate-500">TCP/UDP 数据中转工具</span>
+        <div class="flex min-w-0 items-center gap-3">
+          <span
+            class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-inverted shadow-sm"
+          >
+            <UIcon name="i-lucide-waypoints" class="size-4.5" />
+          </span>
+          <div class="min-w-0">
+            <div class="flex items-baseline gap-2">
+              <span class="text-sm font-semibold tracking-wide text-highlighted">USOPP</span>
+              <span class="hidden text-xs text-muted sm:inline">TCP/UDP 数据中转工具</span>
+            </div>
+            <p class="mt-0.5 hidden text-xs text-muted md:block">
+              多标签独立实例 · 平台与终端双向透传
+            </p>
+          </div>
         </div>
-        <span class="text-[11px] text-slate-400">RR 平台→终端 · LR 终端→平台</span>
+        <div class="hidden items-center gap-1.5 text-xs text-muted lg:flex">
+          <UIcon name="i-lucide-arrow-right-left" class="size-3.5" />
+          <span>RR 平台→终端 · LR 终端→平台</span>
+        </div>
       </header>
       <TabBar />
       <ToolBar />

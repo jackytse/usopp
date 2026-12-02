@@ -1,11 +1,41 @@
 @import "tailwindcss";
 @import "@nuxt/ui";
 
-:root {
-  font-family:
+/* 品牌色：克制的项目蓝紫，替代默认绿色实心按钮的陈旧观感。 */
+@theme static {
+  --color-brand-50: #eef2ff;
+  --color-brand-100: #e0e7ff;
+  --color-brand-200: #c7d2fe;
+  --color-brand-300: #a5b4fc;
+  --color-brand-400: #818cf8;
+  --color-brand-500: #6366f1;
+  --color-brand-600: #4f46e5;
+  --color-brand-700: #4338ca;
+  --color-brand-800: #3730a3;
+  --color-brand-900: #312e81;
+  --color-brand-950: #1e1b4b;
+
+  --font-sans:
     -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: #0f172a;
-  background: #f8fafc;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+}
+
+:root {
+  --ui-primary: var(--color-brand-600);
+  --ui-radius: 0.5rem;
+
+  /* 数据区受控深色 token：仅用于报文控制台，不参与通用控件配色。 */
+  --console-bg: #0c1424;
+  --console-border: #263657;
+  --console-fg: #e8eef8;
+  --console-muted: #93a5c4;
+  --console-direction: #ffadad;
+  --console-hex: #8ec5ff;
+  --console-hover: rgba(255, 255, 255, 0.045);
+}
+
+.dark {
+  --ui-primary: var(--color-brand-400);
 }
 
 html,
@@ -16,54 +46,69 @@ body,
   overflow: hidden;
 }
 
-.usopp-panel {
-  @apply rounded-md border border-slate-200 bg-white px-3 py-2 shadow-sm;
+body {
+  @apply text-sm antialiased;
 }
 
-.usopp-label {
-  @apply text-xs font-medium text-slate-600;
+/* 配置区的轻量滚动条：与 Nuxt UI 语义边框协调，不抢内容注意力。 */
+.panel-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-border-muted) transparent;
 }
 
-.usopp-field {
-  @apply w-full rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-800 outline-none focus:border-blue-500;
+.panel-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
 }
 
-.usopp-btn {
-  @apply rounded border border-slate-300 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50;
+.panel-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background-clip: content-box;
+  background-color: var(--ui-border-muted);
 }
 
-.usopp-group {
-  @apply rounded border border-slate-300 bg-slate-50/70 p-2;
+.panel-scroll::-webkit-scrollbar-track {
+  background: transparent;
 }
 
-.usopp-group-title {
-  @apply mb-2 text-xs font-semibold text-slate-700;
+/* 报文控制台：深色表面 + 高对比度排版高亮。 */
+.console-surface {
+  background: var(--console-bg);
+  color: var(--console-fg);
 }
 
-.usopp-data {
-  @apply h-full w-full overflow-auto whitespace-pre-wrap break-all bg-slate-950 p-2 font-mono text-xs leading-5 text-slate-100;
+.console-line {
+  @apply flex gap-2 rounded px-1 py-0.5 transition-colors;
 }
 
-.usopp-data-hex {
-  color: #93c5fd;
+.console-line:hover {
+  background: var(--console-hover);
 }
 
-.usopp-data-direction {
-  color: #f87171;
+.console-direction {
+  color: var(--console-direction);
 }
 
-.status-dot {
-  @apply inline-block h-2.5 w-2.5 rounded-full align-middle;
+.console-hex {
+  color: var(--console-hex);
 }
 
-.status-dot--idle {
-  background: #ef4444;
+.console-muted {
+  color: var(--console-muted);
 }
 
-.status-dot--running {
-  background: #22c55e;
+.console-surface::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
 }
 
-.status-dot--warning {
-  background: #eab308;
+.console-surface::-webkit-scrollbar-thumb {
+  border: 2px solid var(--console-bg);
+  border-radius: 9999px;
+  background: var(--console-border);
+}
+
+.console-surface::-webkit-scrollbar-track {
+  background: transparent;
 }

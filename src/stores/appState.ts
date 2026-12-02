@@ -197,13 +197,14 @@ export const useAppState = defineStore("appState", () => {
   }
 
   async function createInstance(tabId: string, mode: RelayMode): Promise<string | null> {
-    const response = await invokeCommand<string>("create_instance", { tab_id: tabId, mode });
+    // Tauri v2 命令参数默认 camelCase（Rust tab_id -> JS tabId）；事件 payload 才是 snake_case。
+    const response = await invokeCommand<string>("create_instance", { tabId, mode });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.data;
   }
 
   async function disposeInstance(tabId: string): Promise<void> {
-    const response = await invokeCommand<void>("dispose_instance", { instance_id: tabId });
+    const response = await invokeCommand<void>("dispose_instance", { instanceId: tabId });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
   }
 
@@ -227,45 +228,45 @@ export const useAppState = defineStore("appState", () => {
 
   async function startTcp(tabId: string, cfg: TcpConfig): Promise<boolean> {
     updateTcpConfig(tabId, cfg);
-    const response = await invokeCommand<void>("tcp_connect", { instance_id: tabId, cfg });
+    const response = await invokeCommand<void>("tcp_connect", { instanceId: tabId, cfg });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.code === 0;
   }
 
   async function stopTcp(tabId: string): Promise<boolean> {
-    const response = await invokeCommand<void>("tcp_disconnect", { instance_id: tabId });
+    const response = await invokeCommand<void>("tcp_disconnect", { instanceId: tabId });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.code === 0;
   }
 
   async function startListen(tabId: string, port: number): Promise<boolean> {
-    const response = await invokeCommand<void>("tcp_listen", { instance_id: tabId, port });
+    const response = await invokeCommand<void>("tcp_listen", { instanceId: tabId, port });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.code === 0;
   }
 
   async function stopListen(tabId: string): Promise<boolean> {
-    const response = await invokeCommand<void>("tcp_stop_listen", { instance_id: tabId });
+    const response = await invokeCommand<void>("tcp_stop_listen", { instanceId: tabId });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.code === 0;
   }
 
   async function startUdp(tabId: string, cfg: UdpConfig): Promise<boolean> {
     updateUdpConfig(tabId, cfg);
-    const response = await invokeCommand<void>("udp_start", { instance_id: tabId, cfg });
+    const response = await invokeCommand<void>("udp_start", { instanceId: tabId, cfg });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.code === 0;
   }
 
   async function stopUdp(tabId: string): Promise<boolean> {
-    const response = await invokeCommand<void>("udp_stop", { instance_id: tabId });
+    const response = await invokeCommand<void>("udp_stop", { instanceId: tabId });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.code === 0;
   }
 
   async function setForward(tabId: string, enabled: boolean): Promise<void> {
     const response = await invokeCommand<void>("set_forward", {
-      instance_id: tabId,
+      instanceId: tabId,
       enabled,
     });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
@@ -273,7 +274,7 @@ export const useAppState = defineStore("appState", () => {
 
   async function setInstanceTimeout(tabId: string, seconds: number): Promise<void> {
     const response = await invokeCommand<void>("set_timeout", {
-      instance_id: tabId,
+      instanceId: tabId,
       seconds,
     });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
@@ -282,7 +283,7 @@ export const useAppState = defineStore("appState", () => {
   async function sendToPlatform(tabId: string, text: string): Promise<boolean> {
     const bytes = Array.from(new TextEncoder().encode(text));
     const response = await invokeCommand<void>("send_to_platform", {
-      instance_id: tabId,
+      instanceId: tabId,
       bytes,
     });
     if (response.code !== 0) {
@@ -301,7 +302,7 @@ export const useAppState = defineStore("appState", () => {
   async function sendToTerminal(tabId: string, text: string): Promise<boolean> {
     const bytes = Array.from(new TextEncoder().encode(text));
     const response = await invokeCommand<void>("send_to_terminal", {
-      instance_id: tabId,
+      instanceId: tabId,
       bytes,
     });
     if (response.code !== 0) {
@@ -319,7 +320,7 @@ export const useAppState = defineStore("appState", () => {
 
   async function exportLog(tabId: string, content: string): Promise<string | null> {
     const response = await invokeCommand<string>("export_log", {
-      instance_id: tabId,
+      instanceId: tabId,
       content,
     });
     if (response.code !== 0) {

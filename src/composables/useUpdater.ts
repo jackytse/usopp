@@ -230,7 +230,7 @@ export function useStartupUpdateCheck() {
         title: "更新下载安装失败",
         description: errorMessage.value,
         color: "error",
-        icon: "i-lucide-circle-alert",
+        icon: "i-lucide-circle-exclamation-point",
       });
     }
   }
@@ -242,7 +242,7 @@ export function useStartupUpdateCheck() {
       toast.add({
         title: `发现新版本 v${newVersion.value}`,
         color: "info",
-        icon: "i-lucide-arrow-up-circle",
+        icon: "i-lucide-circle-arrow-up",
         duration: 0, // 更新提示不自动消失，避免用户没看到就错过
         actions: [{ label: "立即更新", onClick: () => void installFromToast() }],
       });

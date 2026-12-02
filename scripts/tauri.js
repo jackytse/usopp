@@ -2,7 +2,8 @@
 /**
  * Tauri CLI 包装器（`pnpm tauri ...` 的统一入口）。
  *
- * 解决两类 macOS 打包环境兼容问题，且只作用于 `build` 子命令，`dev` 原样透传：
+ * 解决两类 macOS 打包环境兼容问题（只作用于 `build` 子命令）；`dev` 子命令
+ * 单独关闭 Cargo 增量编译以规避增量会话锁删除失败的警告：
  *
  * 1) tauri-bundler 打 .dmg 时会调用 AppleScript 让 Finder 美化 DMG 窗口；
  *    在无 GUI / CI / 受限终端下该步骤报 "A privilege violation (-10004)"。
@@ -20,8 +21,16 @@ import path from "node:path";
 
 const args = process.argv.slice(2);
 const isBuild = args.includes("build");
+const isDev = args.includes("dev");
 
 const env = { ...process.env };
+
+// dev 模式下关闭 Cargo 增量编译：Windows 上增量会话锁删除会持续报
+// "error deleting lock file ... os error 5" 警告。只作用于本次派生的子进程，
+// 不写全局/持久化环境变量；用户显式设置过 CARGO_INCREMENTAL 时予以尊重。
+if (isDev && !env.CARGO_INCREMENTAL) {
+  env.CARGO_INCREMENTAL = "0";
+}
 
 if (isBuild) {
   if (!env.CI) env.CI = "true";
