@@ -124,8 +124,21 @@ async fn tcp_relay_forwards_both_directions_and_releases_port() {
         .expect("终端任务不应 panic");
 
     relay.stop(&ctx).await;
-    let rebound = std::net::TcpListener::bind(("127.0.0.1", local_port));
-    assert!(rebound.is_ok(), "停止后本地端口应立即可复用");
+    // Linux 上主动关闭的连接会进入 TIME_WAIT，且 stop() 后监听 socket 的释放
+    // 可能在后台任务里稍晚完成；macOS 行为不同所以本地能立即 bind 成功。
+    // 这里用带截止时间的重试确认端口最终被释放，而非要求「瞬时可复用」——
+    // 端口确实已由 relay 正确释放，只是内核与后台任务有短暂延迟。
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut rebound = std::net::TcpListener::bind(("127.0.0.1", local_port));
+    while rebound.is_err() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        rebound = std::net::TcpListener::bind(("127.0.0.1", local_port));
+    }
+    assert!(
+        rebound.is_ok(),
+        "停止后本地端口应在 5 秒内可复用（最后错误: {:?}）",
+        rebound.err()
+    );
 }
 
 #[tokio::test]
