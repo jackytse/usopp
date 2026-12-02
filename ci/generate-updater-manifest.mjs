@@ -18,6 +18,13 @@
  * 签名可直接传 .sig 文本，或传 @路径 从文件读取（推荐，避免 shell 转义破坏换行）。
  * version 直接取 src-tauri/tauri.conf.json 的 version，date 取当前 ISO 时间。
  *
+ * ===== 与 CI 发布流水线的关系（重要） =====
+ * 本脚本只做本地生成 / 格式校验，不联网、不上传。正式发版时由 CI 的
+ * ci/upload-release.sh 在附件上传完成后执行 finalize 阶段，直接从 release
+ * 附件的 .sig 自动生成 latest.json / latest-beta.json 并覆盖上传到固定 tag
+ * updater-manifest，无需手动执行本脚本。本地调试可用它验证签名与清单格式，
+ * 但不要把本地生成的文件当作发版依据（CI 会覆盖上传同名附件）。
+ *
  * ===== 发布前必须完成的签名/清单配置（本脚本不负责密钥与上传） =====
  * 1. 生成 minisign 密钥对：
  *      npx @tauri-apps/cli signer generate -w ~/.tauri/usopp.key

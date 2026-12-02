@@ -107,6 +107,13 @@ impl TabMeta {
     }
 }
 
+/// serde 缺字段兜底：应用内自动更新检测默认开启。
+/// 旧版 usopp-config.txt 没有 autoCheckUpdate 字段，反序列化时用它回填 true，
+/// 与前端 settings.ts hydrate 的 ?? true 容错形成双保险。
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalSettings {
@@ -115,6 +122,9 @@ pub struct GlobalSettings {
     pub timeout_seconds: u32,
     pub auto_scroll: bool,
     pub send_area_visible: bool,
+    /// 启动后自动检测更新；缺省（旧配置）为 true。
+    #[serde(default = "default_true")]
+    pub auto_check_update: bool,
 }
 
 impl Default for GlobalSettings {
@@ -125,6 +135,7 @@ impl Default for GlobalSettings {
             timeout_seconds: 3,
             auto_scroll: true,
             send_area_visible: true,
+            auto_check_update: true,
         }
     }
 }
@@ -201,6 +212,36 @@ impl PersistedConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_global_settings_defaults_auto_check_update_to_true() {
+        // 旧版 usopp-config.txt 的 global 没有 autoCheckUpdate 字段；
+        // serde(default = "default_true") 必须把它回填为 true，保证升级后
+        // 自动检测仍默认开启（与前端 hydrate 的 ?? true 容错一致）。
+        let legacy = r#"{
+            "version": 1,
+            "tabs": [],
+            "activeTabId": "",
+            "global": {
+                "hexDisplayDefault": false,
+                "forwardDefault": true,
+                "timeoutSeconds": 3,
+                "autoScroll": true,
+                "sendAreaVisible": true
+            },
+            "sendHistory": []
+        }"#;
+        let cfg = PersistedConfig::from_json(legacy);
+        assert!(cfg.global.auto_check_update);
+
+        // 显式关闭的值不能被默认值覆盖，确保开关可持久化。
+        let disabled = legacy.replace(
+            "\"sendAreaVisible\": true",
+            "\"sendAreaVisible\": true, \"autoCheckUpdate\": false",
+        );
+        let cfg = PersistedConfig::from_json(&disabled);
+        assert!(!cfg.global.auto_check_update);
+    }
 
     #[test]
     fn send_history_is_capped_at_200() {

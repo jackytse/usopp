@@ -90,6 +90,7 @@ fn qa_config_roundtrip_checkboxes_history_cap_and_broken_file() {
         timeout_seconds: 7,
         auto_scroll: false,
         send_area_visible: false,
+        auto_check_update: true,
     };
     for i in 0..205 {
         cfg.send_history.push(history(i));
