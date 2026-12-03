@@ -7,7 +7,6 @@ export const useSettingsStore = defineStore("settings", () => {
   const defaults = createDefaultSettings();
   const hexDisplayDefault = ref(defaults.hexDisplayDefault);
   const forwardDefault = ref(defaults.forwardDefault);
-  const timeoutSeconds = ref(defaults.timeoutSeconds);
   const autoScroll = ref(defaults.autoScroll);
   const sendAreaVisible = ref(defaults.sendAreaVisible);
   const autoCheckUpdate = ref(defaults.autoCheckUpdate);
@@ -16,7 +15,6 @@ export const useSettingsStore = defineStore("settings", () => {
     return {
       hexDisplayDefault: hexDisplayDefault.value,
       forwardDefault: forwardDefault.value,
-      timeoutSeconds: timeoutSeconds.value,
       autoScroll: autoScroll.value,
       sendAreaVisible: sendAreaVisible.value,
       autoCheckUpdate: autoCheckUpdate.value,
@@ -26,7 +24,6 @@ export const useSettingsStore = defineStore("settings", () => {
   function hydrate(settings: GlobalSettings): void {
     hexDisplayDefault.value = settings.hexDisplayDefault;
     forwardDefault.value = settings.forwardDefault;
-    timeoutSeconds.value = settings.timeoutSeconds;
     autoScroll.value = settings.autoScroll;
     sendAreaVisible.value = settings.sendAreaVisible;
     // 旧版 usopp-config.txt 无该字段，Rust 端反序列化时会忽略未知字段，
@@ -37,7 +34,6 @@ export const useSettingsStore = defineStore("settings", () => {
   return {
     hexDisplayDefault,
     forwardDefault,
-    timeoutSeconds,
     autoScroll,
     sendAreaVisible,
     autoCheckUpdate,

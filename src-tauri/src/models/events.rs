@@ -1,4 +1,4 @@
-//! 事件数据模型：事件名、数据事件、状态、错误与超时。
+//! 事件数据模型：事件名、数据事件、状态与错误。
 //! 事件 payload 字段统一 snake_case，与架构文档第 3.3 节一致。
 
 use crate::error::RelayError;
@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 pub const EVENT_DATA: &str = "relay://data";
 pub const EVENT_STATUS: &str = "relay://status";
 pub const EVENT_ERROR: &str = "relay://error";
-pub const EVENT_TIMEOUT: &str = "relay://timeout";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
@@ -18,7 +17,6 @@ pub enum ConnState {
     Listening,
     Running,
     Error,
-    Timeout,
 }
 
 impl ConnState {
@@ -30,9 +28,9 @@ impl ConnState {
         )
     }
 
-    /// 黄灯语义：连接态异常或超时。
+    /// 黄灯语义：连接态异常。
     pub fn is_warning(self) -> bool {
-        matches!(self, ConnState::Error | ConnState::Timeout)
+        matches!(self, ConnState::Error)
     }
 }
 
@@ -82,6 +80,8 @@ pub struct InstanceStatus {
     pub state: ConnState,
     pub platform_connected: bool,
     pub terminal_connected: bool,
+    /// 本地端口监听位，与平台连接、终端接入彼此独立。
+    pub terminal_listening: bool,
     pub message: String,
 }
 
@@ -92,6 +92,7 @@ impl InstanceStatus {
             state: ConnState::Idle,
             platform_connected: false,
             terminal_connected: false,
+            terminal_listening: false,
             message: "未启动".to_string(),
         }
     }
@@ -99,12 +100,3 @@ impl InstanceStatus {
 
 /// `relay://error` 的 payload，错误码为数字。
 pub type RelayErrorEvent = RelayError;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub struct TimeoutEvent {
-    pub instance_id: String,
-    pub target: String,
-    pub state: ConnState,
-    pub message: String,
-}

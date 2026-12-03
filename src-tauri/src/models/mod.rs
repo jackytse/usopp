@@ -6,6 +6,6 @@ pub use config::{
     MAX_SEND_HISTORY,
 };
 pub use events::{
-    ConnState, Direction, InstanceStatus, RelayDataEvent, RelayErrorEvent, TimeoutEvent,
-    EVENT_DATA, EVENT_ERROR, EVENT_STATUS, EVENT_TIMEOUT,
+    ConnState, Direction, InstanceStatus, RelayDataEvent, RelayErrorEvent, EVENT_DATA, EVENT_ERROR,
+    EVENT_STATUS,
 };

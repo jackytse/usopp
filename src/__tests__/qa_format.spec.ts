@@ -52,12 +52,11 @@ describe("QA - 格式化与方向/事件约定", () => {
     expect(formatLogLine(event, false)).toBe("[RR::2026-12-01 16:55:56.674] _");
   });
 
-  it("事件名固定为 relay://data|status|error|timeout", () => {
+  it("事件名固定为 relay://data|status|error", () => {
     expect({ ...RELAY_EVENTS }).toEqual({
       DATA: "relay://data",
       STATUS: "relay://status",
       ERROR: "relay://error",
-      TIMEOUT: "relay://timeout",
     });
   });
 
@@ -79,10 +78,12 @@ describe("QA - 格式化与方向/事件约定", () => {
       state: "CONNECTED",
       platform_connected: true,
       terminal_connected: false,
+      terminal_listening: false,
       message: "平台服务器已连接",
     });
     expect(status.platformConnected).toBe(true);
     expect(status.terminalConnected).toBe(false);
+    expect(status.terminalListening).toBe(false);
     expect(status.state).toBe("CONNECTED");
   });
 });

@@ -1,4 +1,4 @@
-//! RelayManager：实例注册表、配置存取、生命周期与超时轮询。
+//! RelayManager：实例注册表、配置存取与生命周期管理。
 
 use std::collections::HashMap;
 use std::fs;
@@ -120,15 +120,6 @@ impl RelayManager {
         Ok(())
     }
 
-    pub async fn set_timeout(&self, instance_id: &str, seconds: u32) -> Result<(), RelayError> {
-        let instances = self.instances.lock().await;
-        let instance = instances
-            .get(instance_id)
-            .ok_or_else(|| RelayError::invalid_param(instance_id, "实例不存在"))?;
-        instance.set_timeout(seconds);
-        Ok(())
-    }
-
     pub async fn send_to_platform(
         &self,
         instance_id: &str,
@@ -169,17 +160,6 @@ impl RelayManager {
         Ok(())
     }
 
-    pub async fn evaluate_all(&self, sink: &EventSink) {
-        let ids: Vec<String> = self.instances.lock().await.keys().cloned().collect();
-        for id in ids {
-            let instances = self.instances.lock().await;
-            if let Some(instance) = instances.get(&id) {
-                instance.evaluate_connection_state();
-            }
-        }
-        let _ = sink;
-    }
-
     pub async fn shutdown_all(&self) -> Result<(), RelayError> {
         let mut ids: Vec<String> = self.instances.lock().await.keys().cloned().collect();
         ids.sort();
@@ -201,24 +181,51 @@ impl RelayManager {
         Ok(())
     }
 
-    /// 导出显示区日志：UTF-8、Unix 换行、带毫秒时间戳（前端已格式化）。
-    pub fn export_log(&self, instance_id: &str, content: &str) -> Result<PathBuf, RelayError> {
-        let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
-        let mut text = normalized;
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
+    /// 导出日志的默认文件名：安全 id + 本地时间戳，供保存对话框预填。
+    pub fn export_log_file_name(&self, instance_id: &str) -> String {
         let stamp = chrono::Local::now().format("%Y%m%d%H%M%S");
         let safe_id: String = instance_id
             .chars()
             .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' { ch } else { '_' })
             .collect();
-        let file_name = format!("usopp-log-{safe_id}-{stamp}.txt");
-        let dir = self.store.base_dir().join("logs");
-        fs::create_dir_all(&dir).map_err(|err| RelayError::io_error("logs", &err.to_string()))?;
-        let path = dir.join(file_name);
+        format!("usopp-log-{safe_id}-{stamp}.txt")
+    }
+
+    /// 导出日志的默认目录（应用配置目录下的 logs），用作保存对话框起始目录。
+    pub fn export_log_directory(&self) -> PathBuf {
+        self.store.base_dir().join("logs")
+    }
+
+    /// 确保保存对话框的默认目录存在；失败时对话框仍可回落到系统默认目录。
+    pub fn ensure_export_log_directory(&self) {
+        let _ = fs::create_dir_all(self.export_log_directory());
+    }
+
+    /// 把显示区日志按既有口径规范化后写入用户选定路径。
+    pub fn export_log_to(
+        &self,
+        _instance_id: &str,
+        content: &str,
+        path: PathBuf,
+    ) -> Result<PathBuf, RelayError> {
+        let mut text = content.replace("\r\n", "\n").replace('\r', "\n");
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| RelayError::io_error("logs", &err.to_string()))?;
+        }
         fs::write(&path, text.as_bytes())
             .map_err(|err| RelayError::io_error("logs", &err.to_string()))?;
         Ok(path)
+    }
+
+    /// 兼容旧调用：不经对话框，直接写到默认 logs 目录。
+    pub fn export_log(&self, instance_id: &str, content: &str) -> Result<PathBuf, RelayError> {
+        let path = self
+            .export_log_directory()
+            .join(self.export_log_file_name(instance_id));
+        self.export_log_to(instance_id, content, path)
     }
 }

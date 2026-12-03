@@ -6,7 +6,6 @@ export const RELAY_EVENTS = {
   DATA: "relay://data",
   STATUS: "relay://status",
   ERROR: "relay://error",
-  TIMEOUT: "relay://timeout",
 } as const;
 
 export interface ApiResponse<T> {
@@ -28,6 +27,8 @@ export interface InstanceStatusPayload {
   state: ConnState;
   platform_connected: boolean;
   terminal_connected: boolean;
+  /** 后端独立上报的本地监听位；旧后端缺字段时由消费方按 state 回退。 */
+  terminal_listening: boolean;
   message: string;
 }
 
@@ -35,13 +36,6 @@ export interface RelayErrorPayload {
   code: number;
   message: string;
   instance_id: string;
-}
-
-export interface TimeoutEventPayload {
-  instance_id: string;
-  target: string;
-  state: ConnState;
-  message: string;
 }
 
 export function toBytes(payload: number[] | Uint8Array): number[] {
@@ -65,6 +59,7 @@ export function mapInstanceStatus(payload: InstanceStatusPayload): InstanceStatu
     state: payload.state,
     platformConnected: payload.platform_connected,
     terminalConnected: payload.terminal_connected,
+    terminalListening: payload.terminal_listening,
     message: payload.message,
   };
 }

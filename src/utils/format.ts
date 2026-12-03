@@ -1,4 +1,5 @@
 import type { Direction, RelayDataEvent } from "@/types/relay";
+import type { SystemEvent } from "@/types/views";
 
 const HEX_UPPER = "0123456789ABCDEF";
 
@@ -47,4 +48,35 @@ export function formatByteCount(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** 运行时长：无运行起点返回 "—"，不显示假倒计时。 */
+export function formatUptime(durationMs: number | null): string {
+  if (durationMs == null || !Number.isFinite(durationMs) || durationMs < 0) return "—";
+  const totalSeconds = Math.floor(durationMs / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return `${hours} h ${pad(minutes)} m`;
+  if (minutes > 0) return `${minutes} m ${pad(seconds)} s`;
+  return `${seconds} s`;
+}
+
+/** 报文速率（条/s）：来自真实 1 秒桶计数。 */
+export function formatRate(eventsPerSecond: number): string {
+  const value = Number.isFinite(eventsPerSecond) && eventsPerSecond > 0 ? eventsPerSecond : 0;
+  return `${value.toFixed(value < 10 ? 1 : 0)} 条/s`;
+}
+
+/** 应用层转发吞吐：由 payload.length 分桶得到，不冒称系统网卡指标。 */
+export function formatThroughput(bytesPerSecond: number): string {
+  const value = Number.isFinite(bytesPerSecond) && bytesPerSecond > 0 ? bytesPerSecond : 0;
+  // 接近 1 MB 时直接用 MB/s 表达，与监控图的量级读数一致。
+  if (value >= 512 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB/s`;
+  return `${formatByteCount(value)}/s`;
+}
+
+/** 导出日志中的系统事件行（与数据事件共用毫秒时间戳）。 */
+export function formatSystemEventLine(event: SystemEvent): string {
+  return `[系统事件::${formatTimestamp(event.timestampMs)}] ${event.label} · ${event.address} · ${event.result}`;
 }

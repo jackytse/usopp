@@ -14,8 +14,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::error::RelayError;
 use crate::models::events::{
-    InstanceStatus, RelayDataEvent, RelayErrorEvent, TimeoutEvent, EVENT_DATA, EVENT_ERROR,
-    EVENT_STATUS, EVENT_TIMEOUT,
+    InstanceStatus, RelayDataEvent, RelayErrorEvent, EVENT_DATA, EVENT_ERROR, EVENT_STATUS,
 };
 
 pub use forward::ForwardTask;
@@ -49,7 +48,7 @@ impl EventSink {
         let flusher = sink.clone();
         // 本方法在 Tauri setup 回调中调用，该上下文没有 Tokio 1.x reactor。
         // 裸 tokio::spawn 会 panic（there is no reactor running），必须改用
-        // Tauri 自带的 async runtime（底层为 Tokio），与 lib.rs 中的轮询任务一致。
+        // Tauri 自带的 async runtime（底层为 Tokio），无需 UI 侧 reactor。
         tauri::async_runtime::spawn(async move {
             let mut ticker = tokio::time::interval(Duration::from_millis(DATA_BATCH_WINDOW_MS));
             loop {
@@ -109,11 +108,6 @@ impl EventSink {
         }
     }
 
-    pub fn emit_timeout(&self, event: TimeoutEvent) {
-        if let Some(app) = &self.app {
-            let _ = app.emit(EVENT_TIMEOUT, event);
-        }
-    }
 }
 
 /// 所有转发组件共享的上下文。

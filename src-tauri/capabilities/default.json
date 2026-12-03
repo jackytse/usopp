@@ -1,17 +1,24 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "主窗口所需基础权限：事件、窗口聚焦、文件系统（日志导出）、应用内更新与重启",
+  "description": "主窗口所需基础权限：事件、窗口聚焦与关闭确认、文件系统（日志导出）、保存对话框、应用内更新与重启",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "core:event:default",
     "core:window:default",
     "core:window:allow-set-focus",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-start-dragging",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close",
+    "core:window:allow-destroy",
     "fs:default",
     "fs:allow-write-text-file",
     "fs:allow-read-text-file",
     "fs:allow-mkdir",
+    "dialog:default",
     "updater:default",
     "process:allow-restart"
   ]

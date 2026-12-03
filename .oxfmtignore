@@ -4,3 +4,5 @@ src-tauri/target/
 src-tauri/gen/
 docs/
 pnpm-lock.yaml
+# 原型逐字节副本：格式化会改写内联 CSS/IIFE，破坏唯一视觉/交互 SSOT
+index.html

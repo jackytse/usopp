@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
 
-use crate::error::ApiResponse;
+use crate::error::{ApiResponse, RelayError};
 use crate::models::config::{PersistedConfig, RelayMode, TabMeta, TcpConfig, UdpConfig};
 use crate::models::InstanceStatus;
 use crate::relay::RelayManager;
@@ -88,15 +89,6 @@ pub async fn set_forward(
 }
 
 #[tauri::command]
-pub async fn set_timeout(
-    app: AppHandle,
-    instance_id: String,
-    seconds: u32,
-) -> ApiResponse<()> {
-    ApiResponse::from_result(manager(&app).set_timeout(&instance_id, seconds).await)
-}
-
-#[tauri::command]
 pub async fn send_to_platform(
     app: AppHandle,
     instance_id: String,
@@ -125,8 +117,32 @@ pub async fn export_log(
     instance_id: String,
     content: String,
 ) -> ApiResponse<String> {
-    let result = manager(&app)
-        .export_log(&instance_id, &content)
+    let relay = manager(&app);
+    let file_name = relay.export_log_file_name(&instance_id);
+    relay.ensure_export_log_directory();
+    let default_dir = relay.export_log_directory();
+
+    // Tauri command 运行在 async runtime 工作线程（非 UI 主线程），可用 blocking API。
+    // 默认文件名与目录沿用旧行为，用户可在系统保存对话框里自由改目录与文件名。
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("文本文件", &["txt"])
+        .set_title("导出报文日志")
+        .set_directory(&default_dir)
+        .set_file_name(&file_name)
+        .blocking_save_file();
+
+    let Some(file_path) = picked else {
+        return ApiResponse::from_error(RelayError::export_cancelled());
+    };
+    let path = match file_path.into_path() {
+        Ok(path) => path,
+        Err(err) => return ApiResponse::from_error(RelayError::io_error("logs", &err.to_string())),
+    };
+
+    let result = relay
+        .export_log_to(&instance_id, &content, path)
         .map(|path| path.to_string_lossy().to_string());
     ApiResponse::from_result(result)
 }

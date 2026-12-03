@@ -1,5 +1,5 @@
 //! QA 针对性验证：错误码映射、配置往返、转发开关、UDP 超限完整转发与去重、
-//! 基于连接态的超时（0=立即、恢复清黄灯）。
+//! 以及 TCP 断线由 STATUS 事件直接上报。
 //! 断言以 PRD/架构第 8 节约定为准，如失败应判为源码 Bug。
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -87,7 +87,6 @@ fn qa_config_roundtrip_checkboxes_history_cap_and_broken_file() {
     cfg.global = GlobalSettings {
         hex_display_default: true,
         forward_default: false,
-        timeout_seconds: 7,
         auto_scroll: false,
         send_area_visible: false,
         auto_check_update: true,
@@ -105,6 +104,7 @@ fn qa_config_roundtrip_checkboxes_history_cap_and_broken_file() {
     assert!(content.contains("\"sendAreaVisible\""));
     assert!(content.contains("\"sendHistory\""));
     assert!(!dir.join("usopp-config.txt.tmp").exists(), "原子写入后不应残留 .tmp");
+    assert!(!content.contains("timeoutSeconds"), "链路超时字段不应再写盘");
 
     // 2) 往返保留复选框/终端地址/全局设置，历史上限 200 且 FIFO 丢最旧。
     let loaded = store.load().expect("读取配置应成功");
@@ -116,7 +116,6 @@ fn qa_config_roundtrip_checkboxes_history_cap_and_broken_file() {
     assert_eq!(loaded.tabs[0].udp_config.recv_char_limit, 64);
     assert!(!loaded.global.forward_default);
     assert!(!loaded.global.send_area_visible);
-    assert_eq!(loaded.global.timeout_seconds, 7);
     assert_eq!(loaded.send_history.len(), 200);
     assert_eq!(loaded.send_history[0].content, "5");
     assert_eq!(loaded.send_history[199].content, "204");
@@ -176,7 +175,6 @@ async fn qa_tcp_forward_flag_off_blocks_relay_and_on_restores() {
         local_listen_port: local_port,
         forward_enabled: true,
         hex_display: false,
-        timeout_seconds: 3,
     };
     let mut relay = TcpRelay::new(cfg.clone(), &ctx);
     relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
@@ -235,7 +233,6 @@ async fn qa_udp_oversize_packet_is_forwarded_complete_not_truncated() {
         recv_char_limit: 4, // 远小于测试报文，必然触发超限
         forward_enabled: true,
         hex_display: false,
-        timeout_seconds: 3,
     };
     let mut relay = UdpRelay::new(cfg.clone());
     relay.start(cfg, &ctx).await.expect("启动 UDP 应成功");
@@ -261,8 +258,8 @@ async fn qa_udp_oversize_packet_is_forwarded_complete_not_truncated() {
 }
 
 #[tokio::test]
-async fn qa_timeout_is_connection_state_based_zero_immediate_and_recovery_clears() {
-    // 平台 1：接入后立即断开，制造“平台连接态异常”。
+async fn qa_platform_drop_reports_error_without_timeout_polling() {
+    // 平台接入后立即断开，中转侧应通过读取循环直接上报 ERROR，不再依赖链路超时轮询。
     let platform_port = free_port();
     let listener = TcpListener::bind(("127.0.0.1", platform_port))
         .await
@@ -272,46 +269,35 @@ async fn qa_timeout_is_connection_state_based_zero_immediate_and_recovery_clears
         // socket 立即 drop → 中转侧 read 返回 0 → platform_connected=false
     });
 
-    let mut cfg = TcpConfig {
+    let cfg = TcpConfig {
         platform_ip: "127.0.0.1".to_string(),
         platform_url: String::new(),
         platform_port,
         local_listen_port: 0,
         forward_enabled: true,
         hex_display: false,
-        timeout_seconds: 0, // 0=立即
     };
-    let tab = TabMeta::new("qa-timeout".to_string(), "超时测试".to_string(), RelayMode::Tcp);
+    let tab = TabMeta::new("qa-link-state".to_string(), "链路状态".to_string(), RelayMode::Tcp);
     let mut instance = RelayInstance::new(&tab, EventSink::null());
-
-    // 未建立连接（expect_platform=false）时，即便无数据也不应判超时——证明不按收包间隔计时。
-    instance.evaluate_connection_state();
-    tokio::time::sleep(Duration::from_millis(60)).await;
-    instance.evaluate_connection_state();
-    assert_ne!(instance.status().state, ConnState::Timeout, "无连接态异常不应判定超时");
 
     instance.start_tcp(cfg.clone()).await.expect("连接平台应成功");
     assert_eq!(instance.status().state, ConnState::Connected);
     assert!(instance.status().platform_connected);
 
-    // 等待平台断开被中转侧感知。
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
-            if !instance.status().platform_connected {
+            let status = instance.status();
+            if !status.platform_connected && status.state == ConnState::Error {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("平台断开应被检测到");
+    .expect("平台断线应由 STATUS 事件直接上报 ERROR");
+    assert!(instance.status().message.contains("断开"));
 
-    // 阈值为 0：第一次 evaluate 即应判超时（基于连接态，无需等待收包间隔）。
-    instance.evaluate_connection_state();
-    assert_eq!(instance.status().state, ConnState::Timeout, "0 秒阈值应立即超时");
-    assert!(instance.status().message.contains("平台"));
-
-    // 平台 2：重新连接，验证黄灯清除。
+    // 重新连接后状态直接回到 Connected，不需要任何超时恢复逻辑。
     let platform_port2 = free_port();
     let listener2 = TcpListener::bind(("127.0.0.1", platform_port2))
         .await
@@ -321,10 +307,10 @@ async fn qa_timeout_is_connection_state_based_zero_immediate_and_recovery_clears
         tokio::time::sleep(Duration::from_secs(3)).await;
         drop(socket);
     });
+    let mut cfg = cfg;
     cfg.platform_port = platform_port2;
     instance.start_tcp(cfg).await.expect("重连平台应成功");
-    assert_eq!(instance.status().state, ConnState::Connected, "恢复连接后应清除黄灯");
-    assert_ne!(instance.status().state, ConnState::Timeout);
+    assert_eq!(instance.status().state, ConnState::Connected, "恢复连接后状态应直接刷新");
     assert!(instance.status().platform_connected);
 
     instance.stop().await;
@@ -364,7 +350,6 @@ async fn qa_high_frequency_tcp_relay_no_loss() {
         local_listen_port: local_port,
         forward_enabled: true,
         hex_display: false,
-        timeout_seconds: 3,
     };
     let mut relay = TcpRelay::new(cfg.clone(), &ctx);
     relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
@@ -397,6 +382,60 @@ async fn qa_high_frequency_tcp_relay_no_loss() {
         COUNT * CHUNK,
         "高频 1000B/10ms 场景不应丢数据"
     );
+
+    relay.stop(&ctx).await;
+}
+
+#[tokio::test]
+async fn qa_platform_disconnect_keeps_terminal_listening() {
+    let ctx = make_context(true);
+    let local_port = free_port();
+    let platform_listener = std::net::TcpListener::bind("127.0.0.1:0").expect("绑定平台端口应成功");
+    let platform_port = platform_listener
+        .local_addr()
+        .expect("读取平台端口应成功")
+        .port();
+    let _platform_task = tokio::spawn(async move {
+        let (_socket, _) = platform_listener.accept().expect("接受平台连接应成功");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+
+    let cfg = TcpConfig {
+        platform_ip: "127.0.0.1".to_string(),
+        platform_url: String::new(),
+        platform_port,
+        local_listen_port: local_port,
+        forward_enabled: true,
+        hex_display: false,
+    };
+    let mut relay = TcpRelay::new(cfg.clone(), &ctx);
+    relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
+    // Connected 状态由上层 RelayInstance::start_tcp 上报，这里直接补齐平台位。
+    ctx.status.lock().expect("锁状态应成功").platform_connected = true;
+    relay
+        .listen_terminal(local_port, &ctx)
+        .await
+        .expect("监听终端应成功");
+
+    {
+        let status = ctx.status.lock().expect("锁状态应成功");
+        assert!(status.platform_connected, "连接后平台位应为 true");
+        assert!(status.terminal_listening, "绑定监听后监听位应独立为 true");
+        assert_eq!(status.state, ConnState::Listening, "终端未接入时必须是 Listening");
+    }
+
+    relay.disconnect_platform(&ctx);
+    {
+        let status = ctx.status.lock().expect("锁状态应成功");
+        assert!(!status.platform_connected, "断开后平台位应为 false");
+        assert!(status.terminal_listening, "断开平台不得抹掉本地监听位");
+    }
+
+    relay.stop_listen(&ctx);
+    {
+        let status = ctx.status.lock().expect("锁状态应成功");
+        assert!(!status.terminal_listening, "停止监听后监听位应清零");
+    }
 
     relay.stop(&ctx).await;
 }

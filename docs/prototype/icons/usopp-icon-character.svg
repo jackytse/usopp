@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Usopp 角色灵感应用图标">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FDE68A"/>
+      <stop offset="0.55" stop-color="#FBBF24"/>
+      <stop offset="1" stop-color="#D97706"/>
+    </linearGradient>
+    <linearGradient id="skin" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#FFE4B0"/>
+      <stop offset="1" stop-color="#F5C77A"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 底板：取 Usopp 头巾的暖黄色系 -->
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#bg)"/>
+
+  <!-- 两侧头发剪影 -->
+  <path d="M292 470 C250 492 244 592 286 640 L304 588 C288 548 288 505 292 470 Z" fill="#14532D"/>
+  <path d="M690 470 C732 492 738 592 696 640 L678 588 C694 548 694 505 690 470 Z" fill="#14532D"/>
+
+  <!-- 面部 -->
+  <ellipse cx="490" cy="520" rx="205" ry="225" fill="url(#skin)"/>
+
+  <!-- 绿色头巾与左侧结 -->
+  <path d="M284 400 C320 306 412 264 512 268 C612 272 682 322 700 402 C600 350 400 340 284 400 Z" fill="#16A34A"/>
+  <path d="M292 392 L220 346 L260 426 Z" fill="#16A34A"/>
+  <path d="M286 408 L208 438 L288 458 Z" fill="#15803D"/>
+
+  <!-- 护目镜 -->
+  <circle cx="400" cy="330" r="62" fill="#F8FAFC" stroke="#0F172A" stroke-width="18"/>
+  <circle cx="400" cy="330" r="24" fill="#334155"/>
+  <circle cx="560" cy="330" r="62" fill="#F8FAFC" stroke="#0F172A" stroke-width="18"/>
+  <circle cx="560" cy="330" r="24" fill="#334155"/>
+
+  <!-- 眉毛与眼睛 -->
+  <path d="M390 452 Q450 428 516 452" fill="none" stroke="#5B3A1E" stroke-width="16" stroke-linecap="round"/>
+  <ellipse cx="448" cy="518" rx="62" ry="72" fill="#FFFFFF"/>
+  <circle cx="470" cy="518" r="25" fill="#0F172A"/>
+  <circle cx="479" cy="507" r="8" fill="#FFFFFF"/>
+
+  <!-- 长鼻子：Usopp 最强的识别符号，也像一条向外发送的通道 -->
+  <path d="M530 505 C600 490 710 470 810 470 C826 470 831 492 814 502 C700 528 610 545 530 550 Z"
+        fill="#F3B96B" stroke="#D98E36" stroke-width="8" stroke-linejoin="round"/>
+
+  <!-- 笑嘴 -->
+  <path d="M390 656 Q490 712 600 650" fill="none" stroke="#7C3F1D" stroke-width="18" stroke-linecap="round"/>
+
+  <!-- 背带构成字母 U，呼应 Usopp 与应用名 -->
+  <path d="M352 690 L352 766 Q490 878 628 766 L628 690" fill="none" stroke="#78350F" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

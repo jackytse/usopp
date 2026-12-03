@@ -1,0 +1,16 @@
+import { isTauri } from "@tauri-apps/api/core";
+
+/** 是否运行在 Tauri 桌面壳内；浏览器 dev / 单测环境均返回 false。 */
+export function isDesktopRuntime(): boolean {
+  try {
+    return isTauri();
+  } catch {
+    return false;
+  }
+}
+
+/** 是否 macOS（仅在桌面壳内参与 traffic light 留白与窗口按钮显隐判断）。 */
+export function isMacOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}

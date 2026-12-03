@@ -1,150 +1,95 @@
 <script setup lang="ts">
-import { reactive, ref } from "vue";
-import { useAppState } from "@/stores/appState";
+import { computed } from "vue";
+import type { MainView } from "@/types/views";
 import type { RelayMode } from "@/types/relay";
 
-const appState = useAppState();
+const props = defineProps<{
+  activeView: MainView;
+  unreadData: boolean;
+}>();
 
-/** 重命名弹窗状态：只记录当前正在编辑的标签，关闭后即失效。 */
-const renameOpen = ref(false);
-const renameTargetId = ref("");
-const renameState = reactive({ name: "" });
+const emit = defineEmits<{
+  "update:activeView": [value: MainView];
+  create: [mode: RelayMode];
+}>();
 
-function openRename(tabId: string, current: string): void {
-  renameTargetId.value = tabId;
-  renameState.name = current;
-  renameOpen.value = true;
+interface ViewTabItem {
+  label: string;
+  icon: string;
+  value: MainView;
 }
 
-/** 空白名称直接忽略（与 store 的 renameTab 校验一致），不关闭弹窗以便用户重试。 */
-function confirmRename(): void {
-  const next = renameState.name.trim();
-  if (!next || !renameTargetId.value) return;
-  appState.renameTab(renameTargetId.value, next);
-  renameOpen.value = false;
-}
+const items: ViewTabItem[] = [
+  { label: "概览", icon: "i-lucide-layout-dashboard", value: "overview" },
+  { label: "实时数据", icon: "i-lucide-terminal", value: "data" },
+  { label: "转发配置", icon: "i-lucide-sliders-horizontal", value: "config" },
+  { label: "手动发送", icon: "i-lucide-send", value: "send" },
+  { label: "发送历史", icon: "i-lucide-history", value: "history" },
+];
 
-function create(mode: RelayMode): void {
-  appState.addTab(mode);
+const createItems = computed(() => [
+  {
+    label: "新建 TCP 任务",
+    icon: "i-lucide-zap",
+    onSelect: () => emit("create", "TCP" as RelayMode),
+  },
+  {
+    label: "新建 UDP 任务",
+    icon: "i-lucide-radio",
+    onSelect: () => emit("create", "UDP" as RelayMode),
+  },
+]);
+
+function select(value: string | number): void {
+  const next = String(value) as MainView;
+  if (items.some((item) => item.value === next)) emit("update:activeView", next);
 }
 </script>
 
 <template>
   <div
-    class="flex shrink-0 flex-wrap items-center gap-2 border-b border-muted bg-default px-3 py-2"
+    class="flex h-[46px] min-w-0 shrink-0 items-stretch border-b border-default bg-default px-3.5 min-[1000px]:px-2 compact-tabbar"
   >
-    <div class="flex shrink-0 items-center gap-1.5">
-      <UButton
-        size="sm"
-        variant="outline"
-        color="neutral"
-        icon="i-lucide-plus"
-        label="TCP 标签"
-        @click="create('TCP')"
-      />
-      <UButton
-        size="sm"
-        variant="outline"
-        color="neutral"
-        icon="i-lucide-plus"
-        label="UDP 标签"
-        @click="create('UDP')"
-      />
-    </div>
-
-    <USeparator orientation="vertical" class="mx-0.5 h-5" />
-
-    <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5">
-      <div
-        v-for="tab in appState.tabs"
-        :key="tab.tabId"
-        class="flex shrink-0 items-center gap-0.5 rounded-lg border px-1 py-0.5 transition-colors"
-        :class="
-          tab.tabId === appState.activeTabId
-            ? 'border-primary/40 bg-primary/10'
-            : 'border-transparent bg-muted/60 hover:bg-accented/60'
-        "
-      >
-        <UTooltip text="单击切换 · 双击重命名">
-          <UButton
-            size="sm"
-            :variant="tab.tabId === appState.activeTabId ? 'soft' : 'ghost'"
-            :color="tab.tabId === appState.activeTabId ? 'primary' : 'neutral'"
-            class="max-w-44"
-            @click="appState.switchTab(tab.tabId)"
-            @dblclick="openRename(tab.tabId, tab.title)"
-          >
-            <span class="truncate">{{ tab.title }}</span>
-            <UBadge
-              size="xs"
-              variant="subtle"
-              :color="tab.mode === 'TCP' ? 'info' : 'warning'"
-              class="ms-1.5 shrink-0"
-            >
-              {{ tab.mode }}
-            </UBadge>
-          </UButton>
-        </UTooltip>
-        <UTooltip text="重命名标签">
-          <UButton
-            size="xs"
-            square
-            variant="ghost"
-            color="neutral"
-            icon="i-lucide-pencil"
-            aria-label="重命名标签"
-            @click="openRename(tab.tabId, tab.title)"
-          />
-        </UTooltip>
-        <UTooltip text="关闭标签并释放资源">
-          <UButton
-            size="xs"
-            square
-            variant="ghost"
-            color="neutral"
-            icon="i-lucide-x"
-            aria-label="关闭标签并释放资源"
-            @click.stop="appState.removeTab(tab.tabId)"
-          />
-        </UTooltip>
-      </div>
-      <span v-if="appState.tabs.length === 0" class="px-1 text-xs text-muted">
-        暂无标签，请新建 TCP 或 UDP 中转任务
-      </span>
-    </div>
-  </div>
-
-  <UModal
-    v-model:open="renameOpen"
-    title="重命名标签"
-    description="设置易识别的名称，便于在多标签间快速定位。"
-  >
-    <template #body>
-      <UForm :state="renameState" class="space-y-2" @submit="confirmRename">
-        <UFormField label="标签名称" name="name" hint="1 - 40 个字符" required>
-          <UInput
-            v-model="renameState.name"
-            size="sm"
-            icon="i-lucide-pencil"
-            maxlength="40"
-            autofocus
-            placeholder="例如：现场 A 通道"
-            class="w-full"
-          />
-        </UFormField>
-      </UForm>
-    </template>
-    <template #footer="{ close }">
-      <div class="flex w-full justify-end gap-2">
-        <UButton size="sm" color="neutral" variant="ghost" label="取消" @click="close" />
-        <UButton
-          size="sm"
-          color="primary"
-          label="保存"
-          :disabled="!renameState.name.trim()"
-          @click="confirmRename"
+    <UTabs
+      :model-value="props.activeView"
+      :items="items"
+      :content="false"
+      variant="link"
+      size="sm"
+      class="min-w-0 flex-1"
+      :ui="{
+        root: 'min-w-0 flex-1',
+        list: 'no-scrollbar h-full min-w-0 gap-0.5 overflow-x-auto rounded-none bg-transparent p-0',
+        trigger:
+          'h-full shrink-0 rounded-none border-b-2 border-transparent px-3.5 text-[13px] font-normal text-muted hover:bg-elevated hover:text-highlighted data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary min-[1000px]:px-2',
+        leadingIcon: 'size-3.5',
+        indicator: 'hidden',
+      }"
+      @update:model-value="select"
+    >
+      <template #trailing="{ item }">
+        <span
+          v-if="item.value === 'data' && props.unreadData"
+          class="size-1.5 shrink-0 rounded-full bg-error"
+          aria-label="实时数据有未读报文"
         />
-      </div>
-    </template>
-  </UModal>
+      </template>
+
+      <template #list-trailing>
+        <div class="flex h-full shrink-0 items-center ps-1.5">
+          <UDropdownMenu :items="createItems" :content="{ align: 'end', sideOffset: 4 }">
+            <UButton
+              size="xs"
+              square
+              variant="outline"
+              color="neutral"
+              icon="i-lucide-plus"
+              aria-label="新建中转任务"
+              class="size-7 rounded-[6px] text-muted hover:border-primary hover:bg-accent-soft hover:text-primary"
+            />
+          </UDropdownMenu>
+        </div>
+      </template>
+    </UTabs>
+  </div>
 </template>

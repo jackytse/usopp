@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Usopp 应用图标 · 设计预览</title>
+<style>
+  :root {
+    --bg: #f8fafc; --surface: #ffffff; --border: #e2e8f0; --text: #0f172a;
+    --muted: #64748b; --subtle: #94a3b8; --accent: #2563eb;
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font); color: var(--text); background: var(--bg); padding: 36px 28px 56px; }
+  .wrap { max-width: 940px; margin: 0 auto; }
+  header { margin-bottom: 28px; }
+  h1 { font-size: 26px; letter-spacing: -.02em; margin: 0 0 8px; }
+  .lead { color: var(--muted); font-size: 14px; line-height: 1.8; margin: 0; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 24px; margin-bottom: 20px; }
+  .card h2 { font-size: 14px; margin: 0 0 16px; font-weight: 650; }
+  .hero { display: flex; align-items: center; gap: 26px; flex-wrap: wrap; }
+  .hero-icon { width: 190px; height: 190px; flex: none; border-radius: 22px; }
+  .hero-icon img { width: 100%; height: 100%; display: block; }
+  .hero-text { min-width: 240px; flex: 1; }
+  .hero-text p { font-size: 13px; color: var(--muted); line-height: 1.9; margin: 0 0 12px; }
+  .bg-switch { display: inline-flex; gap: 6px; }
+  .bg-switch button { border: 1px solid var(--border); background: #fff; color: var(--muted); font-size: 12px; padding: 5px 12px; border-radius: 6px; }
+  .bg-switch button.active { border-color: var(--accent); color: var(--accent); background: #eff6ff; }
+  .stage { background: #ffffff; border-radius: 12px; border: 1px solid var(--border); }
+  .stage.dark { background: #0f172a; border-color: #1e293b; }
+  .sizes { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; }
+  .size-item { text-align: center; }
+  .size-item img { display: block; margin-bottom: 8px; }
+  .size-item span { font-size: 11.5px; color: var(--subtle); font-variant-numeric: tabular-nums; }
+  .palette { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .swatch { border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+  .swatch .color { height: 32px; border-radius: 6px; margin-bottom: 8px; }
+  .swatch code { font-size: 11.5px; color: var(--text); }
+  .swatch small { display: block; color: var(--subtle); font-size: 11px; margin-top: 4px; }
+  .specs { font-size: 13px; color: var(--muted); line-height: 1.9; }
+  .specs b { color: var(--text); font-weight: 600; }
+  .hint { font-size: 12px; color: var(--subtle); margin-top: 14px; line-height: 1.7; }
+  @media (max-width: 720px) { .palette { grid-template-columns: repeat(2, 1fr); } .hero-icon { width: 140px; height: 140px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Usopp 应用图标</h1>
+    <p class="lead">当前采用极简版：蓝紫渐变圆角底板 + 白色 U 形数据通道 + 双向箭头，表达平台与终端之间的透明转发。角色灵感版保留为备选方案，不删除文件。</p>
+  </header>
+
+  <section class="card">
+    <h2>备选方案 · 角色灵感版（未采用）</h2>
+    <div class="hero">
+      <div class="hero-icon stage" id="charStage"><img src="./icons/usopp-icon-character.svg" alt="Usopp 角色灵感图标"></div>
+      <div class="hero-text">
+        <p>以《海贼王》Usopp 的护目镜、长鼻子、绿色头巾与背带为原型，用扁平几何形状重新绘制。底部背带构成字母 U，呼应 Usopp 与应用名；暖黄底色取自头巾，长鼻向右延伸像一条向外发送的数据通道。为原创简化绘制，非官方形象。</p>
+        <div class="bg-switch">
+          <button class="active" data-char-bg="light">浅色背景</button>
+          <button data-char-bg="dark">深色背景</button>
+        </div>
+        <div class="hint">矢量源：<code>icons/usopp-icon-character.svg</code>；PNG 前缀 <code>usopp-character-</code>。</div>
+      </div>
+    </div>
+    <div class="sizes" style="margin-top:20px">
+      <div class="size-item"><img src="./icons/usopp-character-64.png" width="64" height="64" alt="64px"><span>64 × 64</span></div>
+      <div class="size-item"><img src="./icons/usopp-character-128.png" width="128" height="128" alt="128px"><span>128 × 128</span></div>
+      <div class="size-item"><img src="./icons/usopp-character-256.png" width="256" height="256" alt="256px"><span>256 × 256</span></div>
+      <div class="size-item"><img src="./icons/usopp-character-512.png" width="512" height="512" alt="512px"><span>512 × 512</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>当前采用 · 极简版</h2>
+    <div class="hero">
+      <div class="hero-icon stage" id="heroStage"><img src="./icons/usopp-icon.svg" alt="Usopp 图标"></div>
+      <div class="hero-text">
+        <p>512 × 512 基准稿，圆角半径 112（占边长 22%）。白色 U 形通道线宽 52，左右箭头分别朝下 / 朝上，表示 RR（平台→终端）与 LR（终端→平台）两个方向。整体只用一个渐变底色与白色图形，无阴影、无多余装饰。</p>
+        <div class="bg-switch">
+          <button class="active" data-bg="light">浅色背景</button>
+          <button data-bg="dark">深色背景</button>
+        </div>
+        <div class="hint">深色背景用于验证图标在应用深色标题栏、Dock 等场景下的辨识度。</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>多尺寸适配</h2>
+    <div class="sizes">
+      <div class="size-item"><img src="./icons/usopp-64.png" width="64" height="64" alt="64px"><span>64 × 64</span></div>
+      <div class="size-item"><img src="./icons/usopp-128.png" width="128" height="128" alt="128px"><span>128 × 128</span></div>
+      <div class="size-item"><img src="./icons/usopp-256.png" width="256" height="256" alt="256px"><span>256 × 256</span></div>
+      <div class="size-item"><img src="./icons/usopp-512.png" width="512" height="512" alt="512px"><span>512 × 512</span></div>
+    </div>
+    <div class="hint">所有 PNG 均为透明背景 RGBA；32px 小尺寸下 U 形仍可辨认，箭头退化为细节纹理。</div>
+  </section>
+
+  <section class="card">
+    <h2>色彩规范</h2>
+    <div class="palette">
+      <div class="swatch"><div class="color" style="background:#3B82F6"></div><code>#3B82F6</code><small>渐变起点 · 亮蓝</small></div>
+      <div class="swatch"><div class="color" style="background:#2563EB"></div><code>#2563EB</code><small>渐变中段 · 主色</small></div>
+      <div class="swatch"><div class="color" style="background:#4338CA"></div><code>#4338CA</code><small>渐变终点 · 靛蓝</small></div>
+      <div class="swatch"><div class="color" style="background:#FFFFFF;border:1px solid var(--border)"></div><code>#FFFFFF</code><small>图形与箭头留白</small></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>交付文件</h2>
+    <div class="specs">
+      <b>矢量源：</b><code>docs/prototype/icons/usopp-icon.svg</code>（1024 基准，可无损缩放）<br>
+      <b>备选未采用：</b><code>usopp-icon-character.svg</code> / <code>usopp-character-*.png</code><br>
+      <b>PNG 尺寸：</b><code>usopp-1024.png / 512 / 256 / 128 / 64 / 32</code>，全部透明背景<br>
+      <b>栅格化方式：</b>无头浏览器按 SVG 原样渲染，未做二次缩放或锐化<br>
+      <b>使用建议：</b>macOS 用 1024 → icns，Windows 用 256 → ico；Tauri 项目的 <code>src-tauri/icons/</code> 可直接替换同名尺寸。
+    </div>
+  </section>
+</div>
+<script>
+  document.querySelectorAll('.bg-switch button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var isChar = !!b.dataset.charBg;
+      var group = isChar ? '.bg-switch button[data-char-bg]' : '.bg-switch button[data-bg]';
+      document.querySelectorAll(group).forEach(function (x) { x.classList.remove('active'); });
+      b.classList.add('active');
+      var stage = document.getElementById(isChar ? 'charStage' : 'heroStage');
+      stage.classList.toggle('dark', (isChar ? b.dataset.charBg : b.dataset.bg) === 'dark');
+    });
+  });
+</script>
+</body>
+</html>

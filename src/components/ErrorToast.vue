@@ -17,6 +17,15 @@ watch(
     });
   },
 );
+
+watch(
+  () => appState.demoNotice?.sequence,
+  () => {
+    const notice = appState.demoNotice;
+    if (!notice) return;
+    toast.add({ title: "演示模式", description: notice.text, color: "info" });
+  },
+);
 </script>
 
 <template>

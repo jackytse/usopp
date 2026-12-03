@@ -13,13 +13,39 @@ import type {
   UdpConfig,
 } from "@/types/relay";
 import { createTcpConfig, createUdpConfig } from "@/types/relay";
-import type { TimeoutEventPayload } from "@/types/events";
+import type {
+  ChartSeries,
+  MainView,
+  OverviewSubTab,
+  SendDrafts,
+  SendTargetDraft,
+  SendTargetKey,
+  SystemEvent,
+  TimelineEntry,
+} from "@/types/views";
+import { createChartSeries, createSendDrafts } from "@/types/views";
+import { pruneBuckets, upsertBucket, upsertConnectionBucket } from "@/utils/chart";
+import { createDemoFixture } from "@/utils/demoData";
 import { invokeCommand } from "@/utils/ipc";
 import { newTabId } from "@/utils/id";
 import { useSettingsStore } from "./settings";
 
 export const MAX_DATA_PER_TAB = 5000;
 export const MAX_SEND_HISTORY = 200;
+
+/** Rust 侧 export_log 返回该 code 表示用户在系统保存对话框点了「取消」。 */
+export const EXPORT_CANCELLED_CODE = 1300;
+
+/** 导出日志结果：取消与真实失败分开，避免误报「操作失败」。 */
+export interface ExportLogResult {
+  /** 成功写入时的完整文件路径；取消或失败时为 null。 */
+  path: string | null;
+  /** 用户主动取消保存对话框时为 true。 */
+  cancelled: boolean;
+}
+
+/** 视为「运行中」的连接态，与任务树状态点/运行时间起点共用一套口径。 */
+const ACTIVE_STATES = new Set(["CONNECTED", "LISTENING", "RUNNING"]);
 
 export interface AppError {
   code: number;
@@ -39,6 +65,35 @@ function cloneTab(tab: TabMeta): TabMeta {
   };
 }
 
+/** 内存快照只含可 JSON 化的纯数据，绝不写盘。 */
+function clonePlain<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+interface DemoNotice {
+  text: string;
+  sequence: number;
+}
+
+/** 进入演示模式前的完整真实状态；只在模块内存中保存一份。 */
+interface RealStateSnapshot {
+  tabs: TabMeta[];
+  activeTabId: string;
+  instances: Record<string, InstanceStatus>;
+  dataByTab: Record<string, RelayDataEvent[]>;
+  sendHistory: SendHistoryEntry[];
+  limitExceeded: Record<string, number>;
+  systemEventsByTab: Record<string, SystemEvent[]>;
+  chartSeriesByTab: Record<string, ChartSeries>;
+  startedAtByTab: Record<string, number | null>;
+  frozenUptimeByTab: Record<string, number>;
+  sendDraftsByTab: Record<string, SendDrafts>;
+  lastError: AppError | null;
+  errorSequence: number;
+  systemEventSequence: number;
+  dataRevision: number;
+}
+
 export const useAppState = defineStore("appState", () => {
   const settings = useSettingsStore();
   const tabs = ref<TabMeta[]>([]);
@@ -51,6 +106,50 @@ export const useAppState = defineStore("appState", () => {
   /** 数据变更版本号，供高频渲染组件按帧同步。 */
   const dataRevision = ref(0);
   let errorSequence = 0;
+  let systemEventSequence = 0;
+
+  // ===== 会话级状态：只放内存，不进 PersistedConfig =====
+  const activeView = ref<MainView>("overview");
+  const overviewSubTab = ref<OverviewSubTab>("activity");
+  const sidebarCollapsed = ref(false);
+  const taskFilter = ref("");
+  const dataSearch = ref("");
+  const settingsSearch = ref("");
+  const settingsOpen = ref(false);
+  const helpOpen = ref(false);
+  const showSystemEvents = ref(true);
+  const collapsedGroups = ref<string[]>([]);
+  const unreadData = ref(false);
+  /** 由 useRelayEvents 的 1s 时钟推进，供运行时间等实时派生值刷新。 */
+  const nowTick = ref(Date.now());
+  /** 演示模式：纯会话状态，不进 snapshot()/PersistedConfig。 */
+  const demoMode = ref(false);
+  const demoNotice = ref<DemoNotice | null>(null);
+  let demoNoticeSequence = 0;
+  /** 进入演示模式前的真实状态快照，模块级内存，关闭时精确恢复。 */
+  let realSnapshot: RealStateSnapshot | null = null;
+
+  // ===== 任务级内存状态：按 tabId 隔离，重启即空 =====
+  const systemEventsByTab = reactive<Record<string, SystemEvent[]>>({});
+  const chartSeriesByTab = reactive<Record<string, ChartSeries>>({});
+  const startedAtByTab = reactive<Record<string, number | null>>({});
+  const frozenUptimeByTab = reactive<Record<string, number>>({});
+  const sendDraftsByTab = reactive<Record<string, SendDrafts>>({});
+
+  const EMPTY_SERIES = createChartSeries();
+  const EMPTY_DRAFTS = createSendDrafts();
+
+  function ensureSeries(tabId: string): ChartSeries {
+    if (!tabId) return EMPTY_SERIES;
+    if (!chartSeriesByTab[tabId]) chartSeriesByTab[tabId] = createChartSeries();
+    return chartSeriesByTab[tabId];
+  }
+
+  function ensureDrafts(tabId: string): SendDrafts {
+    if (!tabId) return EMPTY_DRAFTS;
+    if (!sendDraftsByTab[tabId]) sendDraftsByTab[tabId] = createSendDrafts();
+    return sendDraftsByTab[tabId];
+  }
 
   const activeTab = computed<TabMeta | null>(
     () => tabs.value.find((tab) => tab.tabId === activeTabId.value) ?? null,
@@ -68,15 +167,194 @@ export const useAppState = defineStore("appState", () => {
     sendHistory.value.filter((entry) => entry.instanceId === activeTabId.value),
   );
 
+  // ===== 新增派生值（只读内存状态，不写快照） =====
+  const activeSystemEvents = computed<SystemEvent[]>(() =>
+    (systemEventsByTab[activeTabId.value] ?? [])
+      .slice()
+      .sort((a, b) => a.timestampMs - b.timestampMs),
+  );
+
+  /** 数据事件 + 系统事件的唯一合并口径，DataViewer 与导出共用。 */
+  const activeTimeline = computed<TimelineEntry[]>(() => {
+    const entries: TimelineEntry[] = (dataByTab[activeTabId.value] ?? []).map((event) => ({
+      entryKind: "data" as const,
+      id: `${event.instanceId}-${event.timestampMs}-${event.direction}`,
+      ...event,
+    }));
+    for (const event of activeSystemEvents.value) {
+      entries.push({ entryKind: "system" as const, ...event });
+    }
+    return entries.sort((a, b) => a.timestampMs - b.timestampMs);
+  });
+
+  const activeChartSeries = computed<ChartSeries>(
+    () => chartSeriesByTab[activeTabId.value] ?? EMPTY_SERIES,
+  );
+
+  const activeUptime = computed<number | null>(() => {
+    const tabId = activeTabId.value;
+    if (!tabId) return null;
+    const startedAt = startedAtByTab[tabId];
+    if (startedAt != null) return Math.max(0, nowTick.value - startedAt);
+    const frozen = frozenUptimeByTab[tabId] ?? 0;
+    return frozen > 0 ? frozen : null;
+  });
+
+  const activeConnCount = computed<number>(() => {
+    const status = instances[activeTabId.value];
+    if (!status) return 0;
+    return Math.min(2, (status.platformConnected ? 1 : 0) + (status.terminalConnected ? 1 : 0));
+  });
+
+  const activeSendDraft = computed<SendDrafts>(
+    () => sendDraftsByTab[activeTabId.value] ?? EMPTY_DRAFTS,
+  );
+
+  const runningTaskCount = computed<number>(
+    () =>
+      tabs.value.filter((tab) => {
+        const state = instances[tab.tabId]?.state;
+        return state != null && ACTIVE_STATES.has(state);
+      }).length,
+  );
+
   function pushError(code: number, message: string, instanceId = ""): void {
     errorSequence += 1;
     lastError.value = { code, message, instanceId, sequence: errorSequence };
   }
 
+  function notifyDemo(text: string): void {
+    demoNoticeSequence += 1;
+    demoNotice.value = { text, sequence: demoNoticeSequence };
+  }
+
+  /** 清空全部任务级内存状态；演示切换与 hydrate 共用，避免残留 demo Map。 */
+  function clearAllTaskState(): void {
+    for (const key of Object.keys(instances)) delete instances[key];
+    for (const key of Object.keys(dataByTab)) delete dataByTab[key];
+    sendHistory.value = [];
+    for (const key of Object.keys(limitExceeded)) delete limitExceeded[key];
+    for (const key of Object.keys(systemEventsByTab)) delete systemEventsByTab[key];
+    for (const key of Object.keys(chartSeriesByTab)) delete chartSeriesByTab[key];
+    for (const key of Object.keys(startedAtByTab)) delete startedAtByTab[key];
+    for (const key of Object.keys(frozenUptimeByTab)) delete frozenUptimeByTab[key];
+    for (const key of Object.keys(sendDraftsByTab)) delete sendDraftsByTab[key];
+    lastError.value = null;
+    errorSequence = 0;
+    systemEventSequence = 0;
+    dataRevision.value = 0;
+  }
+
+  function captureRealState(): RealStateSnapshot {
+    return {
+      tabs: tabs.value.map(cloneTab),
+      activeTabId: activeTabId.value,
+      instances: clonePlain(instances),
+      dataByTab: clonePlain(dataByTab),
+      sendHistory: sendHistory.value.map((entry) => ({ ...entry })),
+      limitExceeded: clonePlain(limitExceeded),
+      systemEventsByTab: clonePlain(systemEventsByTab),
+      chartSeriesByTab: clonePlain(chartSeriesByTab),
+      startedAtByTab: clonePlain(startedAtByTab),
+      frozenUptimeByTab: clonePlain(frozenUptimeByTab),
+      sendDraftsByTab: clonePlain(sendDraftsByTab),
+      lastError: lastError.value ? { ...lastError.value } : null,
+      errorSequence,
+      systemEventSequence,
+      dataRevision: dataRevision.value,
+    };
+  }
+
+  function replaceRecord<T>(target: Record<string, T>, source: Record<string, T>): void {
+    for (const key of Object.keys(target)) delete target[key];
+    Object.assign(target, clonePlain(source));
+  }
+
+  function restoreRealState(state: RealStateSnapshot): void {
+    tabs.value = state.tabs.map(cloneTab);
+    activeTabId.value = state.activeTabId;
+    replaceRecord(instances, state.instances);
+    replaceRecord(dataByTab, state.dataByTab);
+    sendHistory.value = state.sendHistory.map((entry) => ({ ...entry }));
+    replaceRecord(limitExceeded, state.limitExceeded);
+    replaceRecord(systemEventsByTab, state.systemEventsByTab);
+    replaceRecord(chartSeriesByTab, state.chartSeriesByTab);
+    replaceRecord(startedAtByTab, state.startedAtByTab);
+    replaceRecord(frozenUptimeByTab, state.frozenUptimeByTab);
+    replaceRecord(sendDraftsByTab, state.sendDraftsByTab);
+    lastError.value = state.lastError ? { ...state.lastError } : null;
+    errorSequence = state.errorSequence;
+    systemEventSequence = state.systemEventSequence;
+    dataRevision.value = state.dataRevision;
+  }
+
+  function applyDemoFixture(fixture: ReturnType<typeof createDemoFixture>): void {
+    tabs.value = fixture.tabs.map(cloneTab);
+    activeTabId.value = fixture.activeTabId;
+    replaceRecord(instances, fixture.instances);
+    replaceRecord(dataByTab, fixture.dataByTab);
+    sendHistory.value = fixture.sendHistory.map((entry) => ({ ...entry }));
+    replaceRecord(limitExceeded, {});
+    replaceRecord(systemEventsByTab, fixture.systemEventsByTab);
+    replaceRecord(chartSeriesByTab, fixture.chartSeriesByTab);
+    replaceRecord(startedAtByTab, fixture.startedAtByTab);
+    replaceRecord(frozenUptimeByTab, fixture.frozenUptimeByTab);
+    replaceRecord(sendDraftsByTab, fixture.sendDraftsByTab);
+    lastError.value = null;
+    errorSequence = 0;
+    systemEventSequence = 0;
+    dataRevision.value = 0;
+    activeView.value = "overview";
+    overviewSubTab.value = "activity";
+    taskFilter.value = "";
+    dataSearch.value = "";
+    unreadData.value = false;
+    nowTick.value = Date.now();
+  }
+
+  /** 演示模式唯一的公开开关；关闭时以进入前的快照为准，不做合并。 */
+  function setDemoMode(enabled: boolean): void {
+    if (demoMode.value === enabled) return;
+    if (enabled) {
+      realSnapshot = captureRealState();
+      clearAllTaskState();
+      applyDemoFixture(createDemoFixture());
+      demoMode.value = true;
+      notifyDemo("已载入原型演示数据，所有操作仅影响当前会话。");
+      return;
+    }
+    clearAllTaskState();
+    if (realSnapshot) restoreRealState(realSnapshot);
+    realSnapshot = null;
+    demoMode.value = false;
+    notifyDemo("已退出演示模式，开启前的真实数据已恢复。");
+  }
+
+  /** true 表示已被演示模式拦截，调用方应直接返回，不得再走 IPC。 */
+  function demoGuard(action: string): boolean {
+    if (!demoMode.value) return false;
+    notifyDemo(`${action}已在演示模式本地模拟，未调用真实设备。`);
+    return true;
+  }
+
+  /** 演示模式下的本地状态变更：复用真实的状态派生口径，但不触碰后端。 */
+  function setDemoStatus(tabId: string, patch: Partial<InstanceStatus>): void {
+    const current: InstanceStatus = instances[tabId] ?? {
+      instanceId: tabId,
+      state: "IDLE",
+      platformConnected: false,
+      terminalConnected: false,
+      message: "已停止",
+    };
+    const next: InstanceStatus = { ...current, ...patch, instanceId: tabId };
+    instances[tabId] = next;
+    applyStatusForMetrics(tabId, next);
+  }
+
   function addTab(mode: RelayMode = "TCP"): string {
     const tabId = newTabId();
-    const tcpConfig = createTcpConfig(settings.forwardDefault, settings.timeoutSeconds);
-    const udpConfig = createUdpConfig(settings.forwardDefault, settings.timeoutSeconds);
+    const tcpConfig = createTcpConfig(settings.forwardDefault);
+    const udpConfig = createUdpConfig(settings.forwardDefault);
     tcpConfig.hexDisplay = settings.hexDisplayDefault;
     udpConfig.hexDisplay = settings.hexDisplayDefault;
     const tab: TabMeta = {
@@ -90,7 +368,18 @@ export const useAppState = defineStore("appState", () => {
     tabs.value.push(tab);
     dataByTab[tabId] = [];
     activeTabId.value = tabId;
-    void createInstance(tabId, mode);
+    if (demoMode.value) {
+      instances[tabId] = {
+        instanceId: tabId,
+        state: "IDLE",
+        platformConnected: false,
+        terminalConnected: false,
+        message: "演示模式 · 已停止",
+      };
+      notifyDemo("演示模式：已新建本地任务，未创建真实实例。");
+    } else {
+      void createInstance(tabId, mode);
+    }
     return tabId;
   }
 
@@ -101,6 +390,11 @@ export const useAppState = defineStore("appState", () => {
     delete dataByTab[tabId];
     delete instances[tabId];
     delete limitExceeded[tabId];
+    delete systemEventsByTab[tabId];
+    delete chartSeriesByTab[tabId];
+    delete startedAtByTab[tabId];
+    delete frozenUptimeByTab[tabId];
+    delete sendDraftsByTab[tabId];
     sendHistory.value = sendHistory.value.filter((entry) => entry.instanceId !== tabId);
     if (activeTabId.value === tabId) {
       activeTabId.value = tabs.value[0]?.tabId ?? "";
@@ -123,7 +417,21 @@ export const useAppState = defineStore("appState", () => {
 
   function setMode(tabId: string, mode: RelayMode): void {
     const tab = tabs.value.find((item) => item.tabId === tabId);
-    if (tab) tab.mode = mode;
+    if (!tab || tab.mode === mode) return;
+    const state = instances[tabId]?.state;
+    if (state != null && ACTIVE_STATES.has(state)) {
+      pushError(4005, "运行中不允许切换协议，请先停止转发", tabId);
+      return;
+    }
+    // 停止态切协议必须重建实例（同 tabId、新 mode），禁止只改前端字段。
+    tab.mode = mode;
+    dataByTab[tabId] = [];
+    delete systemEventsByTab[tabId];
+    delete chartSeriesByTab[tabId];
+    delete startedAtByTab[tabId];
+    delete frozenUptimeByTab[tabId];
+    delete instances[tabId];
+    void disposeInstance(tabId).then(() => createInstance(tabId, mode));
   }
 
   function updateTcpConfig(tabId: string, patch: Partial<TcpConfig>): void {
@@ -143,6 +451,16 @@ export const useAppState = defineStore("appState", () => {
       list.splice(0, list.length - MAX_DATA_PER_TAB);
     }
     dataRevision.value += 1;
+    // 新增副作用：1 秒桶 O(1) 聚合，不改变 dataRevision 的既有递增语义。
+    upsertBucket(
+      ensureSeries(event.instanceId),
+      event.timestampMs,
+      event.direction,
+      event.payload.length,
+    );
+    if (activeView.value !== "data" && activeTabId.value === event.instanceId) {
+      unreadData.value = true;
+    }
   }
 
   function appendSendHistory(entry: SendHistoryEntry): void {
@@ -155,6 +473,9 @@ export const useAppState = defineStore("appState", () => {
   function clearData(tabId = activeTabId.value): void {
     if (dataByTab[tabId]) dataByTab[tabId] = [];
     delete limitExceeded[tabId];
+    // 显示区、系统事件与图表同源清空；连接、运行起点、草稿、历史不受影响。
+    if (systemEventsByTab[tabId]) systemEventsByTab[tabId] = [];
+    delete chartSeriesByTab[tabId];
     dataRevision.value += 1;
   }
 
@@ -166,11 +487,121 @@ export const useAppState = defineStore("appState", () => {
     limitExceeded[instanceId] = (limitExceeded[instanceId] ?? 0) + 1;
   }
 
-  function handleTimeout(payload: TimeoutEventPayload): void {
-    const status = instances[payload.instance_id];
-    if (status) {
-      updateStatus({ ...status, state: "TIMEOUT", message: payload.message });
+  // ===== v2 新增 actions =====
+
+  function setActiveView(view: MainView): void {
+    activeView.value = view;
+    if (view === "data") markDataRead();
+  }
+
+  function setOverviewSubTab(tab: OverviewSubTab): void {
+    overviewSubTab.value = tab;
+  }
+
+  function toggleSidebar(): void {
+    sidebarCollapsed.value = !sidebarCollapsed.value;
+  }
+
+  function setTaskFilter(value: string): void {
+    taskFilter.value = value;
+  }
+
+  function setDataSearch(value: string): void {
+    dataSearch.value = value;
+  }
+
+  function setSettingsSearch(value: string): void {
+    settingsSearch.value = value;
+  }
+
+  function markDataRead(): void {
+    unreadData.value = false;
+  }
+
+  function appendSystemEvent(event: SystemEvent): void {
+    const list = systemEventsByTab[event.instanceId] ?? (systemEventsByTab[event.instanceId] = []);
+    systemEventSequence += 1;
+    list.push({
+      ...event,
+      id: event.id || `${event.instanceId}-${systemEventSequence}`,
+    });
+    if (list.length > MAX_DATA_PER_TAB) {
+      list.splice(0, list.length - MAX_DATA_PER_TAB);
     }
+    dataRevision.value += 1;
+  }
+
+  /** 首次进入活动态记运行起点；停止/异常冻结时长，均只存在内存。 */
+  function applyStatusForMetrics(tabId: string, status: InstanceStatus): void {
+    if (!tabId) return;
+    if (ACTIVE_STATES.has(status.state)) {
+      if (startedAtByTab[tabId] == null) startedAtByTab[tabId] = Date.now();
+      frozenUptimeByTab[tabId] = 0;
+    } else if (status.state === "IDLE" || status.state === "ERROR") {
+      const startedAt = startedAtByTab[tabId];
+      if (startedAt != null) {
+        frozenUptimeByTab[tabId] = Math.max(0, Date.now() - startedAt);
+        startedAtByTab[tabId] = null;
+      }
+    }
+    sampleConnections();
+  }
+
+  /** 对已有连接态每秒采样一次，避免 status 高频事件刷点。 */
+  function sampleConnections(): void {
+    if (demoMode.value) return;
+    const now = Date.now();
+    for (const [tabId, status] of Object.entries(instances)) {
+      const series = ensureSeries(tabId);
+      if (now - series.lastConnectionSampleMs < 1000) continue;
+      series.lastConnectionSampleMs = now;
+      const connections = (status.platformConnected ? 1 : 0) + (status.terminalConnected ? 1 : 0);
+      upsertConnectionBucket(series, now, connections);
+    }
+  }
+
+  /** 1s 时钟：推进实时派生值并裁剪桶序列到最近 30 个。 */
+  function tickCharts(): void {
+    nowTick.value = Date.now();
+    // 演示曲线是固定 fixture，不能被真实时钟追加空桶或裁剪。
+    if (demoMode.value) return;
+    for (const series of Object.values(chartSeriesByTab)) {
+      pruneBuckets(series, nowTick.value);
+    }
+  }
+
+  function updateDraft(
+    tabId: string,
+    target: SendTargetKey,
+    patch: Partial<SendTargetDraft>,
+  ): void {
+    const draft = ensureDrafts(tabId);
+    if (target !== "platform" && target !== "terminal") return;
+    Object.assign(draft[target], patch);
+  }
+
+  function setScratch(tabId: string, text: string): void {
+    ensureDrafts(tabId).scratch = text;
+  }
+
+  async function clearSendHistoryForTab(tabId: string): Promise<boolean> {
+    sendHistory.value = sendHistory.value.filter((entry) => entry.instanceId !== tabId);
+    return savePersistedConfig();
+  }
+
+  /** P1 设置入口：只有能真实生效并落盘时才会展示。 */
+  async function clearAllSendHistory(): Promise<boolean> {
+    sendHistory.value = [];
+    return savePersistedConfig();
+  }
+
+  /** P1 设置入口：清所有任务的数据区，不影响连接/草稿/历史。 */
+  function clearAllData(): void {
+    for (const key of Object.keys(dataByTab)) dataByTab[key] = [];
+    for (const key of Object.keys(limitExceeded)) delete limitExceeded[key];
+    for (const key of Object.keys(systemEventsByTab)) systemEventsByTab[key] = [];
+    for (const key of Object.keys(chartSeriesByTab)) delete chartSeriesByTab[key];
+    dataRevision.value += 1;
   }
 
   function snapshot(): PersistedConfig {
@@ -184,6 +615,10 @@ export const useAppState = defineStore("appState", () => {
   }
 
   function hydrate(config: PersistedConfig): void {
+    // hydrate（启动/恢复配置）强制退出演示模式，并丢弃任何真实状态快照。
+    demoMode.value = false;
+    realSnapshot = null;
+    clearAllTaskState();
     tabs.value = (config.tabs ?? []).map(cloneTab);
     activeTabId.value = config.activeTabId || tabs.value[0]?.tabId || "";
     sendHistory.value = (config.sendHistory ?? []).map((entry) => ({ ...entry }));
@@ -191,12 +626,35 @@ export const useAppState = defineStore("appState", () => {
       sendHistory.value = sendHistory.value.slice(-MAX_SEND_HISTORY);
     }
     settings.hydrate(config.global);
+    // hydrate 只在启动期调用：所有新增内存状态回到初始值，快照字段保持不变。
+    activeView.value = "overview";
+    overviewSubTab.value = "activity";
+    sidebarCollapsed.value = false;
+    taskFilter.value = "";
+    dataSearch.value = "";
+    settingsSearch.value = "";
+    settingsOpen.value = false;
+    helpOpen.value = false;
+    showSystemEvents.value = true;
+    collapsedGroups.value = [];
+    unreadData.value = false;
+    nowTick.value = Date.now();
     for (const tab of tabs.value) {
       dataByTab[tab.tabId] = [];
     }
   }
 
   async function createInstance(tabId: string, mode: RelayMode): Promise<string | null> {
+    if (demoGuard("创建实例")) {
+      instances[tabId] = {
+        instanceId: tabId,
+        state: "IDLE",
+        platformConnected: false,
+        terminalConnected: false,
+        message: `演示模式 · ${mode} 未连接`,
+      };
+      return tabId;
+    }
     // Tauri v2 命令参数默认 camelCase（Rust tab_id -> JS tabId）；事件 payload 才是 snake_case。
     const response = await invokeCommand<string>("create_instance", { tabId, mode });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
@@ -204,11 +662,19 @@ export const useAppState = defineStore("appState", () => {
   }
 
   async function disposeInstance(tabId: string): Promise<void> {
+    if (demoGuard("释放实例")) {
+      delete instances[tabId];
+      return;
+    }
     const response = await invokeCommand<void>("dispose_instance", { instanceId: tabId });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
   }
 
   async function loadPersistedConfig(): Promise<void> {
+    if (demoMode.value) {
+      notifyDemo("演示模式：不读取本机配置，当前显示原型示例数据。");
+      return;
+    }
     const response = await invokeCommand<PersistedConfig>("load_config");
     if (response.code === 0 && response.data) {
       hydrate(response.data);
@@ -218,6 +684,7 @@ export const useAppState = defineStore("appState", () => {
   }
 
   async function savePersistedConfig(): Promise<boolean> {
+    if (demoGuard("保存参数")) return true;
     const response = await invokeCommand<void>("save_config", { cfg: snapshot() });
     if (response.code !== 0) {
       pushError(response.code, response.message);
@@ -228,24 +695,58 @@ export const useAppState = defineStore("appState", () => {
 
   async function startTcp(tabId: string, cfg: TcpConfig): Promise<boolean> {
     updateTcpConfig(tabId, cfg);
+    if (demoGuard("连接服务器")) {
+      setDemoStatus(tabId, {
+        state: "CONNECTED",
+        platformConnected: true,
+        message: "演示模式 · 平台已连接",
+      });
+      return true;
+    }
     const response = await invokeCommand<void>("tcp_connect", { instanceId: tabId, cfg });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.code === 0;
   }
 
   async function stopTcp(tabId: string): Promise<boolean> {
+    if (demoGuard("断开服务器")) {
+      setDemoStatus(tabId, {
+        state: "IDLE",
+        platformConnected: false,
+        terminalConnected: false,
+        message: "演示模式 · 已断开",
+      });
+      return true;
+    }
     const response = await invokeCommand<void>("tcp_disconnect", { instanceId: tabId });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.code === 0;
   }
 
   async function startListen(tabId: string, port: number): Promise<boolean> {
+    if (demoGuard("开始监听")) {
+      setDemoStatus(tabId, {
+        state: "LISTENING",
+        platformConnected: true,
+        terminalConnected: true,
+        message: `演示模式 · 监听 :${port} 且终端已接入`,
+      });
+      return true;
+    }
     const response = await invokeCommand<void>("tcp_listen", { instanceId: tabId, port });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.code === 0;
   }
 
   async function stopListen(tabId: string): Promise<boolean> {
+    if (demoGuard("停止监听")) {
+      setDemoStatus(tabId, {
+        state: instances[tabId]?.platformConnected ? "CONNECTED" : "IDLE",
+        terminalConnected: false,
+        message: "演示模式 · 监听已停止",
+      });
+      return true;
+    }
     const response = await invokeCommand<void>("tcp_stop_listen", { instanceId: tabId });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.code === 0;
@@ -253,18 +754,37 @@ export const useAppState = defineStore("appState", () => {
 
   async function startUdp(tabId: string, cfg: UdpConfig): Promise<boolean> {
     updateUdpConfig(tabId, cfg);
+    if (demoGuard("开启 UDP")) {
+      setDemoStatus(tabId, {
+        state: "RUNNING",
+        platformConnected: true,
+        terminalConnected: true,
+        message: "演示模式 · UDP 已启动",
+      });
+      return true;
+    }
     const response = await invokeCommand<void>("udp_start", { instanceId: tabId, cfg });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.code === 0;
   }
 
   async function stopUdp(tabId: string): Promise<boolean> {
+    if (demoGuard("关闭 UDP")) {
+      setDemoStatus(tabId, {
+        state: "IDLE",
+        platformConnected: false,
+        terminalConnected: false,
+        message: "演示模式 · UDP 已关闭",
+      });
+      return true;
+    }
     const response = await invokeCommand<void>("udp_stop", { instanceId: tabId });
     if (response.code !== 0) pushError(response.code, response.message, tabId);
     return response.code === 0;
   }
 
   async function setForward(tabId: string, enabled: boolean): Promise<void> {
+    if (demoGuard("切换转发")) return;
     const response = await invokeCommand<void>("set_forward", {
       instanceId: tabId,
       enabled,
@@ -272,16 +792,62 @@ export const useAppState = defineStore("appState", () => {
     if (response.code !== 0) pushError(response.code, response.message, tabId);
   }
 
-  async function setInstanceTimeout(tabId: string, seconds: number): Promise<void> {
-    const response = await invokeCommand<void>("set_timeout", {
-      instanceId: tabId,
-      seconds,
-    });
-    if (response.code !== 0) pushError(response.code, response.message, tabId);
+  /** 概览启停总控与快捷键共用的真实命令入口（TCP 同时处理连接与监听）。 */
+  async function toggleActiveRun(): Promise<boolean> {
+    const tab = activeTab.value;
+    if (!tab) return false;
+    if (demoMode.value) {
+      const current = instances[tab.tabId];
+      const running = current != null && ACTIVE_STATES.has(current.state);
+      notifyDemo(running ? "演示模式：已停止当前任务转发。" : "演示模式：已启动当前任务转发。");
+      setDemoStatus(tab.tabId, {
+        state: running ? "IDLE" : "RUNNING",
+        platformConnected: !running,
+        terminalConnected: !running,
+        message: running ? "演示模式 · 已停止" : "演示模式 · 双向透传中",
+      });
+      return true;
+    }
+    const status = instances[tab.tabId];
+    if (tab.mode === "TCP") {
+      // 平台连接与本地监听彼此独立：两端都开才算已启动转发，启动时只补齐缺的一端。
+      const platformOn = status?.platformConnected === true;
+      const listeningOn =
+        status?.terminalListening ?? (status?.state === "LISTENING" || status?.state === "RUNNING");
+      if (platformOn && listeningOn) {
+        const stoppedListen = await stopListen(tab.tabId);
+        const stoppedTcp = await stopTcp(tab.tabId);
+        return stoppedListen && stoppedTcp;
+      }
+      const connected = platformOn ? true : await startTcp(tab.tabId, { ...tab.tcpConfig });
+      const listening = listeningOn
+        ? true
+        : await startListen(tab.tabId, tab.tcpConfig.localListenPort);
+      return connected && listening;
+    }
+    const running = status != null && ACTIVE_STATES.has(status.state);
+    if (running) return stopUdp(tab.tabId);
+    return startUdp(tab.tabId, { ...tab.udpConfig });
   }
 
   async function sendToPlatform(tabId: string, text: string): Promise<boolean> {
     const bytes = Array.from(new TextEncoder().encode(text));
+    if (demoGuard("发送至平台")) {
+      appendSendHistory({
+        instanceId: tabId,
+        target: "platform",
+        content: text,
+        timestampMs: Date.now(),
+      });
+      appendData({
+        instanceId: tabId,
+        direction: "LR",
+        timestampMs: Date.now(),
+        payload: bytes,
+        textPreview: "",
+      });
+      return true;
+    }
     const response = await invokeCommand<void>("send_to_platform", {
       instanceId: tabId,
       bytes,
@@ -301,6 +867,22 @@ export const useAppState = defineStore("appState", () => {
 
   async function sendToTerminal(tabId: string, text: string): Promise<boolean> {
     const bytes = Array.from(new TextEncoder().encode(text));
+    if (demoGuard("发送至终端")) {
+      appendSendHistory({
+        instanceId: tabId,
+        target: "terminal",
+        content: text,
+        timestampMs: Date.now(),
+      });
+      appendData({
+        instanceId: tabId,
+        direction: "RR",
+        timestampMs: Date.now(),
+        payload: bytes,
+        textPreview: "",
+      });
+      return true;
+    }
     const response = await invokeCommand<void>("send_to_terminal", {
       instanceId: tabId,
       bytes,
@@ -318,16 +900,23 @@ export const useAppState = defineStore("appState", () => {
     return true;
   }
 
-  async function exportLog(tabId: string, content: string): Promise<string | null> {
+  async function exportLog(tabId: string, content: string): Promise<ExportLogResult> {
+    if (demoGuard("导出日志")) {
+      return { path: "演示模式 · 日志未写入磁盘", cancelled: false };
+    }
     const response = await invokeCommand<string>("export_log", {
       instanceId: tabId,
       content,
     });
+    // 用户取消系统保存对话框是正常交互，不写 lastError、不触发产品错误提示。
+    if (response.code === EXPORT_CANCELLED_CODE) {
+      return { path: null, cancelled: true };
+    }
     if (response.code !== 0) {
       pushError(response.code, response.message, tabId);
-      return null;
+      return { path: null, cancelled: false };
     }
-    return response.data;
+    return { path: response.data, cancelled: false };
   }
 
   return {
@@ -345,6 +934,35 @@ export const useAppState = defineStore("appState", () => {
     activeData,
     sendAreaVisible,
     sendHistoryForActive,
+    // 会话级（内存）
+    activeView,
+    overviewSubTab,
+    sidebarCollapsed,
+    taskFilter,
+    dataSearch,
+    settingsSearch,
+    settingsOpen,
+    helpOpen,
+    showSystemEvents,
+    collapsedGroups,
+    unreadData,
+    nowTick,
+    demoMode,
+    demoNotice,
+    // 任务级（内存）
+    systemEventsByTab,
+    chartSeriesByTab,
+    startedAtByTab,
+    frozenUptimeByTab,
+    sendDraftsByTab,
+    // 新增派生值
+    activeSystemEvents,
+    activeTimeline,
+    activeChartSeries,
+    activeUptime,
+    activeConnCount,
+    activeSendDraft,
+    runningTaskCount,
     pushError,
     addTab,
     removeTab,
@@ -358,7 +976,24 @@ export const useAppState = defineStore("appState", () => {
     clearData,
     updateStatus,
     markLimitExceeded,
-    handleTimeout,
+    // 新增 actions
+    setActiveView,
+    setOverviewSubTab,
+    toggleSidebar,
+    setTaskFilter,
+    setDataSearch,
+    setSettingsSearch,
+    markDataRead,
+    setDemoMode,
+    appendSystemEvent,
+    applyStatusForMetrics,
+    sampleConnections,
+    tickCharts,
+    updateDraft,
+    setScratch,
+    clearSendHistoryForTab,
+    clearAllSendHistory,
+    clearAllData,
     snapshot,
     hydrate,
     createInstance,
@@ -372,7 +1007,7 @@ export const useAppState = defineStore("appState", () => {
     startUdp,
     stopUdp,
     setForward,
-    setInstanceTimeout,
+    toggleActiveRun,
     sendToPlatform,
     sendToTerminal,
     exportLog,

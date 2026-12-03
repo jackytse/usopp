@@ -8,7 +8,6 @@ pub mod store;
 mod updater;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use tauri::Manager;
 
@@ -26,6 +25,8 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_fs::init())
+        // 导出报文时弹出系统保存对话框，由用户选定目录与文件名。
+        .plugin(tauri_plugin_dialog::init())
         // 应用自动更新：检测/下载走自定义命令（src/updater.rs，按通道覆盖端点），
         // 公钥等基础配置在 tauri.conf.json 的 plugins.updater 下。
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -38,18 +39,8 @@ pub fn run() {
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             let store = ConfigStore::new(base_dir);
             let sink = EventSink::new(app.handle().clone());
-            let manager = Arc::new(RelayManager::new(store, sink.clone()));
-            app.manage(manager.clone());
-
-            let watcher_manager = manager.clone();
-            let watcher_sink = sink.clone();
-            tauri::async_runtime::spawn(async move {
-                let mut ticker = tokio::time::interval(Duration::from_millis(500));
-                loop {
-                    ticker.tick().await;
-                    watcher_manager.evaluate_all(&watcher_sink).await;
-                }
-            });
+            let manager = Arc::new(RelayManager::new(store, sink));
+            app.manage(manager);
             Ok(())
         })
         // 更新检测结果（Update 实例）跨命令传递，见 src/updater.rs。
@@ -67,7 +58,6 @@ pub fn run() {
             commands::udp_start,
             commands::udp_stop,
             commands::set_forward,
-            commands::set_timeout,
             commands::send_to_platform,
             commands::send_to_terminal,
             commands::shutdown_all,

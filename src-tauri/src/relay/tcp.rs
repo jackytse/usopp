@@ -23,6 +23,7 @@ pub(crate) fn update_status(
     state: ConnState,
     platform: Option<bool>,
     terminal: Option<bool>,
+    listening: Option<bool>,
     message: &str,
 ) {
     let snapshot = {
@@ -33,6 +34,9 @@ pub(crate) fn update_status(
         }
         if let Some(value) = terminal {
             status.terminal_connected = value;
+        }
+        if let Some(value) = listening {
+            status.terminal_listening = value;
         }
         status.message = message.to_string();
         status.clone()
@@ -149,6 +153,7 @@ impl TcpRelay {
                             ConnState::Error,
                             Some(false),
                             None,
+                            None,
                             "服务器端 … 已经断开",
                         );
                         break;
@@ -173,6 +178,7 @@ impl TcpRelay {
                             &reader_ctx,
                             ConnState::Error,
                             Some(false),
+                            None,
                             None,
                             "平台连接异常，读取失败",
                         );
@@ -203,6 +209,15 @@ impl TcpRelay {
             Err(err) => return Err(RelayError::io_error(&ctx.instance_id, &err.to_string())),
         };
         self.listening.store(true, Ordering::Relaxed);
+        // 端口绑定成功即上报独立监听位，无需等终端 accept 才让前端得知监听已开启。
+        update_status(
+            ctx,
+            ConnState::Listening,
+            None,
+            None,
+            Some(true),
+            "已开始监听，等待终端接入",
+        );
 
         let accept_ctx = ctx.clone();
         let terminal_writer = self.terminal_writer.clone();
@@ -228,6 +243,7 @@ impl TcpRelay {
                             state,
                             None,
                             Some(true),
+                            None,
                             "终端已接入，开始双向透传",
                         );
 
@@ -243,6 +259,7 @@ impl TcpRelay {
                                             ConnState::Listening,
                                             None,
                                             Some(false),
+                                            None,
                                             "终端连接已断开，等待重新接入",
                                         );
                                         break;
@@ -268,6 +285,7 @@ impl TcpRelay {
                                             ConnState::Error,
                                             None,
                                             Some(false),
+                                            None,
                                             "终端连接异常，读取失败",
                                         );
                                         break;
@@ -302,10 +320,12 @@ impl TcpRelay {
             *writer.lock().await = None;
         });
         self.platform_active.store(false, Ordering::Relaxed);
+        // listening=None：断开平台不得抹掉本地监听位，端口仍保持监听。
         update_status(
             ctx,
             ConnState::Idle,
             Some(false),
+            None,
             None,
             "服务器端 … 已经断开",
         );
@@ -327,6 +347,7 @@ impl TcpRelay {
             ctx,
             ConnState::Idle,
             None,
+            Some(false),
             Some(false),
             "服务器套接字连接已经关闭.",
         );
@@ -350,6 +371,7 @@ impl TcpRelay {
             ConnState::Idle,
             Some(false),
             Some(false),
+            None,
             "中转实例已停止，端口已释放",
         );
     }

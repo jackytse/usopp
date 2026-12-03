@@ -95,7 +95,6 @@ async fn tcp_relay_forwards_both_directions_and_releases_port() {
         local_listen_port: local_port,
         forward_enabled: true,
         hex_display: false,
-        timeout_seconds: 3,
     };
     let mut relay = TcpRelay::new(cfg.clone(), &ctx);
     relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
@@ -160,7 +159,6 @@ async fn udp_relay_sends_to_platform_and_terminal_and_releases_port() {
         recv_char_limit: 4,
         forward_enabled: true,
         hex_display: false,
-        timeout_seconds: 3,
     };
     let mut relay = UdpRelay::new(cfg.clone());
     relay.start(cfg, &ctx).await.expect("启动 UDP 应成功");

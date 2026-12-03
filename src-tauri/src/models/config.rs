@@ -32,7 +32,6 @@ pub struct TcpConfig {
     pub local_listen_port: u16,
     pub forward_enabled: bool,
     pub hex_display: bool,
-    pub timeout_seconds: u32,
 }
 
 impl Default for TcpConfig {
@@ -44,7 +43,6 @@ impl Default for TcpConfig {
             local_listen_port: 0,
             forward_enabled: true,
             hex_display: false,
-            timeout_seconds: 3,
         }
     }
 }
@@ -63,7 +61,6 @@ pub struct UdpConfig {
     pub recv_char_limit: u32,
     pub forward_enabled: bool,
     pub hex_display: bool,
-    pub timeout_seconds: u32,
 }
 
 impl Default for UdpConfig {
@@ -78,7 +75,6 @@ impl Default for UdpConfig {
             recv_char_limit: 0,
             forward_enabled: true,
             hex_display: false,
-            timeout_seconds: 3,
         }
     }
 }
@@ -119,7 +115,6 @@ fn default_true() -> bool {
 pub struct GlobalSettings {
     pub hex_display_default: bool,
     pub forward_default: bool,
-    pub timeout_seconds: u32,
     pub auto_scroll: bool,
     pub send_area_visible: bool,
     /// 启动后自动检测更新；缺省（旧配置）为 true。
@@ -132,7 +127,6 @@ impl Default for GlobalSettings {
         Self {
             hex_display_default: false,
             forward_default: true,
-            timeout_seconds: 3,
             auto_scroll: true,
             send_area_visible: false,
             auto_check_update: true,
@@ -233,6 +227,8 @@ mod tests {
         }"#;
         let cfg = PersistedConfig::from_json(legacy);
         assert!(cfg.global.auto_check_update);
+        // 旧配置里的 timeoutSeconds 由 serde 默认行为忽略；snapshot 不再写出该字段。
+        assert!(!cfg.to_json().expect("配置可序列化").contains("timeoutSeconds"));
 
         // 显式关闭的值不能被默认值覆盖，确保开关可持久化。
         let disabled = legacy.replace(

@@ -80,7 +80,6 @@ describe("appState store", () => {
             localListenPort: 200,
             forwardEnabled: false,
             hexDisplay: true,
-            timeoutSeconds: 7,
           },
           udpConfig: {
             platformIp: "1.2.3.4",
@@ -92,7 +91,6 @@ describe("appState store", () => {
             recvCharLimit: 64,
             forwardEnabled: false,
             hexDisplay: true,
-            timeoutSeconds: 7,
           },
           createdAt: 123,
         },
@@ -101,7 +99,6 @@ describe("appState store", () => {
       global: {
         hexDisplayDefault: true,
         forwardDefault: false,
-        timeoutSeconds: 7,
         autoScroll: false,
         sendAreaVisible: false,
         autoCheckUpdate: true,
@@ -120,26 +117,29 @@ describe("appState store", () => {
     expect(state.sendAreaVisible).toBe(false);
     const snapshot = state.snapshot();
     expect(snapshot.tabs[0].title).toBe("恢复的标签");
-    expect(snapshot.global.timeoutSeconds).toBe(7);
+    expect(snapshot.global.autoCheckUpdate).toBe(true);
     expect(snapshot.sendHistory[0].content).toBe("AA");
   });
 
-  it("updates status and timeouts from event payloads", () => {
+  it("updates status from event payloads and freezes uptime on ERROR", () => {
     const state = useAppState();
-    state.updateStatus({
+    const connected = {
       instanceId: "tab-test",
-      state: "CONNECTED",
+      state: "CONNECTED" as const,
       platformConnected: true,
       terminalConnected: false,
       message: "平台已连接",
-    });
-    state.handleTimeout({
-      instance_id: "tab-test",
-      target: "terminal",
-      state: "TIMEOUT",
-      message: "终端未接入",
-    });
-    expect(state.instances["tab-test"].state).toBe("TIMEOUT");
-    expect(state.instances["tab-test"].message).toBe("终端未接入");
+    };
+    state.updateStatus(connected);
+    state.applyStatusForMetrics("tab-test", connected);
+    expect(state.instances["tab-test"].state).toBe("CONNECTED");
+    expect(state.startedAtByTab["tab-test"]).not.toBeNull();
+
+    const failed = { ...connected, state: "ERROR" as const, message: "链路异常" };
+    state.updateStatus(failed);
+    state.applyStatusForMetrics("tab-test", failed);
+    expect(state.instances["tab-test"].state).toBe("ERROR");
+    expect(state.instances["tab-test"].message).toBe("链路异常");
+    expect(state.startedAtByTab["tab-test"]).toBeNull();
   });
 });

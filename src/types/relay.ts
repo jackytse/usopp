@@ -2,14 +2,7 @@
 
 export type RelayMode = "TCP" | "UDP";
 
-export type ConnState =
-  | "IDLE"
-  | "CONNECTING"
-  | "CONNECTED"
-  | "LISTENING"
-  | "RUNNING"
-  | "ERROR"
-  | "TIMEOUT";
+export type ConnState = "IDLE" | "CONNECTING" | "CONNECTED" | "LISTENING" | "RUNNING" | "ERROR";
 
 /** RR = 平台 → 终端；LR = 终端 → 平台。 */
 export type Direction = "RR" | "LR";
@@ -21,7 +14,6 @@ export interface TcpConfig {
   localListenPort: number;
   forwardEnabled: boolean;
   hexDisplay: boolean;
-  timeoutSeconds: number;
 }
 
 export interface UdpConfig {
@@ -34,7 +26,6 @@ export interface UdpConfig {
   recvCharLimit: number;
   forwardEnabled: boolean;
   hexDisplay: boolean;
-  timeoutSeconds: number;
 }
 
 export interface TabMeta {
@@ -59,6 +50,8 @@ export interface InstanceStatus {
   state: ConnState;
   platformConnected: boolean;
   terminalConnected: boolean;
+  /** 后端独立上报的本地监听位；旧后端缺字段时由调用方按 state 回退。 */
+  terminalListening?: boolean;
   message: string;
 }
 
@@ -72,7 +65,6 @@ export interface SendHistoryEntry {
 export interface GlobalSettings {
   hexDisplayDefault: boolean;
   forwardDefault: boolean;
-  timeoutSeconds: number;
   autoScroll: boolean;
   sendAreaVisible: boolean;
   /** 启动后自动检测更新（默认开）；旧配置缺该字段时 hydrate 回退为 true */
@@ -87,7 +79,7 @@ export interface PersistedConfig {
   sendHistory: SendHistoryEntry[];
 }
 
-export function createTcpConfig(forwardEnabled = true, timeoutSeconds = 3): TcpConfig {
+export function createTcpConfig(forwardEnabled = true): TcpConfig {
   return {
     platformIp: "",
     platformUrl: "",
@@ -95,11 +87,10 @@ export function createTcpConfig(forwardEnabled = true, timeoutSeconds = 3): TcpC
     localListenPort: 0,
     forwardEnabled,
     hexDisplay: false,
-    timeoutSeconds,
   };
 }
 
-export function createUdpConfig(forwardEnabled = true, timeoutSeconds = 3): UdpConfig {
+export function createUdpConfig(forwardEnabled = true): UdpConfig {
   return {
     platformIp: "",
     platformUrl: "",
@@ -110,7 +101,6 @@ export function createUdpConfig(forwardEnabled = true, timeoutSeconds = 3): UdpC
     recvCharLimit: 0,
     forwardEnabled,
     hexDisplay: false,
-    timeoutSeconds,
   };
 }
 
@@ -118,7 +108,6 @@ export function createDefaultSettings(): GlobalSettings {
   return {
     hexDisplayDefault: false,
     forwardDefault: true,
-    timeoutSeconds: 3,
     autoScroll: true,
     sendAreaVisible: false,
     autoCheckUpdate: true,

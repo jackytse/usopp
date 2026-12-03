@@ -9,6 +9,8 @@
     "build": "vp build",
     "check": "vp check",
     "test": "vp test --run",
+    "check:prototype": "node scripts/prototype-sync-check.mjs",
+    "check:prototype:wired": "node scripts/prototype-sync-check.mjs --allow-wired",
     "tauri": "node scripts/tauri.js"
   },
   "dependencies": {

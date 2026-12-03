@@ -61,7 +61,6 @@ describe("invokeCommand 命令参数键命名（Tauri v2 camelCase）", () => {
     await state.startUdp(tabId, udp);
     await state.stopUdp(tabId);
     await state.setForward(tabId, true);
-    await state.setInstanceTimeout(tabId, 5);
     await state.sendToPlatform(tabId, "AB");
     await state.sendToTerminal(tabId, "CD");
     await state.exportLog(tabId, "log");
@@ -75,7 +74,6 @@ describe("invokeCommand 命令参数键命名（Tauri v2 camelCase）", () => {
       ["udp_start", { instanceId: tabId, cfg: udp }],
       ["udp_stop", { instanceId: tabId }],
       ["set_forward", { instanceId: tabId, enabled: true }],
-      ["set_timeout", { instanceId: tabId, seconds: 5 }],
       ["send_to_platform", { instanceId: tabId, bytes: [65, 66] }],
       ["send_to_terminal", { instanceId: tabId, bytes: [67, 68] }],
       ["export_log", { instanceId: tabId, content: "log" }],
@@ -87,8 +85,25 @@ describe("invokeCommand 命令参数键命名（Tauri v2 camelCase）", () => {
     }
   });
 
+  it("export_log 取消时返回 cancelled，不写 lastError", async () => {
+    invokeMock.mockResolvedValueOnce({
+      code: 1300,
+      data: null,
+      message: "已取消导出",
+    });
+    const state = useAppState();
+    const result = await state.exportLog("tab-cancelled", "log");
+
+    expect(result).toEqual({ path: null, cancelled: true });
+    expect(state.lastError).toBeNull();
+    expect(invokeMock).toHaveBeenCalledWith("export_log", {
+      instanceId: "tab-cancelled",
+      content: "log",
+    });
+  });
+
   it("invokeCommand 原样透传 camelCase 键，不改写嵌套对象", async () => {
-    const payload = { tabId: "tab-x", cfg: { timeoutSeconds: 3 } };
+    const payload = { tabId: "tab-x", cfg: { hexDisplay: true } };
     await invokeCommand("create_instance", payload);
 
     expect(invokeMock).toHaveBeenCalledWith("create_instance", payload);

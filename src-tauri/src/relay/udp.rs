@@ -76,6 +76,7 @@ impl UdpRelay {
             ConnState::Running,
             Some(true),
             Some(true),
+            None,
             "UDP 已开启，等待报文",
         );
 
@@ -98,6 +99,7 @@ impl UdpRelay {
                             ConnState::Error,
                             Some(false),
                             Some(false),
+                            None,
                             "UDP 接收失败",
                         );
                         break;
@@ -133,6 +135,7 @@ impl UdpRelay {
                             ConnState::Running,
                             None,
                             None,
+                            None,
                             &format!(
                                 "报文 {size} 字节超过上限 {limit} 字节（已完整保留，未截断）"
                             ),
@@ -156,6 +159,7 @@ impl UdpRelay {
                             ConnState::Error,
                             Some(false),
                             Some(false),
+                            None,
                             "UDP 转发失败",
                         );
                     }
@@ -172,7 +176,7 @@ impl UdpRelay {
         *lock_mutex(&self.platform_addr) = None;
         *lock_mutex(&self.terminal_addr) = None;
         self.active.store(false, Ordering::Relaxed);
-        update_status(ctx, ConnState::Idle, Some(false), Some(false), "UDP关闭.");
+        update_status(ctx, ConnState::Idle, Some(false), Some(false), None, "UDP关闭.");
     }
 
     pub async fn send_to_platform(&self, bytes: Vec<u8>) -> Result<(), RelayError> {

@@ -1,211 +1,119 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
-import { useToast } from "@nuxt/ui/composables";
-import { useAppState } from "@/stores/appState";
-import { useUpdater } from "@/composables/useUpdater";
-import type { RelayMode } from "@/types/relay";
+import { computed } from "vue";
+import type { DownloadProgress, UpdatePhase } from "@/composables/useUpdater";
 
-const appState = useAppState();
-const toast = useToast();
-const tabId = computed(() => appState.activeTabId);
+/** 顶栏更新操作区：状态由 AppTopBar 的 useUpdater 实例提供，避免重复状态机。 */
+const props = defineProps<{
+  phase: UpdatePhase;
+  currentVersion: string;
+  newVersion: string;
+  errorMessage: string;
+  progress: DownloadProgress;
+  isChecking: boolean;
+  isDownloading: boolean;
+}>();
 
-const {
-  phase,
-  currentVersion,
-  newVersion,
-  errorMessage,
-  progress,
-  isChecking,
-  isDownloading,
-  loadCurrentVersion,
-  checkForUpdate,
-  downloadAndInstall,
-  restartApp,
-  formatMB,
-} = useUpdater();
+const emit = defineEmits<{
+  check: [];
+  download: [];
+  restart: [];
+}>();
 
-onMounted(() => {
-  void loadCurrentVersion();
-});
-
-/** 工具栏上的紧凑状态文案：直接反映当前更新状态机阶段 */
-const updateStatusText = computed(() => {
-  switch (phase.value) {
+const statusText = computed<string>(() => {
+  switch (props.phase) {
     case "checking":
       return "检测中…";
     case "latest":
-      return currentVersion.value ? `已是最新 v${currentVersion.value}` : "已是最新";
+      return props.currentVersion ? `已是最新 v${props.currentVersion}` : "已是最新";
     case "available":
-      return `发现新版本 v${newVersion.value}`;
+      return `发现新版本 v${props.newVersion}`;
     case "downloading":
-      return progress.value.total
-        ? `下载中 ${formatMB(progress.value.downloaded)}/${formatMB(progress.value.total)} MB`
-        : `下载中 ${formatMB(progress.value.downloaded)} MB`;
+      return props.progress.total
+        ? `下载中 ${formatMB(props.progress.downloaded)}/${formatMB(props.progress.total)} MB`
+        : `下载中 ${formatMB(props.progress.downloaded)} MB`;
     case "ready":
       return "安装完成，待重启";
     case "error":
       return "更新出错";
     default:
-      return "";
+      return props.currentVersion ? `v${props.currentVersion}` : "";
   }
 });
 
-/** 下载进度百分比；没有 Content-Length 时返回 null，UProgress 显示不确定态。 */
-const downloadPercent = computed<number | null>(() => {
-  const total = progress.value.total;
+const tone = computed<"success" | "warning" | "error" | "neutral">(() => {
+  if (props.phase === "latest" || props.phase === "ready") return "success";
+  if (props.phase === "available") return "warning";
+  if (props.phase === "error") return "error";
+  return "neutral";
+});
+
+const percent = computed<number | null>(() => {
+  const total = props.progress.total;
   if (!total || total <= 0) return null;
-  return Math.min(100, Math.round((progress.value.downloaded / total) * 100));
+  return Math.min(100, Math.round((props.progress.downloaded / total) * 100));
 });
 
-/** 仅用于状态徽标的语义色映射，不改变更新状态机本身。 */
-const updateTone = computed(() => {
-  switch (phase.value) {
-    case "latest":
-    case "ready":
-      return "success" as const;
-    case "available":
-      return "warning" as const;
-    case "error":
-      return "error" as const;
-    default:
-      return "neutral" as const;
-  }
-});
-
-/** 手动检测：与自动检测共用命令，结果在按钮旁 + toast 同时呈现 */
-async function manualCheck(): Promise<void> {
-  await checkForUpdate();
-  if (phase.value === "error") {
-    toast.add({ title: "检测更新失败", description: errorMessage.value, color: "error" });
-  } else if (phase.value === "latest") {
-    toast.add({ title: "已是最新版本", color: "success" });
-  } else if (phase.value === "available") {
-    toast.add({
-      title: `发现新版本 v${newVersion.value}`,
-      color: "info",
-      duration: 0,
-      actions: [{ label: "立即更新", onClick: () => void startDownload() }],
-    });
-  }
-}
-
-/** 用户确认下载：完成后提示重启，失败弹错误信息 */
-async function startDownload(): Promise<void> {
-  await downloadAndInstall();
-  if (phase.value === "ready") {
-    toast.add({
-      title: "更新已安装，重启后生效",
-      color: "success",
-      duration: 0,
-      actions: [{ label: "立即重启", onClick: () => void restartApp() }],
-    });
-  } else if (phase.value === "error") {
-    toast.add({ title: "下载安装失败", description: errorMessage.value, color: "error" });
-  }
-}
-
-async function saveParameters(): Promise<void> {
-  if (await appState.savePersistedConfig()) {
-    toast.add({ title: "参数已保存", description: "usopp-config.txt 已更新", color: "success" });
-  }
-}
-
-function setMode(mode: RelayMode): void {
-  if (tabId.value) appState.setMode(tabId.value, mode);
+function formatMB(bytes: number): string {
+  return (bytes / 1024 / 1024).toFixed(1);
 }
 </script>
 
 <template>
-  <div
-    class="flex shrink-0 flex-wrap items-center gap-2 border-b border-muted bg-muted/30 px-3 py-2"
-  >
-    <span class="text-xs font-medium text-muted">协议</span>
-    <UFieldGroup size="sm">
-      <UButton
-        v-for="mode in ['TCP', 'UDP'] as RelayMode[]"
-        :key="mode"
-        :variant="appState.activeTab?.mode === mode ? 'solid' : 'outline'"
-        :color="appState.activeTab?.mode === mode ? 'primary' : 'neutral'"
-        :disabled="!tabId"
-        :label="mode"
-        @click="setMode(mode)"
-      />
-    </UFieldGroup>
-
-    <USeparator orientation="vertical" class="mx-1 h-5" />
-
-    <UButton
-      size="sm"
-      variant="outline"
-      color="neutral"
-      :icon="appState.sendAreaVisible ? 'i-lucide-eye-off' : 'i-lucide-eye'"
-      :label="appState.sendAreaVisible ? '隐藏发送区域' : '显示发送区域'"
-      @click="appState.sendAreaVisible = !appState.sendAreaVisible"
-    />
-    <UTooltip text="将当前所有标签的参数写入 usopp-config.txt">
-      <UButton
-        size="sm"
-        variant="outline"
-        color="neutral"
-        icon="i-lucide-save"
-        label="保存参数"
-        :disabled="!tabId"
-        @click="saveParameters"
-      />
-    </UTooltip>
-
-    <USeparator orientation="vertical" class="mx-1 h-5" />
-
-    <UButton
-      size="sm"
-      variant="outline"
-      color="neutral"
-      icon="i-lucide-refresh-cw"
-      label="检查更新"
-      :loading="isChecking"
-      @click="manualCheck"
-    />
+  <div class="flex items-center gap-1">
     <UBadge
-      v-if="updateStatusText"
-      :color="updateTone"
-      variant="soft"
+      v-if="statusText"
+      :color="tone"
+      variant="subtle"
       size="sm"
-      class="max-w-64 truncate"
+      class="h-6 max-w-44 truncate rounded-full border border-default bg-default px-2.5 text-[11.5px] font-normal"
     >
-      <span
-        class="me-1.5 inline-block size-1.5 shrink-0 rounded-full bg-current"
-        aria-hidden="true"
-      />
-      {{ updateStatusText }}
+      {{ statusText }}
     </UBadge>
     <UProgress
-      v-if="isDownloading"
-      :model-value="downloadPercent"
+      v-if="props.isDownloading"
+      :model-value="percent"
       size="xs"
       color="primary"
-      class="w-24"
+      class="hidden w-16 lg:flex"
       aria-label="更新下载进度"
     />
-    <UButton
-      v-if="phase === 'available'"
-      size="sm"
-      color="primary"
-      icon="i-lucide-download"
-      label="下载更新"
-      @click="startDownload"
-    />
-    <UButton
-      v-if="phase === 'ready'"
-      size="sm"
-      color="primary"
-      icon="i-lucide-rotate-ccw"
-      label="重启应用"
-      @click="restartApp"
-    />
-
-    <span class="ms-auto hidden items-center gap-1.5 text-xs text-muted xl:flex">
-      <UIcon name="i-lucide-info" class="size-3.5" />
-      每个标签独立承载一个中转实例
-    </span>
+    <UTooltip
+      :text="
+        props.phase === 'error' ? `检查更新（${props.errorMessage || '未知错误'}）` : '检查更新'
+      "
+    >
+      <UButton
+        size="xs"
+        square
+        variant="ghost"
+        color="neutral"
+        icon="i-lucide-refresh-cw"
+        aria-label="检查更新"
+        :loading="props.isChecking"
+        @click="emit('check')"
+      />
+    </UTooltip>
+    <UTooltip v-if="props.phase === 'available'" text="下载并安装更新">
+      <UButton
+        size="xs"
+        square
+        variant="ghost"
+        color="primary"
+        icon="i-lucide-download"
+        aria-label="下载并安装更新"
+        @click="emit('download')"
+      />
+    </UTooltip>
+    <UTooltip v-if="props.phase === 'ready'" text="重启应用">
+      <UButton
+        size="xs"
+        square
+        variant="ghost"
+        color="primary"
+        icon="i-lucide-rotate-ccw"
+        aria-label="重启应用"
+        @click="emit('restart')"
+      />
+    </UTooltip>
   </div>
 </template>

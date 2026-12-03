@@ -4,6 +4,8 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
+    /// 用户在导出日志的系统保存对话框中主动取消：不是产品错误。
+    ExportCancelled = 1300,
     PortInUse = 4001,
     ConnectFailed = 4002,
     NotConnected = 4003,
@@ -95,6 +97,11 @@ impl RelayError {
             format!("输入输出错误: {detail}"),
             instance_id,
         )
+    }
+
+    /// 用户在保存对话框点取消：前端据此提示「已取消导出」，不按失败处理。
+    pub fn export_cancelled() -> Self {
+        Self::new(ErrorCode::ExportCancelled, "已取消导出", "")
     }
 }
 

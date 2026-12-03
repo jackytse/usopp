@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Usopp 应用图标">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3B82F6"/>
+      <stop offset="0.52" stop-color="#2563EB"/>
+      <stop offset="1" stop-color="#4338CA"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.28" cy="0.18" r="0.85">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 底板：圆角方形，主色渐变 + 极轻高光 -->
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#glow)"/>
+  <rect x="1.5" y="1.5" width="1021" height="1021" rx="222.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="3"/>
+
+  <!-- U 形数据通道：连接两个端口，表达平台与终端之间的双向中转 -->
+  <path d="M 322 352 L 322 566 C 322 682 398 748 512 748 C 626 748 702 682 702 566 L 702 352"
+        fill="none" stroke="#FFFFFF" stroke-width="104" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- 通道内的双向箭头：左侧下行、右侧上行，表达平台与终端之间的透明转发 -->
+  <path d="M 322 516 L 286 458 L 358 458 Z" fill="#2A5FE8"/>
+  <path d="M 702 448 L 668 506 L 736 506 Z" fill="#2A5FE8"/>
+</svg>

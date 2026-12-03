@@ -1,13 +1,2481 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
-    <title>USOPP · TCP/UDP 数据中转工具</title>
-  </head>
-  <body>
-    <div id="app" class="isolate"></div>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Usopp · 布局重设计交互原型</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-subtle: #f8fafc;
+    --surface-muted: #f1f5f9;
+    --surface-hover: #f1f5f9;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --text: #0f172a;
+    --text-2: #475569;
+    --muted: #64748b;
+    --subtle: #94a3b8;
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --accent-border: #bfdbfe;
+    --success: #059669;
+    --success-soft: #ecfdf5;
+    --danger: #dc2626;
+    --warning: #d97706;
+    --chart-rr: #2563eb;
+    --chart-lr: #ea580c;
+    --chart-mem: #7c3aed;
+    --chart-net: #0d9488;
+    --console-bg: #0c1424;
+    --console-fg: #e8eef8;
+    --console-muted: #93a5c4;
+    --console-dir: #ffadad;
+    --console-hex: #8ec5ff;
+    --radius: 10px;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", SFMono-Regular, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: var(--font);
+    font-size: 14px;
+    color: var(--text);
+    background: #e9edf3;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  .icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .icon.sm { width: 14px; height: 14px; }
+  button, input, textarea { font-family: inherit; }
+  button { cursor: pointer; }
+
+  .window { height: 100%; display: flex; flex-direction: column; background: var(--bg); position: relative; }
+  /* 右上角检测更新浮层 */
+  .update-popover { position: absolute; top: 48px; right: 16px; width: 286px; z-index: 30; display: none;
+    background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+    box-shadow: 0 12px 32px rgba(15,23,42,.14); }
+  .update-popover.open { display: block; }
+  .update-popover h3 { font-size: 13px; margin: 0 0 12px; font-weight: 650; }
+  .update-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+  .update-row b { color: var(--text); font-family: var(--mono); }
+  .update-result { font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+  .titlebar {
+    height: 42px; flex: none; display: flex; align-items: center; gap: 14px;
+    padding: 0 16px; background: #f8fafc; border-bottom: 1px solid var(--border);
+  }
+  .lights { display: flex; gap: 8px; }
+  .light { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
+  .light.r { background: #ff5f57; } .light.y { background: #febc2e; } .light.g { background: #28c840; }
+  .titlebar .app-name { font-size: 13px; font-weight: 650; letter-spacing: .01em; }
+  .titlebar .app-sub { font-size: 12px; color: var(--subtle); }
+  .titlebar .spacer { flex: 1; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px;
+    font-size: 11.5px; color: var(--muted); background: #fff; border: 1px solid var(--border); border-radius: 999px;
+  }
+  .chip.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+  .sim-toggle { gap: 7px; cursor: pointer; }
+  .switch-track { width: 22px; height: 12px; border-radius: 999px; background: #cbd5e1; position: relative; transition: background .15s; }
+  .switch-track i { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .sim-toggle.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+  .sim-toggle.on .switch-track { background: var(--accent); }
+  .sim-toggle.on .switch-track i { left: 12px; }
+
+  .app { flex: 1; min-height: 0; display: flex; }
+
+  /* 左侧图标栏 */
+  .rail {
+    width: 56px; flex: none; display: flex; flex-direction: column; align-items: center;
+    padding: 12px 0 10px; gap: 6px; background: #f8fafc; border-right: 1px solid var(--border);
+  }
+  .rail-logo {
+    width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
+    background: var(--accent); color: #fff; font-weight: 750; font-size: 16px; margin-bottom: 12px;
+    box-shadow: 0 2px 6px rgba(37,99,235,.22);
+  }
+  .rail-btn {
+    width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--muted);
+    display: grid; place-items: center; position: relative; transition: background .15s, color .15s;
+  }
+  .rail-btn:hover { background: #e8edf4; color: var(--text); }
+  .rail-btn.active { background: var(--accent-soft); color: var(--accent); }
+  .rail-btn.active::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
+  /* 任务栏是开关，不是视图：用中性高亮与当前视图的蓝色指示条区分 */
+  .rail-btn.toggle.active { background: #e8edf4; color: var(--text); }
+  .rail-btn.toggle.active::before { display: none; }
+  .rail .grow { flex: 1; }
+  .rail-dot { position: absolute; right: 7px; top: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--danger); }
+
+  /* 任务侧栏 */
+  .sidebar { width: 288px; flex: none; display: flex; flex-direction: column; min-height: 0; background: #fff; border-right: 1px solid var(--border); transition: width .2s ease; }
+  .sidebar.collapsed { width: 0; overflow: hidden; border-right: 0; }
+  /* 任务栏宽度拖动条 */
+  .sidebar-resizer { width: 5px; flex: none; position: relative; cursor: col-resize; z-index: 5; background: transparent; }
+  .sidebar-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 2px; width: 1px; background: var(--border); transition: background .15s, width .15s, left .15s; }
+  .sidebar-resizer:hover::after, .sidebar-resizer.dragging::after { width: 3px; left: 1px; background: var(--accent); }
+  .sidebar.collapsed + .sidebar-resizer { display: none; }
+  .sidebar-head { padding: 14px 14px 10px; display: flex; align-items: center; gap: 8px; }
+  .sidebar-head h2 { margin: 0; font-size: 13px; font-weight: 650; }
+  .count-pill { font-size: 11px; color: var(--muted); background: var(--surface-muted); border-radius: 999px; padding: 1px 7px; }
+  .icon-btn { width: 26px; height: 26px; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); border-radius: 6px; }
+  .icon-btn:hover { background: var(--surface-hover); color: var(--text); }
+  .sidebar-head .grow { flex: 1; }
+  .filter-wrap { padding: 0 14px 12px; position: relative; }
+  /* 只定位搜索图标本身；清除按钮内的 SVG 不能被同一规则推到输入框外 */
+  .filter-wrap > .icon { position: absolute; left: 24px; top: 8px; color: var(--subtle); }
+  .filter-input {
+    width: 100%; height: 32px; padding: 0 30px 0 32px; font-size: 13px;
+    border: 1px solid var(--border-strong); border-radius: 7px; outline: 0; background: #fff;
+  }
+  .filter-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,.1); }
+  .filter-clear { position: absolute; right: 20px; top: 5px; display: none; }
+  .tree { flex: 1; overflow-y: auto; padding: 0 8px 12px; }
+  .group { margin-bottom: 6px; }
+  .group-head {
+    display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px; border-radius: 6px;
+    font-size: 12px; font-weight: 600; color: var(--text-2); cursor: pointer; user-select: none;
+  }
+  .group-head:hover { background: var(--surface-hover); }
+  .group-head .chev { transition: transform .15s; color: var(--subtle); }
+  .group-head.closed .chev { transform: rotate(-90deg); }
+  .group-head .num { margin-left: auto; font-weight: 500; color: var(--subtle); font-size: 11px; }
+  .group-items { overflow: hidden; }
+  .group-head.closed + .group-items { display: none; }
+  .task-item {
+    display: flex; align-items: center; gap: 6px; width: 100%; min-height: 40px; padding: 6px 6px 6px 16px;
+    border: 0; border-radius: 7px; background: transparent; text-align: left; color: var(--text-2); cursor: pointer;
+  }
+  .task-item:hover { background: var(--surface-hover); }
+  .task-item.active { background: var(--accent-soft); color: var(--accent); }
+  .task-item .mode-icon { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; flex: none; background: var(--surface-muted); color: var(--muted); }
+  .task-item.active .mode-icon { background: #fff; color: var(--accent); }
+  .task-item .meta { min-width: 0; flex: 1; }
+  /* 必须是块级元素，否则 overflow/text-overflow 对行内 span 不生效，地址会压到右侧按钮上 */
+  .task-item .name-line { display: inline-flex; align-items: center; gap: 0; max-width: 100%; }
+  .task-item .name { display: block; font-size: 13px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .task-item .addr { display: block; font-size: 11px; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; font-family: var(--mono); }
+  .rename-btn { width: 14px; height: 14px; margin-left: 1px; border: 0; border-radius: 4px; background: transparent; color: var(--subtle); display: grid; place-items: center; flex: none; opacity: 0; }
+  .rename-btn .icon { width: 12px; height: 12px; stroke-width: 1.5; }
+  .task-item:hover .rename-btn, .rename-btn:focus { opacity: 1; }
+  .rename-btn:hover { background: transparent; color: var(--accent); }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border-strong); flex: none; }
+  .status-dot.on { background: var(--success); box-shadow: 0 0 0 3px var(--success-soft); }
+  .status-dot.warn { background: var(--warning); box-shadow: 0 0 0 3px #fffbeb; }
+  .sidebar-foot { border-top: 1px solid var(--border); padding: 10px 14px; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--subtle); }
+  .sidebar-foot .grow { flex: 1; }
+  .mini-link { border: 0; background: transparent; color: var(--accent); font-size: 11.5px; padding: 2px 4px; border-radius: 4px; }
+  .mini-link:hover { background: var(--accent-soft); }
+
+  /* 主区 */
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #fff; }
+  .tabbar { height: 46px; flex: none; display: flex; align-items: stretch; padding: 0 14px; gap: 2px; border-bottom: 1px solid var(--border); background: #fff; }
+  .view-tabs { display: flex; align-items: stretch; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .view-tabs::-webkit-scrollbar { display: none; }
+  .view-tab {
+    display: inline-flex; align-items: center; gap: 7px; padding: 0 13px; white-space: nowrap;
+    border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted);
+    font-size: 13px; position: relative;
+  }
+  .view-tab:hover { color: var(--text); background: #f8fafc; }
+  .view-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  .view-tab .unread { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); }
+  .tab-add { align-self: center; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--muted); display: grid; place-items: center; margin-left: 6px; }
+  .tab-add:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .add-menu { position: absolute; top: 42px; right: 18px; z-index: 20; background: #fff; border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 12px 30px rgba(15,23,42,.14); padding: 6px; min-width: 168px; display: none; }
+  .add-menu.open { display: block; }
+  .add-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; color: var(--text); text-align: left; }
+  .add-menu button:hover { background: var(--surface-hover); }
+  .add-menu .tag { margin-left: auto; font-size: 11px; color: var(--subtle); font-family: var(--mono); }
+
+  .views { flex: 1; min-height: 0; overflow: auto; position: relative; }
+  .no-task-hint { position: absolute; inset: 0; z-index: 6; display: none; flex-direction: column; align-items: center; justify-content: center;
+    background: var(--bg); color: var(--muted); text-align: center; gap: 8px; }
+  .no-task-hint b { font-size: 15px; color: var(--text); font-weight: 650; }
+  .no-task-hint span { font-size: 12.5px; }
+  .view { display: none; min-height: 100%; }
+  .view.active { display: block; }
+  #view-data.active { display: flex; flex-direction: column; height: 100%; }
+
+  /* 概览 */
+  .overview { padding: 20px 24px 28px; display: flex; flex-direction: column; gap: 20px; }
+  .page-head { display: flex; align-items: flex-start; gap: 12px; }
+  .page-head h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+  .page-head .sub { margin-top: 4px; font-size: 12px; color: var(--subtle); font-family: var(--mono); }
+  .badges { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .badge { display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 8px; border-radius: 5px; border: 1px solid var(--border); color: var(--muted); font-size: 11px; background: #fff; }
+  .badge.blue { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); font-family: var(--mono); }
+  .badge.green { color: var(--success); border-color: #a7f3d0; background: var(--success-soft); }
+  .badge.gray { color: var(--muted); background: var(--surface-muted); border-color: transparent; font-family: var(--mono); }
+  .badge .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .page-head .grow { flex: 1; }
+  .page-actions { display: flex; gap: 8px; align-items: center; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 11px; border-radius: 7px; font-size: 12.5px; font-weight: 550; border: 1px solid var(--border-strong); background: #fff; color: var(--text-2); white-space: nowrap; }
+  .btn:hover { border-color: var(--subtle); background: #f8fafc; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  #deleteFromOverview:hover { border-color: #fecaca; background: #fef2f2; color: #dc2626; }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
+  .btn.soft { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+  .btn.soft:hover { background: #dbeafe; }
+  .btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+  .btn.ghost:hover { background: var(--surface-hover); }
+  .btn.danger { background: #dc2626; color: #fff; border-color: #dc2626; }
+  .btn.danger:hover { background: #b91c1c; border-color: #b91c1c; }
+  .btn.sm { height: 28px; padding: 0 9px; font-size: 12px; }
+  .btn.icon-only { width: 32px; padding: 0; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: #fff; }
+  .stat { padding: 16px 20px 17px; border-right: 1px solid var(--border); }
+  .stat:last-child { border-right: 0; }
+  .stat .label { font-size: 12.5px; color: var(--muted); }
+  .stat .value { margin-top: 7px; font-size: 25px; font-weight: 620; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .stat .value .unit { font-size: 15px; font-weight: 500; margin-left: 3px; color: var(--text-2); }
+  .stat .hint { margin-top: 6px; font-size: 11.5px; color: var(--subtle); }
+
+  .subtabs { display: flex; gap: 22px; border-bottom: 1px solid var(--border); }
+  .subtab { padding: 0 1px 10px; border: 0; background: transparent; font-size: 13px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .subtab:hover { color: var(--text); }
+  .subtab.active { color: var(--danger); border-bottom-color: var(--danger); font-weight: 600; }
+  .charts { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; }
+  .chart-card { border: 1px solid var(--border); border-radius: var(--radius); background: #fff; padding: 14px 16px 10px; min-width: 0; }
+  .chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .legend { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+  .legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+  .chart-value { font-size: 11.5px; color: var(--subtle); font-variant-numeric: tabular-nums; }
+  .chart-svg { display: block; width: 100%; height: 128px; overflow: visible; }
+  .chart-svg text { font-family: var(--font); font-size: 9.5px; fill: var(--subtle); }
+  .chart-svg .grid { stroke: #eef2f7; stroke-width: 1; }
+  .chart-svg .axis { stroke: #e2e8f0; stroke-width: 1; }
+  .empty-note { color: var(--subtle); font-size: 12.5px; padding: 12px 0; }
+
+  .detail-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .detail-table th, .detail-table td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  .detail-table th { color: var(--muted); font-weight: 550; font-size: 12px; background: var(--surface-subtle); }
+  .detail-table td.mono { font-family: var(--mono); font-size: 12px; }
+  .ok { color: var(--success); } .off { color: var(--subtle); } .warn { color: var(--warning); }
+
+  /* 实时数据 */
+  .data-toolbar { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--border); }
+  .search-box { position: relative; flex: 1 1 220px; min-width: 150px; max-width: 340px; }
+  .search-box .icon { position: absolute; left: 9px; top: 7px; color: var(--subtle); }
+  .search-box input { width: 100%; height: 30px; padding: 0 10px 0 30px; font-size: 12.5px; border: 1px solid var(--border-strong); border-radius: 6px; outline: 0; }
+  .search-box input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,.09); }
+  .toolbar-controls { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; margin-left: auto; }
+  .label-short { display: none; }
+  .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+  .check input { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; }
+  .data-toolbar .grow { flex: 1; }
+  .console {
+    flex: 1; min-height: 160px; margin: 14px 20px 8px; padding: 12px 14px; overflow: auto;
+    background: var(--console-bg); color: var(--console-fg); border-radius: 9px;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.9;
+  }
+  .console::-webkit-scrollbar { width: 9px; }
+  .console::-webkit-scrollbar-thumb { background: #263657; border-radius: 9px; border: 2px solid var(--console-bg); }
+  .console-line { display: flex; gap: 12px; padding: 1px 30px 1px 4px; border-radius: 4px; white-space: pre-wrap; word-break: break-all; position: relative; }
+  .console-line:hover { background: rgba(255,255,255,.045); }
+  .line-copy { position: absolute; right: 4px; top: 0; width: 22px; height: 18px; border: 0; border-radius: 4px;
+    background: rgba(148,163,184,.12); color: #94a3b8; display: grid; place-items: center; opacity: 0; cursor: pointer; }
+  .console-line:hover .line-copy, .line-copy:focus { opacity: 1; }
+  .line-copy:hover { background: rgba(96,165,250,.22); color: #bfdbfe; }
+  /* 方向配色对齐功能参考图：RR 蓝、LR 红；连接事件用中性灰，避免与报文混淆 */
+  .console-line .dir { color: #8ec5ff; flex: none; }
+  .console-line .dir.lr { color: #ffadad; }
+  .console-line .dir.sys { color: var(--console-muted); }
+  .console-line .payload { color: var(--console-fg); }
+  .console-line .payload.hex { color: var(--console-hex); }
+  .console-line .sys-addr { color: #cbd5e1; }
+  .console-line .sys-act { color: #86efac; }
+  .console-line .sys-act.off { color: #fca5a5; }
+  .parsed-block { background: rgba(37,99,235,.10); border-left: 2px solid #60a5fa; border-radius: 0 6px 6px 0; padding: 7px 10px; margin: 0 0 6px 2px; }
+  .parsed-title { font-size: 11.5px; color: #bfdbfe; font-weight: 600; margin-bottom: 5px; }
+  .parsed-title .ok { color: #86efac; font-weight: 400; margin-left: 8px; }
+  .parsed-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 3px 14px; font-size: 11.5px; }
+  .parsed-grid span { color: #94a3b8; margin-right: 6px; }
+  .parsed-grid b { color: #e2e8f0; font-weight: 500; font-family: var(--mono); }
+  .console-foot { flex: none; display: flex; align-items: center; gap: 16px; padding: 4px 20px 14px; font-size: 11.5px; color: var(--subtle); }
+  .console-foot .grow { flex: 1; }
+
+  /* 配置 */
+  .config-view { padding: 20px 24px 26px; }
+  .config-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; }
+  .card { border: 1px solid var(--border); border-radius: var(--radius); background: #fff; overflow: hidden; }
+  .card-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface-subtle); }
+  .card-head .ic { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+  .card-head .ic.alt { background: #f5f3ff; color: var(--chart-mem); }
+  .card-head h3 { margin: 0; font-size: 13px; font-weight: 650; }
+  .card-head p { margin: 2px 0 0; font-size: 11.5px; color: var(--subtle); }
+  .card-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .field { min-width: 0; flex: 1; }
+  .field.narrow { flex: 0 0 110px; }
+  .field.tiny { flex: 0 0 76px; }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+  .input, textarea.input {
+    width: 100%; height: 32px; padding: 0 9px; border: 1px solid var(--border-strong); border-radius: 6px;
+    outline: 0; font-size: 13px; color: var(--text); background: #fff;
+  }
+  textarea.input { height: auto; padding: 8px 9px; resize: vertical; line-height: 1.6; }
+  .input:focus, textarea.input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,.09); }
+  .input.mono { font-family: var(--mono); }
+  .hr { height: 1px; background: var(--border); margin: 2px 0; }
+  .status-line { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+  .wide { grid-column: 1 / -1; }
+  .option-row { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+  .accum { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  /* 选项卡片：操作行 / 数值行分离，避免标签被窄列挤成两行 */
+  .options-bar { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  .options-fields { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+  .field.compact { flex: 0 0 140px; }
+  .field.compact label { white-space: nowrap; }
+  .protocol-row { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 18px; align-items: end; }
+  .protocol-row .input { width: 100%; }
+  .protocol-note { min-width: 0; }
+
+  /* 发送 / 历史 */
+  .send-view { padding: 20px 24px 26px; }
+  .send-card { max-width: 980px; }
+  .send-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.15fr); gap: 18px; }
+  .target-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px; margin-bottom: 10px; }
+  .target-row .hint { font-size: 11px; color: var(--subtle); font-family: var(--mono); }
+  .target-row .input { flex: 1; min-width: 0; height: 30px; }
+  .history-preview { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 14px; }
+  .history-preview h4 { margin: 0 0 8px; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .hist-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .hist-table th, .hist-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  .hist-table th { color: var(--subtle); font-weight: 550; background: var(--surface-subtle); }
+  .hist-table td.mono { font-family: var(--mono); font-size: 11.5px; }
+  .tag-lr { color: var(--chart-lr); } .tag-rr { color: var(--accent); }
+
+  /* 状态栏 */
+  .statusbar { height: 32px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-top: 1px solid var(--border); background: var(--surface-subtle); font-size: 11.5px; color: var(--muted); }
+  .statusbar .grow { flex: 1; }
+  #barText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .pill { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; }
+  .pill b { font-weight: 550; }
+
+  /* 浮层 */
+  #toast { position: fixed; right: 20px; bottom: 48px; z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  .toast-item { min-width: 220px; max-width: 360px; padding: 10px 13px; background: #fff; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; box-shadow: 0 10px 28px rgba(15,23,42,.14); font-size: 12.5px; color: var(--text); animation: slide .18s ease-out; }
+  .toast-item.warn { border-left-color: var(--warning); }
+  @keyframes slide { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .modal-mask { position: fixed; inset: 0; background: rgba(15,23,42,.32); z-index: 50; display: none; align-items: center; justify-content: center; padding: 24px; }
+  .modal-mask.open { display: flex; }
+  .modal { width: min(760px, 100%); max-height: 82vh; overflow: auto; background: #fff; border-radius: 14px; box-shadow: 0 24px 70px rgba(15,23,42,.28); }
+  .modal-head { display: flex; align-items: center; gap: 10px; padding: 18px 22px; border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 3; background: #fff; }
+  .modal-head h2 { font-size: 16px; margin: 0; font-weight: 650; }
+  .modal-head .grow { flex: 1; }
+  .modal-body { padding: 18px 22px 24px; }
+  .modal-body h3 { font-size: 13px; margin: 18px 0 8px; }
+  .modal-body h3:first-child { margin-top: 0; }
+  .map-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .map-table th, .map-table td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  .map-table th { color: var(--muted); font-weight: 550; background: var(--surface-subtle); }
+  .tokens { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; }
+  .token { border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; }
+  .token .sw { width: 100%; height: 20px; border-radius: 4px; margin-bottom: 7px; border: 1px solid rgba(0,0,0,.04); }
+  .token code { font-size: 11px; font-family: var(--mono); color: var(--text-2); }
+  .token small { display: block; color: var(--subtle); font-size: 11px; margin-top: 3px; }
+  .note { font-size: 12px; color: var(--muted); background: var(--surface-subtle); border-radius: 8px; padding: 10px 12px; line-height: 1.7; margin-top: 18px; }
+  .help-lead { font-size: 13px; color: var(--text-2); line-height: 1.8; margin: 0 0 4px; }
+  .help-steps { margin: 6px 0 0; padding-left: 20px; font-size: 12.5px; color: var(--text-2); line-height: 1.9; }
+  .help-steps li { margin-bottom: 3px; }
+  .help-steps b { color: var(--text); font-weight: 600; }
+  .help-callout { border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 8px 8px 0; padding: 10px 13px; font-size: 12.5px; line-height: 1.8; color: var(--text-2); margin-top: 10px; }
+  .help-faq { border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; margin-bottom: 8px; font-size: 12.5px; }
+  .help-faq summary { cursor: pointer; font-weight: 600; color: var(--text); }
+  .help-faq p { margin: 8px 0 0; color: var(--muted); line-height: 1.75; }
+  .help-color { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+  .setting-row { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .setting-row > .setting-info { flex: 1; min-width: 0; }
+  .setting-title { font-size: 13px; font-weight: 550; }
+  .setting-desc { font-size: 11.5px; color: var(--subtle); margin-top: 3px; line-height: 1.5; }
+  .switch { position: relative; width: 36px; height: 20px; flex: none; display: inline-block; }
+  .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .switch .track { position: absolute; inset: 0; background: var(--border-strong); border-radius: 999px; transition: background .18s; cursor: pointer; }
+  .switch .track::after { content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; background: #fff; border-radius: 50%; box-shadow: 0 1px 3px rgba(15,23,42,.25); transition: transform .18s; }
+  .switch input:checked + .track { background: var(--accent); }
+  .switch input:checked + .track::after { transform: translateX(16px); }
+  .about-card { display: flex; align-items: center; gap: 14px; border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; background: var(--surface-subtle); }
+  .about-logo { width: 42px; height: 42px; border-radius: 11px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 20px; font-weight: 750; box-shadow: 0 2px 8px rgba(37,99,235,.22); flex: none; }
+  .about-card h4 { margin: 0; font-size: 14px; font-weight: 650; }
+  .about-card p { margin: 3px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.6; }
+  /* 设置项较多，压缩行距让「检查更新 / 恢复默认」在常见屏幕高度内可见 */
+  #settingsModal .modal-body h3 { margin: 14px 0 6px; }
+  #settingsModal .setting-row { padding: 10px 0; }
+  /* 设置窗口：左侧分类导航 + 右侧分组卡片（参考 WorkBuddy 设置页） */
+  #settingsModal .modal { width: min(980px, 100%); height: min(660px, 88vh); max-height: 88vh; overflow: hidden; display: flex; flex-direction: column; }
+  #settingsModal .modal-body { padding: 0; display: flex; min-height: 0; flex: 1; overflow: hidden; }
+  .settings-side { width: 218px; flex: none; background: #f8fafc; border-right: 1px solid var(--border); padding: 14px 12px; overflow-y: auto; }
+  .settings-search { position: relative; margin-bottom: 14px; }
+  .settings-search .icon { position: absolute; left: 9px; top: 7px; color: var(--subtle); }
+  .settings-search input { width: 100%; height: 30px; padding: 0 10px 0 30px; font-size: 12px; border: 1px solid var(--border); border-radius: 7px; background: #fff; outline: 0; }
+  .settings-search input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,.09); }
+  .nav-label { font-size: 11px; color: var(--subtle); padding: 12px 8px 5px; }
+  .nav-item { display: flex; align-items: center; gap: 9px; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 12.5px; text-align: left; }
+  .nav-item:hover { background: #eef2f7; }
+  .nav-item.active { background: #e8edf4; color: var(--text); font-weight: 600; }
+  .nav-item .icon { color: var(--muted); }
+  .nav-item.active .icon { color: var(--accent); }
+  .settings-main { flex: 1; min-width: 0; overflow-y: auto; background: #fafafa; padding: 18px 22px 28px; }
+  .settings-pane { display: none; }
+  .settings-pane.active { display: block; }
+  .settings-group-label { font-size: 12px; color: var(--muted); margin: 4px 0 10px; }
+  .settings-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 4px 18px; margin-bottom: 18px; }
+  .settings-card .setting-row { border-bottom: 1px solid #eef2f7; margin: 0; }
+  .settings-card .setting-row:last-child { border-bottom: 0; }
+  .settings-card .setting-title { font-size: 13px; font-weight: 600; }
+  .settings-card .setting-desc { font-size: 11.5px; color: var(--subtle); margin-top: 4px; line-height: 1.55; }
+  .range-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; width: 150px; }
+  .range-wrap input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .range-ticks { display: flex; justify-content: space-between; width: 100%; font-size: 10.5px; color: var(--subtle); }
+  .keycap { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 22px; padding: 0 6px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 5px; background: #fff; font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+  .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+  .settings-empty { padding: 30px 10px; text-align: center; color: var(--subtle); font-size: 12.5px; display: none; }
+  @media (max-width: 1100px) {
+    .sidebar { width: 250px; }
+    .charts { grid-template-columns: 1fr; }
+    .config-grid, .send-grid { grid-template-columns: 1fr; }
+    .tokens { grid-template-columns: repeat(2,1fr); }
+  }
+
+  /* 最小窗口 800×600：压缩标签与内容密度，主区优先获得宽度 */
+  @media (max-width: 1000px) {
+    .tabbar { padding: 0 8px; }
+    .view-tab { padding: 0 8px; font-size: 12px; gap: 5px; }
+    .view-tab .icon.sm { width: 13px; height: 13px; }
+    .tab-add { margin-left: 2px; width: 26px; height: 26px; }
+    .add-menu { right: 8px; }
+  }
+  @media (max-width: 900px) {
+    .sidebar { width: 220px; }
+    .overview, .config-view, .send-view { padding: 16px 16px 22px; gap: 15px; }
+    .page-head h1 { font-size: 18px; }
+    .stats { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .stat { padding: 12px 14px; }
+    .stat:nth-child(2) { border-right: 0; }
+    .stat:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
+    .stat .value { font-size: 22px; }
+    .stat .hint { font-size: 11px; }
+    .data-toolbar { padding: 10px 14px; gap: 8px; }
+    .search-box { min-width: 140px; }
+    .toolbar-controls { gap: 7px; }
+    .label-full { display: none; }
+    .label-short { display: inline; }
+    #dataCounter { font-size: 10.5px; padding: 1px 6px; }
+    .console { margin: 10px 14px 6px; }
+    .console-foot { padding: 2px 14px 10px; }
+    .console-foot .foot-hint { display: none; }
+    .map-table, .hist-table { font-size: 12px; }
+    .settings-side { width: 190px; padding: 12px 8px; }
+    .settings-main { padding: 14px 16px 22px; }
+    .protocol-row { grid-template-columns: 1fr; gap: 10px; }
+    .options-bar .accum { width: 100%; margin-left: 0; }
+  }
+  @media (max-height: 700px) {
+    .modal { max-height: 88vh; }
+    .chart-svg { height: 112px; }
+    .overview { gap: 14px; }
+  }
+  @media (max-width: 900px) and (max-height: 700px) {
+    .titlebar { height: 38px; }
+    .tabbar { height: 42px; }
+    .statusbar { height: 28px; }
+    .add-menu { top: 38px; }
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="i-boxes" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5 9 5 9-5Z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4v-.2a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3v-4h.2a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.6V3h4v.2a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4h-.2a1.7 1.7 0 0 0-1.6 1Z"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.7-1.5 1.2-1.5 2.5"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 16.2a6 6 0 0 0 0-8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 19.1a10 10 0 0 0 0-14.2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7L20 14"/><path d="M20 5v6h-6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 12 8-12 8V4Z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v3h16v-3"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4 20-7Z"/><path d="M22 2 11 13"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v6M15 3v6M6 9h12v3a6 6 0 0 1-12 0V9ZM12 18v3"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m4 20 4.6-1 10.1-10.1-3.6-3.6L5 15.4 4 20Z"/><path d="m13.8 6.3 3.9 3.9"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+</svg>
+
+<div class="window">
+  <header class="titlebar">
+    <div class="lights"><i class="light r"></i><i class="light y"></i><i class="light g"></i></div>
+    <span class="app-name">Usopp</span>
+    <span class="app-sub">TCP/UDP 数据中转工具</span>
+    <span class="spacer"></span>
+    <button class="chip sim-toggle" id="simToggle" aria-pressed="false" title="开启后显示模拟报文与图表数据"><span class="switch-track"><i></i></span>模拟数据</button>
+    <span class="chip">v0.1.0</span>
+    <button class="chip accent" id="quickUpdateBtn" title="检测是否有新版本"><svg class="icon sm"><use href="#i-download"/></svg><span id="quickCheckLabel">检测更新</span></button>
+  </header>
+  <div class="update-popover" id="updatePopover">
+    <h3>检测更新</h3>
+    <div class="update-result" id="updateResult">正在检测更新…</div>
+  </div>
+
+  <div class="app">
+    <nav class="rail" aria-label="功能导航">
+      <div class="rail-logo">U</div>
+      <button class="rail-btn toggle active" id="railTasks" title="显示 / 隐藏任务栏"><svg class="icon"><use href="#i-boxes"/></svg></button>
+      <button class="rail-btn" data-rail-view="overview" title="运行概览"><svg class="icon"><use href="#i-activity"/></svg></button>
+      <button class="rail-btn" data-rail-view="data" title="实时数据"><svg class="icon"><use href="#i-terminal"/></svg></button>
+      <button class="rail-btn" data-rail-view="config" title="转发配置"><svg class="icon"><use href="#i-sliders"/></svg></button>
+      <button class="rail-btn" data-rail-view="send" title="手动发送"><svg class="icon"><use href="#i-send"/></svg></button>
+      <button class="rail-btn" data-rail-view="history" title="发送历史"><svg class="icon"><use href="#i-history"/></svg></button>
+      <div class="grow"></div>
+      <button class="rail-btn" id="railNotes" title="使用帮助"><svg class="icon"><use href="#i-help"/></svg></button>
+      <button class="rail-btn" id="railSettings" title="设置"><svg class="icon"><use href="#i-settings"/></svg></button>
+    </nav>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-head">
+        <h2>中转任务</h2><span class="count-pill" id="taskCount">6</span>
+        <span class="grow"></span>
+        <button class="icon-btn" id="collapseBtn" title="收起侧栏"><svg class="icon sm"><use href="#i-panel"/></svg></button>
+        <button class="icon-btn" id="sideAdd" title="新建任务"><svg class="icon sm"><use href="#i-plus"/></svg></button>
+      </div>
+      <div class="filter-wrap">
+        <svg class="icon sm"><use href="#i-search"/></svg>
+        <input class="filter-input" id="filterInput" placeholder="筛选任务名称 / 地址 / 协议" autocomplete="off">
+        <button class="icon-btn filter-clear" id="filterClear" title="清除筛选"><svg class="icon sm"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="tree" id="taskTree"></div>
+      <div class="sidebar-foot">
+        <span class="status-dot on"></span><span id="sideRunning">2 个运行中</span>
+      </div>
+    </aside>
+    <div class="sidebar-resizer" id="sidebarResizer" title="拖动调整任务栏宽度 · 双击复位"></div>
+
+    <main class="main">
+      <div class="tabbar">
+        <div class="view-tabs" id="viewTabs">
+          <button class="view-tab active" data-view="overview"><svg class="icon sm"><use href="#i-grid"/></svg>概览</button>
+          <button class="view-tab" data-view="data"><svg class="icon sm"><use href="#i-terminal"/></svg>实时数据<span class="unread" id="unreadDot" style="display:none"></span></button>
+          <button class="view-tab" data-view="config"><svg class="icon sm"><use href="#i-sliders"/></svg>转发配置</button>
+          <button class="view-tab" data-view="send"><svg class="icon sm"><use href="#i-send"/></svg>手动发送</button>
+          <button class="view-tab" data-view="history"><svg class="icon sm"><use href="#i-history"/></svg>发送历史</button>
+        </div>
+        <button class="tab-add" id="tabAdd" title="新建中转任务"><svg class="icon sm"><use href="#i-plus"/></svg></button>
+      </div>
+
+      <div class="add-menu" id="addMenu">
+        <button data-add="TCP"><svg class="icon sm"><use href="#i-zap"/></svg>新建 TCP 任务<span class="tag">TCP</span></button>
+        <button data-add="UDP"><svg class="icon sm"><use href="#i-radio"/></svg>新建 UDP 任务<span class="tag">UDP</span></button>
+      </div>
+
+      <div class="views">
+        <section class="view active" id="view-overview">
+          <div class="overview">
+            <div class="page-head">
+              <div>
+                <h1 id="ovTitle" style="display:inline-flex;align-items:center;gap:6px"><span id="ovTitleText">现场 A 通道</span><button class="icon-btn" id="renameFromOverview" title="重命名当前任务"><svg class="icon sm"><use href="#i-pencil"/></svg></button></h1>
+                <div class="sub" id="ovSub">TCP · 平台 10.0.12.30:9000 → 本地 :9100</div>
+                <div class="badges" id="ovBadges"></div>
+              </div>
+              <span class="grow"></span>
+              <div class="page-actions">
+                <button class="btn sm" id="deleteFromOverview" title="删除当前任务"><svg class="icon sm"><use href="#i-trash"/></svg>删除</button>
+                <button class="btn sm" id="refreshBtn"><svg class="icon sm"><use href="#i-refresh"/></svg>刷新</button>
+                <button class="btn sm primary" id="toggleRun"><svg class="icon sm"><use href="#i-stop"/></svg>暂停转发</button>
+              </div>
+            </div>
+
+            <div class="stats" id="statRow"></div>
+
+            <div class="subtabs">
+              <button class="subtab active" data-sub="activity">活动</button>
+              <button class="subtab" data-sub="detail">连接详情</button>
+            </div>
+
+            <div id="sub-activity">
+              <div class="charts" id="charts"></div>
+            </div>
+            <div id="sub-detail" style="display:none"></div>
+          </div>
+        </section>
+
+        <section class="view" id="view-data">
+          <div class="data-toolbar">
+            <div class="search-box">
+              <svg class="icon sm"><use href="#i-search"/></svg>
+              <input id="dataSearch" placeholder="搜索报文或 RR / LR" autocomplete="off">
+            </div>
+            <div class="toolbar-controls">
+              <label class="check" title="默认开启；向上滚动报文区会自动关闭"><input type="checkbox" id="autoScroll" checked><span class="label-full">自动滚动</span><span class="label-short">滚动</span></label>
+              <label class="check"><input type="checkbox" id="hexToggle"><span class="label-full">十六进制显示</span><span class="label-short">十六进制</span></label>
+              <label class="check" title="关闭后只显示原始报文"><input type="checkbox" id="parseToggle" checked><span class="label-full">解析显示</span><span class="label-short">解析</span></label>
+              <button class="btn sm ghost" id="clearData" title="清空显示区"><svg class="icon sm"><use href="#i-trash"/></svg><span class="label-full">清空</span></button>
+              <button class="btn sm" id="exportData" title="导出报文日志"><svg class="icon sm"><use href="#i-download"/></svg><span class="label-full">导出</span></button>
+            </div>
+          </div>
+          <div class="console" id="console"></div>
+          <div class="console-foot">
+            <span><b style="color:#8ec5ff;font-weight:600">RR</b> 平台 → 终端 · <b style="color:#ffadad;font-weight:600">LR</b> 终端 → 平台 · 灰色为连接事件</span>
+            <span class="grow"></span>
+            <span class="badge gray" id="dataCounter">0 条 · 0 B</span>
+          </div>
+        </section>
+
+        <section class="view" id="view-config">
+          <div class="config-view">
+            <div class="page-head" style="margin-bottom:18px">
+              <div>
+                <h1 style="font-size:17px">转发配置</h1>
+                <div class="sub" id="cfgSub">每个任务独立承载一个中转实例，配置互不影响</div>
+              </div>
+              <span class="grow"></span>
+              <button class="btn sm" id="renameFromConfig"><svg class="icon sm"><use href="#i-pencil"/></svg>重命名</button>
+              <button class="btn sm" id="saveParams"><svg class="icon sm"><use href="#i-download"/></svg>保存参数</button>
+            </div>
+            <div class="config-grid" id="configGrid"></div>
+          </div>
+        </section>
+
+        <section class="view" id="view-send">
+          <div class="send-view">
+            <div class="page-head" style="margin-bottom:18px">
+              <div>
+                <h1 style="font-size:17px">手动发送</h1>
+                <div class="sub">勾选目标后发送 UTF-8 文本；未勾选或内容为空会给出提示</div>
+              </div>
+            </div>
+            <div class="card send-card">
+              <div class="card-head">
+                <span class="ic"><svg class="icon sm"><use href="#i-send"/></svg></span>
+                <div><h3>报文发送</h3><p id="sendSub">当前任务：现场 A 通道</p></div>
+              </div>
+              <div class="card-body">
+                <div class="send-grid">
+                  <div>
+                    <div class="target-row">
+                      <label class="check"><input type="checkbox" id="toPlatform">发送至平台</label>
+                      <input class="input mono" id="sendPlatform" placeholder="发往平台的报文，例如：AT+READ?">
+                      <button class="btn sm primary" data-send="platform">发送 1</button>
+                    </div>
+                    <div class="target-row">
+                      <label class="check"><input type="checkbox" id="toTerminal">发送至终端</label>
+                      <input class="input mono" id="sendTerminal" placeholder="发往终端的报文，例如：SERVER,1,TEST.COM,7561">
+                      <button class="btn sm" data-send="terminal">发送 2</button>
+                    </div>
+                    <div style="font-size:11.5px;color:var(--subtle);line-height:1.7;margin-top:10px">
+                      两个目标各自保留报文，不会互相覆盖。TCP 发往已接入终端；UDP 发往所配置的终端 IP / 端口。<br>
+                      <span style="color:#ffadad">LR</span> 终端 → 平台 · <span style="color:#8ec5ff">RR</span> 平台 → 终端
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="sendText">报文草稿（可选）</label>
+                    <textarea class="input" id="sendText" rows="6" placeholder="长报文或临时内容，可一键填入任一目标"></textarea>
+                    <div class="row" style="margin-top:8px">
+                      <button class="btn sm" data-fill="platform">填入平台</button>
+                      <button class="btn sm" data-fill="terminal">填入终端</button>
+                      <span style="font-size:11px;color:var(--subtle);align-self:center">不直接发送，避免误发</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="history-preview">
+                  <h4>最近发送（当前任务）</h4>
+                  <div id="sendPreview"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="view" id="view-history">
+          <div class="send-view">
+            <div class="page-head" style="margin-bottom:18px">
+              <div>
+                <h1 style="font-size:17px">发送历史</h1>
+                <div class="sub">按时间倒序；哪些内容真正发出了一目了然</div>
+              </div>
+              <span class="grow"></span>
+              <button class="btn sm" id="clearHistory"><svg class="icon sm"><use href="#i-trash"/></svg>清空历史</button>
+            </div>
+            <div class="card"><div id="historyTable"></div></div>
+          </div>
+        </section>
+        <div class="no-task-hint" id="noTaskHint">
+          <b>暂无中转任务</b>
+          <span>开启右上角「模拟数据」即可查看演示任务</span>
+        </div>
+      </div>
+
+      <footer class="statusbar">
+        <span class="status-dot on" id="barDot"></span>
+        <span id="barText">双向透传中 · 平台与终端均已连接</span>
+        <span class="pill">平台 <b id="barPlatform" class="ok">已连接</b></span>
+        <span class="pill">终端 <b id="barTerminal" class="ok">已连接</b></span>
+        <span class="pill" id="barClock">--:--:--</span>
+      </footer>
+    </main>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<div class="modal-mask" id="notesModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="设计说明">
+    <div class="modal-head">
+      <svg class="icon"><use href="#i-info"/></svg>
+      <h2>布局映射与设计规范</h2>
+      <span class="grow"></span>
+      <button class="icon-btn" id="closeNotes"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <h3>参考布局 → Usopp 映射</h3>
+      <table class="map-table">
+        <thead><tr><th style="width:26%">截图中的位置</th><th style="width:34%">Usopp 原型中的对应</th><th>设计意图</th></tr></thead>
+        <tbody>
+          <tr><td>最左侧细图标栏</td><td>任务栏开关 + 概览 / 实时数据 / 转发配置 / 手动发送 / 发送历史</td><td>视图导航与侧栏开关分离，互不干扰高亮</td></tr>
+          <tr><td>左侧连接树 + Filter</td><td>按「运行中 / 已停止」分组的中转任务树 + 关键字筛选</td><td>多标签实例的快速定位，状态点一眼可辨</td></tr>
+          <tr><td>顶部 Status / Console 等标签</td><td>概览 / 实时数据 / 转发配置 / 手动发送 / 发送历史</td><td>把原有纵向堆叠改为平级视图，减少滚动</td></tr>
+          <tr><td>Uptime / Clients / Keys / Memory</td><td>运行时间 / 报文数 / 转发流量 / 连接状态</td><td>保留四栏大数字节奏，换成中转业务指标</td></tr>
+          <tr><td>Activity 2×2 图表</td><td>报文速率 / 连接数 / 累计流量 / 网络吞吐</td><td>静态监控改为随转发实时更新的活动视图</td></tr>
+          <tr><td>底部状态栏</td><td>连接态文案 + 平台/终端连接徽标 + 时钟</td><td>状态始终可见，不随视图切换消失</td></tr>
+        </tbody>
+      </table>
+      <h3>与功能参考图对照后的补强</h3>
+      <table class="map-table">
+        <thead><tr><th style="width:30%">参考图中的细节</th><th>原型中的处理</th></tr></thead>
+        <tbody>
+          <tr><td>数据区记录平台/终端连接与断开</td><td>新增系统事件行，灰色标识、带地址与动作，不计入报文字节；导出日志同样包含</td></tr>
+          <tr><td>RR 蓝色、LR 红色的方向配色</td><td>控制台方向标签与图例改为 RR 蓝 / LR 红，和参考图一致</td></tr>
+          <tr><td>两个目标各有独立报文输入框</td><td>平台 / 终端各自保留内容，互不覆盖；大草稿区可一键填入任一目标但不直接发送</td></tr>
+          <tr><td>状态栏两段具体消息</td><td>分别给出平台侧与客户端侧的套接字连接消息，不再是笼统的「已连接」</td></tr>
+          <tr><td>保存参数设置 / 接收字符单位</td><td>配置页补「保存参数」按钮；UDP 输入标注为「接收字符（字节）」</td></tr>
+        </tbody>
+      </table>
+      <h3>设计 Token</h3>
+      <div class="tokens">
+        <div class="token"><div class="sw" style="background:#2563eb"></div><code>#2563EB</code><small>主强调色 · 按钮/激活态</small></div>
+        <div class="token"><div class="sw" style="background:#f8fafc"></div><code>#F8FAFC</code><small>次级表面 · 导航/表头</small></div>
+        <div class="token"><div class="sw" style="background:#e2e8f0"></div><code>#E2E8F0</code><small>描边 · 卡片/分隔线</small></div>
+        <div class="token"><div class="sw" style="background:#0f172a"></div><code>#0F172A</code><small>正文 · 对比度 &gt; 4.5:1</small></div>
+        <div class="token"><div class="sw" style="background:#059669"></div><code>#059669</code><small>成功 · 运行中/已连接</small></div>
+        <div class="token"><div class="sw" style="background:#d97706"></div><code>#D97706</code><small>警告 · 超时/异常</small></div>
+        <div class="token"><div class="sw" style="background:#0c1424"></div><code>#0C1424</code><small>报文控制台 · 沿用现有深色</small></div>
+        <div class="token"><div class="sw" style="background:#ea580c"></div><code>#EA580C</code><small>LR 数据系列 · 与 RR 蓝色区分</small></div>
+      </div>
+      <h3>排版与栅格</h3>
+      <p style="font-size:12.5px;color:var(--muted);line-height:1.8;margin:6px 0 0">
+        正文 14px / 标签 12px / 数值 25px；图标栏 56px，任务栏 288px（可拖动 200–360px，双击复位），圆角 10px；
+        页面内边距 20–24px，卡片间距 16px。字体：-apple-system / PingFang SC；报文区等宽字体。<br>
+        最小窗口 800×600：任务栏收至 220px、顶部标签紧凑排布、指标改为 2×2，弹窗高度限 88vh 并可滚动。
+      </p>
+      <div class="note">
+        这是一份纯前端交互稿，不改动 usopp 现有源码。可尝试：筛选任务、切换视图与任务、启停转发观察图表和状态变化、
+        勾选十六进制显示、手动发送报文、清空与导出日志。点击「新建任务」可验证多实例树。
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="helpModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="使用说明">
+    <div class="modal-head">
+      <svg class="icon"><use href="#i-help"/></svg>
+      <h2>Usopp 使用说明</h2>
+      <span class="chip">v0.1.0 · TCP/UDP 数据中转工具</span>
+      <span class="grow"></span>
+      <button class="icon-btn" id="closeHelp" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <p class="help-lead">
+        Usopp 在平台服务器与终端/设备之间做双向透明转发。每个任务独立运行一个 TCP 或 UDP 实例；
+        左侧任务树负责组织任务，顶部标签负责查看状态、报文、配置与发送记录。
+      </p>
+
+      <h3>① 快速开始：TCP 转发</h3>
+      <ol class="help-steps">
+        <li>点击左侧 <b>+</b> 或顶部 <b>新建任务</b> → 选择 TCP，任务会出现在「已停止」分组。</li>
+        <li>进入<b>转发配置</b>：填写<b>平台地址</b>与<b>端口</b>（URL 可选），点击<b>连接服务器</b>。</li>
+        <li>填写<b>本地监听端口</b>，点击<b>开始监听</b>等待终端/设备接入。<b>平台连接与终端监听相互独立</b>，可单独连接或断开；两端都在线时才开始转发。</li>
+        <li>两端都连接后，平台与终端之间的报文即双向透传。</li>
+        <li>概览页标题区可重命名，右上角「删除」需确认，会同时移除该任务的报文与历史。</li>
+        <li>调试完成后点<b>断开服务器 / 停止监听</b>释放端口，或关闭该任务标签。</li>
+      </ol>
+
+      <h3>② UDP 转发</h3>
+      <ol class="help-steps">
+        <li>新建 UDP 任务，在<b>转发配置</b>中填写平台 IP/端口、本地端口、<b>终端 IP/端口</b>（转发目标）。</li>
+        <li>点击<b>开启 UDP</b>：本地收到的终端报文转发到平台，平台回包按终端地址转发回去。</li>
+        <li><b>接收字符（字节）</b>设为 0 表示不限；超过阈值只提示，<b>不截断、不丢弃</b>报文。</li>
+        <li>关闭 UDP 后端口立即释放，状态栏同步显示「UDP 已关闭」。</li>
+      </ol>
+
+      <h3>③ 看懂实时数据</h3>
+      <div class="help-steps" style="list-style:none;padding-left:0">
+        <div><span class="help-color" style="background:#8ec5ff"></span><b>RR</b> 平台 → 终端；<span class="help-color" style="background:#ffadad"></span><b>LR</b> 终端 → 平台。时间戳精确到毫秒。</div>
+        <div><span class="help-color" style="background:#93a5c4"></span>灰色的<b>连接事件</b>记录连接、断开、监听等动作，带地址和结果，不计入报文字节。</div>
+        <div>鼠标移入报文行，末尾会出现<b>复制图标</b>，点击即可复制该条原始报文。</div>
+        <div>勾选<b>十六进制显示</b>可切换为 <code style="font-family:var(--mono);font-size:11.5px;background:var(--surface-muted);padding:1px 5px;border-radius:4px">5F 8D 52 B6</code> 格式；搜索框支持按内容或 RR / LR 过滤。</div>
+        <div><b>清空</b>只清显示区不影响连接；<b>导出</b>会把当前任务全部事件（含连接事件）保存为 txt。</div>
+      </div>
+
+      <h3>协议实时解析</h3>
+      <ol class="help-steps">
+        <li>在<b>转发配置 → 转发与解析</b>中选择协议：TCP 任务可选 JT/T 808-2011 / 2013 / 2019、JT/T 1078-2016、移文 TA200 扩展；UDP 任务可选博实结 2929；两者均可选择不解析。</li>
+        <li>切换后数据区会按所选协议即时重放样例报文，并在每条原始报文下方给出<b>消息名称、校验结果与关键字段</b>。</li>
+        <li>工具栏的<b>解析显示</b>开关可临时隐藏解析块，只保留原始报文；任务级开启状态互相独立。</li>
+        <li>808 系列解析消息头、转义还原、校验与 0x0200 位置信息；1078 解析 0x9101 / 0x9102 音视频信令；TA200 解析录音相关指令；2929 按 UDP 包头与 BCD 位置数据解析。</li>
+      </ol>
+
+      <h3>④ 手动发送报文</h3>
+      <ol class="help-steps">
+        <li>进入<b>手动发送</b>，分别勾选「发送至平台」或「发送至终端」，两个目标各有独立内容，互不覆盖。</li>
+        <li>点击<b>发送 1</b>（平台 / LR）或<b>发送 2</b>（终端 / RR）；未勾选或内容为空会给出明确提示。</li>
+        <li>长报文可先写入<b>报文草稿</b>，再用「填入平台 / 填入终端」放入目标框，不会直接发出。</li>
+        <li>每次发送都会进入<b>发送历史</b>，按时间倒序排列。</li>
+      </ol>
+
+      <h3>⑤ 多任务与参数</h3>
+<!-- __USOPP_WIRED_BEGIN__ helpMultiTaskText -->
+      <ol class="help-steps">
+        <li>按 <b>+</b> 可新建多个标签，每个标签只承载一个实例，配置与运行状态互相隔离。</li>
+        <li>左侧任务树按<b>运行中 / 已停止</b>分组；点分组标题可折叠，顶部输入框可按名称、地址、协议筛选。</li>
+        <li><b>保存参数</b>会把标签结构、开关状态、发送历史写入本机 usopp-config.txt，下次启动自动恢复。</li>
+      </ol>
+<!-- __USOPP_WIRED_END__ helpMultiTaskText -->
+
+      <h3>常见问题</h3>
+      <details class="help-faq"><summary>端口被占用怎么办？</summary><p>停止监听或关闭占用该端口的程序后再启动。原型会给出提示，不会自动修改端口。</p></details>
+      <details class="help-faq"><summary>连不上平台？</summary><p>核对平台 IP/域名与端口、URL 是否填写正确，检查对端服务是否启动以及防火墙是否放行。</p></details>
+      <details class="help-faq"><summary>链路正常但看不到数据？</summary><p>确认「是否转发」已勾选、终端已接入，并检查数据区搜索框是否残留了过滤关键字。</p></details>
+      <details class="help-faq"><summary>十六进制和文本如何选择？</summary><p>在数据区工具栏勾选「十六进制显示」，切换即时生效，不影响已接收的原始数据。</p></details>
+
+      <div class="help-callout">
+        这是一份可交互原型：上面的按钮、输入框与任务树均可点击，操作会即时反馈在界面上。
+        右上角「模拟数据」默认关闭，开启后才显示演示报文与图表；生产构建不显示该开关。
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="settingsModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="设置">
+    <div class="modal-head">
+      <svg class="icon"><use href="#i-settings"/></svg>
+      <h2>设置</h2>
+      <span class="badge gray" id="settingsSection">通用</span>
+      <span class="grow"></span>
+      <button class="icon-btn" id="closeSettings" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <aside class="settings-side">
+        <div class="settings-search">
+          <svg class="icon sm"><use href="#i-search"/></svg>
+          <input id="settingsSearch" placeholder="搜索设置项" autocomplete="off">
+        </div>
+        <div class="nav-label">设置</div>
+        <button class="nav-item active" data-section="general" data-keywords="语言 字体 开机 托盘 锁屏 休眠 代理"><svg class="icon sm"><use href="#i-sliders"/></svg>通用</button>
+        <button class="nav-item" data-section="shortcuts" data-keywords="快捷键 键盘"><svg class="icon sm"><use href="#i-terminal"/></svg>快捷键</button>
+        <button class="nav-item" data-section="about" data-keywords="关于 版本 技术栈"><svg class="icon sm"><use href="#i-info"/></svg>关于</button>
+        <div class="nav-label">功能</div>
+        <button class="nav-item" data-section="relay" data-keywords="转发 协议 超时 重连 十六进制 滚动 保留"><svg class="icon sm"><use href="#i-plug"/></svg>连接与转发</button>
+        <button class="nav-item" data-section="display" data-keywords="主题 外观 紧凑 状态栏 分组"><svg class="icon sm"><use href="#i-monitor"/></svg>界面与显示</button>
+        <button class="nav-item" data-section="update" data-keywords="更新 版本 渠道"><svg class="icon sm"><use href="#i-refresh"/></svg>更新</button>
+        <div class="nav-label">数据与隐私</div>
+        <button class="nav-item" data-section="data" data-keywords="数据 配置 导入 导出 历史 日志"><svg class="icon sm"><use href="#i-download"/></svg>数据管理</button>
+        <div class="settings-empty" id="settingsEmpty">没有匹配的设置项</div>
+      </aside>
+
+      <div class="settings-main">
+        <section class="settings-pane active" data-pane="general">
+          <div class="settings-group-label">常规</div>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">语言</div><div class="setting-desc">选择应用显示语言；本原型界面保持中文演示</div></div>
+              <select class="input" id="setLanguage" data-setting="language" data-label="界面语言" style="width:150px"><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option><option value="en-US">English</option></select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">字体大小</div><div class="setting-desc">第 3 档为默认；原型中仅演示档位选择</div></div>
+              <div class="range-wrap"><input type="range" id="setFontSize" data-setting="fontSize" data-label="字体大小" min="0" max="2" step="1" value="1"><div class="range-ticks"><span>小</span><span id="fontSizeLabel">默认</span><span>大</span></div></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">开机启动</div><div class="setting-desc">登录系统后自动运行 Usopp</div></div>
+              <label class="switch"><input type="checkbox" data-setting="autoStart" data-label="开机启动"><span class="track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">关闭时最小化到托盘</div><div class="setting-desc">关闭窗口不退出应用，托盘图标可重新唤起</div></div>
+              <label class="switch"><input type="checkbox" data-setting="minimizeToTray" data-label="最小化到托盘"><span class="track"></span></label>
+            </div>
+          </div>
+          <div class="settings-group-label">权限</div>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">允许锁屏运行</div><div class="setting-desc">选择锁屏后的运行方式，保障转发链路持续工作</div></div>
+              <select class="input" data-setting="lockRun" data-label="允许锁屏运行" style="width:130px"><option value="off">关闭</option><option value="on">开启</option></select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">运行时防止系统休眠</div><div class="setting-desc">转发任务运行时保持电脑唤醒状态</div></div>
+              <label class="switch"><input type="checkbox" data-setting="noSleep" data-label="防止系统休眠"><span class="track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">网络代理</div><div class="setting-desc">网络异常时可切换连接方式，修改后立即生效</div></div>
+              <select class="input" data-setting="proxy" data-label="网络代理" style="width:150px"><option value="direct">直接连接</option><option value="system">使用系统代理</option><option value="custom">自定义代理</option></select>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-pane" data-pane="relay">
+<!-- __USOPP_WIRED_BEGIN__ relayDefaultsSetting -->
+          <div class="settings-group-label">转发默认</div>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">新建任务默认协议</div><div class="setting-desc">新建中转任务时预选 TCP 或 UDP</div></div>
+              <select class="input" data-setting="defaultMode" data-label="默认协议" style="width:130px"><option value="TCP">TCP</option><option value="UDP">UDP</option></select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">默认开启转发</div><div class="setting-desc">新任务默认勾选「是否转发」</div></div>
+              <label class="switch"><input type="checkbox" data-setting="defaultForward" data-label="默认开启转发"><span class="track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">断线自动重连</div><div class="setting-desc">链路异常断开后自动尝试恢复连接</div></div>
+              <label class="switch"><input type="checkbox" data-setting="autoReconnect" data-label="断线自动重连"><span class="track"></span></label>
+            </div>
+          </div>
+<!-- __USOPP_WIRED_END__ relayDefaultsSetting -->
+          <div class="settings-group-label">数据展示</div>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">默认十六进制显示</div><div class="setting-desc">新建任务默认以十六进制展示报文</div></div>
+              <label class="switch"><input type="checkbox" data-setting="defaultHex" data-label="默认十六进制显示"><span class="track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">报文自动滚动</div><div class="setting-desc">新报文到达时自动滚动到底部</div></div>
+              <label class="switch"><input type="checkbox" data-setting="autoScroll" data-label="自动滚动"><span class="track"></span></label>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-pane" data-pane="display">
+          <div class="settings-group-label">外观</div>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">主题</div><div class="setting-desc">原型固定为浅色主题，深色仅记录选项</div></div>
+              <select class="input" data-setting="theme" data-label="主题" style="width:130px"><option value="light">浅色</option><option value="dark">深色</option><option value="system">跟随系统</option></select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">紧凑模式</div><div class="setting-desc">缩小卡片间距，在一屏内显示更多内容</div></div>
+              <label class="switch"><input type="checkbox" data-setting="compactMode" data-label="紧凑模式"><span class="track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">显示连接事件</div><div class="setting-desc">在数据区显示连接、断开等系统事件</div></div>
+              <label class="switch"><input type="checkbox" data-setting="showSystemEvents" data-label="显示连接事件"><span class="track"></span></label>
+            </div>
+          </div>
+          <div class="settings-group-label">状态</div>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">状态栏显示详细消息</div><div class="setting-desc">同时给出平台侧与客户端侧的套接字消息</div></div>
+              <label class="switch"><input type="checkbox" data-setting="detailedStatus" data-label="详细状态消息"><span class="track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">任务树默认展开分组</div><div class="setting-desc">启动时展开「运行中」和「已停止」</div></div>
+              <label class="switch"><input type="checkbox" data-setting="expandGroups" data-label="默认展开分组"><span class="track"></span></label>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-pane" data-pane="shortcuts">
+          <div class="settings-group-label">键盘</div>
+          <div class="settings-card">
+            <div class="setting-row"><div class="setting-info"><div class="setting-title">新建 TCP 任务</div><div class="setting-desc">快速创建一条 TCP 中转链路</div></div><div><span class="keycap">⌘</span> <span class="keycap">⇧</span> <span class="keycap">T</span></div></div>
+            <div class="setting-row"><div class="setting-info"><div class="setting-title">新建 UDP 任务</div><div class="setting-desc">快速创建一条 UDP 中转链路</div></div><div><span class="keycap">⌘</span> <span class="keycap">⇧</span> <span class="keycap">U</span></div></div>
+            <div class="setting-row"><div class="setting-info"><div class="setting-title">启动 / 停止转发</div><div class="setting-desc">切换当前任务的转发状态</div></div><div><span class="keycap">⌘</span> <span class="keycap">↵</span></div></div>
+            <div class="setting-row"><div class="setting-info"><div class="setting-title">清空显示区</div><div class="setting-desc">只清报文，不影响活动连接</div></div><div><span class="keycap">⌘</span> <span class="keycap">K</span></div></div>
+            <div class="setting-row"><div class="setting-info"><div class="setting-title">切换发送区域</div><div class="setting-desc">在手动发送与实时数据之间切换</div></div><div><span class="keycap">⌘</span> <span class="keycap">⇧</span> <span class="keycap">S</span></div></div>
+          </div>
+          <div class="help-callout">快捷键为原型演示项；当前窗口内可直接点击对应功能完成同样操作。</div>
+        </section>
+
+        <section class="settings-pane" data-pane="update">
+          <div class="settings-group-label">版本</div>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">当前版本</div><div class="setting-desc">Usopp v0.1.0 · 已是最新版本</div></div>
+              <button class="btn sm" data-check-update><svg class="icon sm"><use href="#i-refresh"/></svg>检查更新</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">自动检查更新</div><div class="setting-desc">启动时检查新版本，也可在工具栏手动检查</div></div>
+              <label class="switch"><input type="checkbox" data-setting="autoUpdate" data-label="自动检查更新"><span class="track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">更新渠道</div><div class="setting-desc">稳定版经过完整验证，预览版包含新功能</div></div>
+              <select class="input" data-setting="channel" data-label="更新渠道" style="width:130px"><option value="stable">稳定版</option><option value="beta">预览版</option></select>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-pane" data-pane="data">
+          <div class="settings-group-label">本地数据</div>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">任务参数</div><div class="setting-desc">标签结构、配置与发送历史保存在 usopp-config.txt</div></div>
+              <button class="btn sm" id="exportConfig"><svg class="icon sm"><use href="#i-download"/></svg>导出</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">发送历史</div><div class="setting-desc">清空所有任务的发送记录</div></div>
+              <button class="btn sm" id="clearHistoryAll">清空历史</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">报文日志</div><div class="setting-desc">清空所有任务的数据区，不影响正在运行的连接</div></div>
+              <button class="btn sm" id="clearAllLogs">清空日志</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">恢复默认设置</div><div class="setting-desc">将所有设置恢复为初始值</div></div>
+              <button class="btn sm ghost" id="resetSettings">恢复默认</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-pane" data-pane="about">
+          <div class="settings-group-label">关于</div>
+          <div class="about-card">
+            <div class="about-logo">U</div>
+            <div>
+              <h4>Usopp <span class="badge gray" style="margin-left:6px">v0.1.0</span></h4>
+              <p>TCP/UDP 数据中转工具 · 平台与终端之间的双向透明转发<br>基于 Tauri v2 + Vue 3 + Vite+，单实例单窗口</p>
+            </div>
+          </div>
+          <div class="settings-card" style="margin-top:16px">
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">检查更新</div><div class="setting-desc">当前已是最新版本 v0.1.0</div></div>
+              <button class="btn sm" data-check-update><svg class="icon sm"><use href="#i-refresh"/></svg>检查更新</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title">使用帮助</div><div class="setting-desc">查看快速开始、报文方向与常见问题</div></div>
+              <button class="btn sm" id="openHelpFromSettings">打开帮助</button>
+            </div>
+          </div>
+          <div class="help-callout">本设置窗口为交互原型：控件可操作，但除标注项外不会写入真实系统配置。</div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="renameModal">
+  <div class="modal" style="width:min(440px,100%)" role="dialog" aria-modal="true" aria-label="重命名任务">
+    <div class="modal-head">
+      <svg class="icon"><use href="#i-pencil"/></svg>
+      <h2>重命名中转任务</h2>
+      <span class="grow"></span>
+      <button class="icon-btn" id="closeRename" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:12.5px;color:var(--muted);line-height:1.7;margin:0 0 14px">起一个易识别的名称，便于在多任务之间快速定位。名称只影响显示，不改变连接参数。</p>
+      <div class="field">
+        <label for="renameInput">任务名称</label>
+        <input class="input" id="renameInput" maxlength="40" placeholder="例如：现场 A 通道" autocomplete="off">
+      </div>
+      <div class="row" style="justify-content:flex-end;margin-top:18px">
+        <button class="btn sm" id="cancelRename">取消</button>
+        <button class="btn sm primary" id="confirmRename">保存名称</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="deleteModal">
+  <div class="modal" style="width:min(420px,100%)" role="dialog" aria-modal="true" aria-label="删除中转任务">
+    <div class="modal-head">
+      <svg class="icon" style="color:#dc2626"><use href="#i-trash"/></svg>
+      <h2>删除中转任务</h2>
+      <span class="grow"></span>
+      <button class="icon-btn" id="closeDelete" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:12.5px;color:var(--muted);line-height:1.7;margin:0 0 8px">删除后将移除任务及其配置、报文和发送历史，此操作不可撤销。</p>
+      <p style="font-size:13px;font-weight:600;margin:0 0 18px">任务：<span id="deleteTaskName"></span></p>
+      <div class="row" style="justify-content:flex-end">
+        <button class="btn sm" id="cancelDelete">取消</button>
+        <button class="btn sm danger" id="confirmDelete">删除任务</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // 生产构建可在脚本加载前设置 window.USOPP_PROD = true；原型预览也可用 ?prod=1 模拟
+  const IS_PROD = window.USOPP_PROD === true || /[?&]prod=1/.test(location.search);
+  let simDataOn = false;
+
+  const $ = (sel) => document.querySelector(sel);
+  const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+  const icon = (name, cls) => '<svg class="icon ' + (cls || '') + '"><use href="#i-' + name + '"/></svg>';
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const now = () => Date.now();
+  const pad = (n, w) => String(n).padStart(w || 2, '0');
+  const fmtTime = (ms, msPart) => {
+    const d = new Date(ms);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
+      pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) +
+      (msPart ? '.' + pad(d.getMilliseconds(), 3) : '');
+  };
+  const fmtUptime = (ms) => {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h > 0 ? h + ' h ' + pad(m) + ' m' : (m > 0 ? m + ' m ' + pad(sec) + ' s' : sec + ' s');
+  };
+  const fmtBytes = (b) => b >= 1048576 ? (b / 1048576).toFixed(2) + ' MB' : (b >= 1024 ? (b / 1024).toFixed(1) + ' KB' : b + ' B');
+  const hexToBytes = (hex) => {
+    const parts = hex.trim().split(/\s+/).filter(Boolean);
+    return new Uint8Array(parts.map((p) => parseInt(p, 16)));
+  };
+  const hexToText = (hex) => {
+    try { return new TextDecoder('utf-8', { fatal: false }).decode(hexToBytes(hex)) || hex; }
+    catch (_) { return hex; }
+  };
+  const rnd = (a, b) => a + Math.random() * (b - a);
+
+  const samplePayloads = [
+    '7B 22 64 65 76 22 3A 22 41 30 31 22 2C 22 74 22 3A 31 36 7D',
+    '41 54 2B 52 45 41 44 3F 0D 0A',
+    '4F 4B 2C 32 35 2C 4F 4E 0D 0A',
+    '01 03 00 00 00 02 C4 0B',
+    '7B 22 6F 6B 22 3A 74 72 75 65 7D',
+    'E5 8D 95 E7 82 B6 E6 8A A5 E6 8B A5',
+    'FE 4A 01 00 0A 00 00 00 01 00',
+    '50 49 4E 47 0D 0A'
+  ];
+  const PROTOCOLS = {
+    none: '不解析（原始报文）', jt808_2011: 'JT/T 808-2011', jt808_2013: 'JT/T 808-2013',
+    jt808_2019: 'JT/T 808-2019', jt1078: 'JT/T 1078-2016', ta200: '移文 TA200 扩展协议', bsj2929: '博实结 2929（UDP）'
+  };
+  const hexOf = (bytes) => bytes.map((b) => pad(b.toString(16).toUpperCase(), 2)).join(' ');
+  const bcdBytes = (s) => String(s).padStart(Math.ceil(String(s).length / 2) * 2, '0').match(/../g).map((x) => parseInt(x, 16));
+  const bcdStr = (bytes) => bytes.map((b) => pad(b.toString(16), 2)).join('');
+  const u32 = (b, p) => ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0;
+  const u16 = (b, p) => (b[p] << 8) | b[p + 1];
+
+  // ---- 样例报文生成：均按对应协议文档组包，便于真实演示解析结果 ----
+  function build808(msgId, body, phone, seq) {
+    phone = phone || '013050108144'; seq = seq || 1;
+    const attrs = body.length;
+    const head = [msgId >> 8, msgId & 255, attrs >> 8, attrs & 255]
+      .concat(bcdBytes(phone), [seq >> 8, seq & 255]);
+    const all = head.concat(body);
+    let ck = 0; all.forEach((b) => { ck ^= b; });
+    const raw = all.concat(ck), out = [0x7E];
+    raw.forEach((b) => {
+      if (b === 0x7E) out.push(0x7D, 0x02);
+      else if (b === 0x7D) out.push(0x7D, 0x01);
+      else out.push(b);
+    });
+    out.push(0x7E);
+    return hexOf(out);
+  }
+  function locBody(lat, lon, speed, direction, alarm, status) {
+    const latV = Math.round(lat * 1e6), lonV = Math.round(lon * 1e6);
+    const d = new Date();
+    const time = bcdBytes(String(d.getFullYear()).slice(2) + pad(d.getMonth() + 1) + pad(d.getDate()) + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()));
+    return [alarm >> 24, (alarm >> 16) & 255, (alarm >> 8) & 255, alarm & 255,
+      status >> 24, (status >> 16) & 255, (status >> 8) & 255, status & 255,
+      latV >> 24, (latV >> 16) & 255, (latV >> 8) & 255, latV & 255,
+      lonV >> 24, (lonV >> 16) & 255, (lonV >> 8) & 255, lonV & 255,
+      0, 12, speed >> 8, speed & 255, direction >> 8, direction & 255].concat(time);
+  }
+  function build2929(pos) {
+    const pseudo = [0xA2, 0xD1, 0xB1, 0xA7];
+    const len = 4 + pos.length + 2;
+    const all = [0x29, 0x29, 0x80, 0x00, len].concat(pseudo, pos);
+    let ck = 0; all.slice(2).forEach((b) => { ck ^= b; });
+    return hexOf(all.concat(ck, 0x0D));
+  }
+  function pos2929(latDigits, lonDigits, speed, direction) {
+    const d = new Date();
+    const time = bcdBytes(String(d.getFullYear()).slice(2) + pad(d.getMonth() + 1) + pad(d.getDate()) + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()));
+    const lat = bcdBytes(latDigits), lon = bcdBytes(lonDigits);
+    return time.concat(lat, lon, bcdBytes(pad(speed, 4)), bcdBytes(pad(direction, 4)), [0x81])
+      .concat(Array(15).fill(0x00));
+  }
+  function sampleForProtocol(protocol, i) {
+    if (protocol === 'none') return samplePayloads[i % samplePayloads.length];
+    if (protocol === 'bsj2929') {
+      const lat = i % 3 === 0 ? '02232556' : '02311234';
+      const lon = i % 3 === 0 ? '11405281' : '11338456';
+      return build2929(pos2929(lat, lon, 45 + i, 120 + i));
+    }
+    if (protocol === 'jt1078') {
+      if (i % 3 === 0) return build808(0x9101, [9].concat(Array.from('10.0.12.30').map((c) => c.charCodeAt(0))), 0x23, 0x1F, 0x00, 0x01, 0x02);
+      if (i % 3 === 1) return build808(0x9102, [0x01, 0x01, 0x00, 0x01]);
+      return build808(0x0200, locBody(31.230416, 121.473701, 452 + i, 90, 0, 0x00000002));
+    }
+    if (protocol === 'ta200') {
+      if (i % 4 === 0) return build808(0x8116, [0x00].concat(Array.from('00000001').map((c) => c.charCodeAt(0))));
+      if (i % 4 === 1) return build808(0x0120, [0x00, 0x00, 0x00, 0x02].concat(bcdBytes('260312103611')));
+      return build808(0x0200, locBody(31.230416, 121.473701, 380 + i, 75, 0, 0x00000002));
+    }
+    // JT/T 808 各版本共用消息头；2019 增加心跳 0x0002 扩展的演示
+    if (protocol === 'jt808_2019' && i % 5 === 0) return build808(0x0002, [0x00, 0x01]);
+    if (i % 3 === 0) return build808(0x0001, [0x00, 0x2D, 0x00]);
+    if (i % 3 === 1) return build808(0x0102, [0x01, 0x00]);
+    return build808(0x0200, locBody(31.230416, 121.473701, 452 + i, 90, 0, 0x00000002));
+  }
+
+  // ---- 报文解析：返回 { title, note, fields } ----
+  const MSG_NAMES = {
+    0x0001: '终端通用应答', 0x0002: '心跳上报', 0x0100: '终端注册', 0x0102: '终端鉴权',
+    0x0200: '位置信息汇报', 0x0800: '多媒体数据上传', 0x8001: '平台通用应答', 0x8100: '平台注册应答',
+    0x9101: '实时音视频传输请求', 0x9102: '音视频实时传输控制', 0x9201: '远程录像回放请求',
+    0x8116: 'TA200 手动录音指令', 0x0116: 'TA200 手动录音应答', 0x0120: 'TA200 声控录音文件编号',
+    0x0118: 'TA200 录音数据', 0x8118: 'TA200 录音数据应答', 0x0122: 'TA200 声控录音数据'
+  };
+  function parse808Frames(hex) {
+    let bytes = hexToBytes(hex);
+    if (bytes[0] !== 0x7E || bytes[bytes.length - 1] !== 0x7E) return null;
+    bytes = bytes.slice(1, -1);
+    const un = [];
+    for (let i = 0; i < bytes.length; i++) {
+      if (bytes[i] === 0x7D && bytes[i + 1] === 0x01) { un.push(0x7D); i++; }
+      else if (bytes[i] === 0x7D && bytes[i + 1] === 0x02) { un.push(0x7E); i++; }
+      else un.push(bytes[i]);
+    }
+    if (un.length < 13) return null;
+    const ck = un[un.length - 1];
+    let x = 0; for (let i = 0; i < un.length - 1; i++) x ^= un[i];
+    const attrs = u16(un, 2), len = attrs & 0x3FF;
+    const msgId = u16(un, 0);
+    const phone = bcdStr(un.slice(4, 10));
+    const seq = u16(un, 10);
+    let p = 12;
+    if (attrs & 0x2000) p += 4;
+    const body = un.slice(p, p + len);
+    return { msgId, phone, seq, body, attrs, ckOk: x === ck, ck, len };
+  }
+  function bcdTimeStr(bytes) {
+    const s = bcdStr(bytes);
+    return '20' + s.slice(0, 2) + '-' + s.slice(2, 4) + '-' + s.slice(4, 6) + ' ' + s.slice(6, 8) + ':' + s.slice(8, 10) + ':' + s.slice(10, 12);
+  }
+  function parseMessage(e, protocol) {
+    if (!protocol || protocol === 'none' || !e.hex || e.sys) return null;
+    if (protocol === 'bsj2929') {
+      const b = hexToBytes(e.hex);
+      if (b.length < 12 || b[0] !== 0x29 || b[1] !== 0x29) return null;
+      const cmd = b[2], len = u16(b, 3);
+      const fields = [['主信令', '0x' + pad(cmd.toString(16).toUpperCase(), 2)], ['包长', len + ' 字节'], ['伪 IP', b.slice(5, 9).join('.')]];
+      if (cmd === 0x80 && b.length >= 43) {
+        const pos = b.slice(9, 43);
+        const latRaw = u32(pos, 6) & 0x7FFFFFFF, lonRaw = u32(pos, 10) & 0x7FFFFFFF;
+        const latS = latRaw.toString(16).toUpperCase().padStart(8, '0').replace(/^0/, '');
+        const lonS = lonRaw.toString(16).toUpperCase().padStart(8, '0');
+        const lm = latS.match(/^(\d{2})(\d{2})(\d{3})$/), om = lonS.match(/^(\d{3})(\d{2})(\d{3})$/);
+        const lat = lm ? lm[1] + '°' + lm[2] + '.' + lm[3] + "'" : latS;
+        const lon = om ? om[1] + '°' + om[2] + '.' + om[3] + "'" : lonS;
+        fields.push(['时间', bcdTimeStr(pos.slice(0, 6))], ['纬度', lat + ' ' + ((u32(pos, 6) & 0x80000000) ? '南纬' : '北纬')],
+          ['经度', lon + ' ' + ((u32(pos, 10) & 0x80000000) ? '西经' : '东经')],
+          ['速度', parseInt(bcdStr(pos.slice(14, 16)), 10) + ' km/h'], ['方向', parseInt(bcdStr(pos.slice(16, 18)), 10) + '°'],
+          ['定位状态', (pos[18] & 0x80) ? 'GPS 已定位' : '未定位']);
+      }
+      return { title: '博实结 2929 · ' + (cmd === 0x80 ? '位置数据上报' : cmd === 0x21 ? '平台确认包' : '上行数据'), note: 'UDP · 校验 ' + pad(b[b.length - 2].toString(16), 2).toUpperCase(), fields };
+    }
+    const f = parse808Frames(e.hex);
+    if (!f) return null;
+    const b = f.body;
+    const title = MSG_NAMES[f.msgId] || ('消息 0x' + f.msgId.toString(16).toUpperCase().padStart(4, '0'));
+    const fields = [['消息 ID', '0x' + f.msgId.toString(16).toUpperCase().padStart(4, '0')], ['终端手机号', f.phone], ['流水号', String(f.seq)]];
+    if (f.msgId === 0x0200 && b.length >= 28) {
+      const status = u32(b, 4);
+      // 方向 WORD 占偏移 20~21，时间从 22 开始（消息体共 28 字节）
+      fields.push(['时间', bcdTimeStr(b.slice(22, 28))],
+        ['纬度', (u32(b, 8) / 1e6).toFixed(6) + '° ' + ((status & 0x04) ? '南纬' : '北纬')],
+        ['经度', (u32(b, 12) / 1e6).toFixed(6) + '° ' + ((status & 0x08) ? '西经' : '东经')],
+        ['速度', (u16(b, 18) / 10).toFixed(1) + ' km/h'], ['方向', u16(b, 20) + '°'],
+        ['状态', (status & 0x02) ? '已定位 · ' + ((status & 0x01) ? 'ACC 开' : 'ACC 关') : '未定位'],
+        ['报警标志', u32(b, 0) ? '0x' + u32(b, 0).toString(16).toUpperCase() : '无']);
+    } else if ((f.msgId === 0x0001 || f.msgId === 0x8001) && b.length >= 3) {
+      fields.push(['应答流水号', u16(b, 0)], ['应答结果', ['成功', '失败', '消息有误', '不支持'][b[2]] || ('错误 ' + b[2])]);
+    } else if (f.msgId === 0x0102 && b.length >= 2) {
+      fields.push(['鉴权结果', b[0] ? '失败' : '成功'], ['序列号', String(b[1])]);
+    } else if (f.msgId === 0x0002) {
+      fields.push(['心跳', b.length ? '扩展状态 ' + hexOf(b) : '空消息体']);
+    } else if (f.msgId === 0x9101 && b.length >= 9) {
+      const n = b[0];
+      const ip = String.fromCharCode.apply(null, b.slice(1, 1 + n));
+      let p = 1 + n;
+      fields.push(['服务器 IP', ip], ['TCP 端口', u16(b, p)], ['UDP 端口', u16(b, p + 2)],
+        ['逻辑通道', String(b[p + 4])], ['数据类型', ['音视频', '视频', '双向对讲', '监听', '中心广播', '透传'][b[p + 5]] || '保留'],
+        ['码流类型', b[p + 6] ? '子码流' : '主码流']);
+    } else if (f.msgId === 0x9102 && b.length >= 4) {
+      fields.push(['逻辑通道', String(b[0])], ['控制指令', ['关闭传输', '切换码流', '暂停', '恢复', '关闭对讲'][b[1]] || '保留'],
+        ['关闭类型', ['全部', '仅音频', '仅视频'][b[2]] || '保留'], ['切换码流', b[3] ? '子码流' : '主码流']);
+    } else if (f.msgId === 0x8116 && b.length >= 9) {
+      fields.push(['指令', '手动录音'], ['设备编号', String.fromCharCode.apply(null, b.slice(1, 9))]);
+    } else if (f.msgId === 0x0120 && b.length >= 10) {
+      fields.push(['文件编号', String(u32(b, 0))], ['录音时间', bcdTimeStr(b.slice(4, 10))]);
+    } else if (b.length) {
+      fields.push(['消息体', hexOf(b.slice(0, 16)) + (b.length > 16 ? ' …' : '')]);
+    }
+    return { title: (protocol === 'ta200' ? 'TA200 · ' : protocol === 'jt1078' ? '1078 · ' : '') + title,
+      note: '校验 ' + (f.ckOk ? '通过' : '失败') + ' · 消息体 ' + f.len + ' B', fields };
+  }
+  function seedEvents(count, base, ip, mode, protocol) {
+    const arr = [];
+    for (let i = 0; i < count; i++) {
+      const t = base - (count - i) * 4200 + Math.floor(rnd(-200, 200));
+      // 参考图中数据区同时记录连接/断开事件，这类事件用 sys 字段区分，不参与报文字节统计
+      if (i === 1 || i === 5 || (i > 8 && i % 7 === 0)) {
+        arr.push(i % 2
+          ? { t: t, sys: mode === 'UDP' ? 'UDP开启' : '与平台连接', addr: ip, action: mode === 'UDP' ? '开启' : '连接' }
+          : { t: t, sys: mode === 'UDP' ? 'UDP关闭' : '与终端连接', addr: '本地 :' + (9100 + i), action: mode === 'UDP' ? '关闭' : '连接' });
+      }
+      arr.push({
+        t: t,
+        dir: i % 3 === 0 ? 'LR' : 'RR',
+        hex: sampleForProtocol(protocol || 'none', i)
+      });
+    }
+    return arr;
+  }
+  function pushSystem(t, sys, addr, action) {
+    t.events.push({ t: now(), sys: sys, addr: addr, action: action });
+  }
+  function seedSeries(n, base, amp, min, max) {
+    const out = [];
+    let v = base;
+    for (let i = 0; i < n; i++) {
+      v = Math.min(max, Math.max(min, v + rnd(-amp, amp)));
+      out.push(v);
+    }
+    return out;
+  }
+  function demoCharts(run) {
+    return {
+      rr: run ? seedSeries(14, 2.5, 1.1, 0, 6) : Array(14).fill(0),
+      lr: run ? seedSeries(14, 1.5, .8, 0, 6) : Array(14).fill(0),
+      conn: run ? seedSeries(14, 2, .04, 0, 2) : Array(14).fill(0),
+      mem: run ? seedSeries(14, 2.2, .12, .5, 4) : Array(14).fill(0),
+      inb: run ? seedSeries(14, .7, .25, 0, 2) : Array(14).fill(0),
+      outb: run ? seedSeries(14, .35, .18, 0, 2) : Array(14).fill(0)
+    };
+  }
+  function applyDemo(t, on) {
+    const run = on && !!t.demoRunning;
+    t.running = run; t.platformUp = run; t.terminalListening = run; t.terminalUp = run;
+    t.events = run ? seedEvents(t.demoEvents, now(), t.platformIp, t.mode, t.protocol) : [];
+    t.charts = demoCharts(run);
+  }
+  function makeTask(id, name, mode, running, opts) {
+    opts = opts || {};
+    const base = now();
+    const demoEvents = opts.events || 16;
+    const run = simDataOn && !!running;
+    return {
+      id: id, name: name, mode: mode, demoRunning: !!running, demoEvents: demoEvents,
+      running: run, platformUp: run, terminalListening: run, terminalUp: run,
+      platformIp: opts.platformIp || '10.0.12.30', platformPort: opts.platformPort || 9000,
+      localPort: opts.localPort || 9100, terminalIp: opts.terminalIp || '127.0.0.1', terminalPort: opts.terminalPort || 9200,
+      platformUrl: '', forward: true, hex: false, timeout: 3, limit: 0,
+      protocol: opts.protocol || 'none', parseEnabled: true,
+      startedAt: base - (opts.uptime || 86400000), stoppedMs: 0,
+      events: run ? seedEvents(demoEvents, base, opts.platformIp || '10.0.12.30', mode, opts.protocol || 'none') : [], history: [],
+      sendContents: { platform: opts.sendPlatform || '', terminal: opts.sendTerminal || '' },
+      sendChecked: { platform: !!opts.sendChecked, terminal: !!opts.sendChecked },
+      charts: demoCharts(run)
+    };
+  }
+
+  const tasks = [
+    makeTask('t1', '现场 A 通道', 'TCP', true, {
+      platformIp: '10.0.12.30', platformPort: 9000, localPort: 9100, uptime: 86400000, events: 24,
+      sendPlatform: 'gj7701-9点42开始6分钟一次MODE2, 验证供电稳定性',
+      sendTerminal: 'SERVER,1,TEST.TOPSTARGPS.COM,7561.0#', sendChecked: true
+    }),
+    makeTask('t2', '产线网关 01', 'TCP', false, { platformIp: '192.168.1.50', platformPort: 7001, localPort: 7002, uptime: 3600000, events: 9 }),
+    makeTask('t3', '设备上报模拟', 'UDP', true, { platformIp: '10.0.8.12', platformPort: 5000, localPort: 5050, terminalIp: '192.168.4.22', terminalPort: 6000, uptime: 7200000, events: 18 }),
+    makeTask('t4', '本地回环测试', 'TCP', false, { platformIp: '127.0.0.1', platformPort: 8080, localPort: 9090, uptime: 1800000, events: 4 }),
+    makeTask('t5', '协议联调 · RTU', 'UDP', false, { platformIp: '172.16.0.8', platformPort: 5020, localPort: 5021, terminalIp: '172.16.0.30', terminalPort: 5022, uptime: 600000, events: 6 }),
+    makeTask('t6', '夜间压测通道', 'TCP', false, { platformIp: '10.0.12.77', platformPort: 9100, localPort: 9101, uptime: 300000, events: 3 })
+  ];
+  tasks.forEach((t) => { t.isDemo = true; }); // 预置任务属于模拟数据，生产环境默认不显示
+  const visibleTasks = () => simDataOn ? tasks : tasks.filter((t) => !t.isDemo);
+  const blankTask = () => ({
+    id: '', name: '', mode: 'TCP', running: false, platformUp: false, terminalListening: false, terminalUp: false, isDemo: false,
+    platformIp: '', platformPort: 0, localPort: 0, terminalIp: '', terminalPort: 0, platformUrl: '',
+    forward: true, hex: false, timeout: 3, limit: 0, protocol: 'none', parseEnabled: true,
+    startedAt: now(), stoppedMs: 0, events: [], history: [], charts: demoCharts(false),
+    sendContents: { platform: '', terminal: '' }, sendChecked: { platform: false, terminal: false }
+  });
+  let activeId = 't1';
+/* __USOPP_WIRED_BEGIN__ taskPersistenceBootstrap */
+  try {
+    var __saved = JSON.parse(localStorage.getItem('usopp.prototype.v1') || 'null');
+    if (__saved && __saved.version === 1 && Array.isArray(__saved.tasks)) {
+      var __restored = __saved.tasks.filter(function (s) { return s && s.id; }).map(function (s) {
+        // 旧版本 rename 曾把 payload 对象字符串化成 "[object Object]" 写入快照；
+        // 恢复时丢弃这种脏名称，避免修复后刷新仍看到错误名称。
+        var __name = (typeof s.name === 'string' && s.name && s.name !== '[object Object]') ? s.name : '未命名任务';
+        var __t = makeTask(s.id, __name, s.mode === 'UDP' ? 'UDP' : 'TCP', false, {
+          platformIp: s.platformIp, platformPort: s.platformPort, localPort: s.localPort,
+          terminalIp: s.terminalIp, terminalPort: s.terminalPort,
+          protocol: s.protocol, events: 0, uptime: 0
+        });
+        __t.platformUrl = s.platformUrl || '';
+        __t.forward = s.forward !== false;
+        __t.hex = !!s.hex;
+        __t.timeout = Number(s.timeout) || 3;
+        __t.limit = Number(s.limit) || 0;
+        __t.sendContents = { platform: (s.sendContents && s.sendContents.platform) || '', terminal: (s.sendContents && s.sendContents.terminal) || '' };
+        __t.sendChecked = { platform: !!(s.sendChecked && s.sendChecked.platform), terminal: !!(s.sendChecked && s.sendChecked.terminal) };
+        return __t;
+      });
+      if (__restored.length) {
+        tasks.splice(0, tasks.length, ...__restored);
+        activeId = __restored.some(function (t) { return t.id === __saved.activeId; }) ? __saved.activeId : __restored[0].id;
+      }
+    }
+  } catch (_) { /* 本地存储不可用或数据损坏时保留种子任务 */ }
+  window.__usoppTasks = tasks;
+  window.__usoppGetActiveId = function () { return activeId; };
+  // 后端异步状态事件由 bridge 调用：函数声明已提升，此处可安全引用后面的 renderAll。
+  window.__usoppRenderAll = function () { renderAll(); };
+  let subView = 'activity';
+  /* __USOPP_WIRED_END__ taskPersistenceBootstrap */
+  let viewName = 'overview';
+  let filterText = '';
+  const collapsedGroups = new Set();
+  const defaultAppSettings = {
+/* __USOPP_WIRED_BEGIN__ prototypeDefaultSettings */
+    language: 'zh-CN', fontSize: 1, autoStart: false, autoUpdate: true, minimizeToTray: true,
+    lockRun: 'off', noSleep: true, proxy: 'direct',
+    defaultMode: 'TCP', defaultForward: true, autoReconnect: false,
+    defaultHex: false, autoScroll: true,
+    theme: 'light', compactMode: false, showSystemEvents: true, detailedStatus: true, expandGroups: true,
+    channel: 'stable'
+  };
+/* __USOPP_WIRED_END__ prototypeDefaultSettings */
+  const appSettings = Object.assign({}, defaultAppSettings);
+  function renderSettings() {
+    $$('#settingsModal [data-setting]').forEach((input) => {
+      const value = appSettings[input.dataset.setting];
+      if (input.type === 'checkbox') input.checked = !!value;
+      else input.value = String(value);
+    });
+    $('#fontSizeLabel').textContent = ['小', '默认', '大'][Number(appSettings.fontSize)] || '默认';
+  }
+
+  const active = () => {
+    const list = visibleTasks();
+    const found = list.find((t) => t.id === activeId);
+    if (found) return found;
+    if (list.length) { activeId = list[0].id; return list[0]; }
+    return blankTask(); // 无可见任务时返回空对象，避免渲染函数在空状态下报错
+  };
+  const payloadBytes = (e) => e.hex ? hexToBytes(e.hex).length : 0;
+  const bytesOf = (t) => t.events.reduce((s, e) => s + payloadBytes(e), 0);
+  const connCount = (t) => (t.platformUp ? 1 : 0) + (t.terminalUp ? 1 : 0);
+  const toast = (msg, warn) => {
+    const el = document.createElement('div');
+    el.className = 'toast-item' + (warn ? ' warn' : '');
+    el.textContent = msg;
+    $('#toast').appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s'; setTimeout(() => el.remove(), 260); }, 2600);
+  };
+
+  // ---------- 侧栏 ----------
+  function renderTree() {
+    const kw = filterText.trim().toLowerCase();
+    const list = visibleTasks();
+    const groups = [
+      { key: 'running', label: '运行中', items: list.filter((t) => t.running) },
+      { key: 'stopped', label: '已停止', items: list.filter((t) => !t.running) }
+    ];
+    let html = '';
+    if (list.length) groups.forEach((g) => {
+      const items = g.items.filter((t) => !kw || (t.name + ' ' + t.platformIp + ':' + t.platformPort + ' ' + t.mode).toLowerCase().includes(kw));
+      if (!items.length && kw) return;
+      const closed = collapsedGroups.has(g.key);
+      html += '<div class="group"><div class="group-head' + (closed ? ' closed' : '') + '" data-group="' + g.key + '" title="点击折叠 / 展开">' +
+        '<svg class="icon sm chev"><use href="#i-chevron"/></svg><span>' + g.label + '</span>' +
+        '<span class="num">' + items.length + '</span></div><div class="group-items">';
+      items.forEach((t) => {
+        const addr = t.mode === 'TCP' ? t.platformIp + ':' + t.platformPort + ' → :' + t.localPort : ':' + t.localPort + ' → ' + t.terminalIp + ':' + t.terminalPort;
+        html += '<div class="task-item' + (t.id === activeId ? ' active' : '') + '" data-task="' + t.id + '" role="button" tabindex="0" title="单击切换 · 双击重命名">' +
+          '<span class="mode-icon">' + icon(t.mode === 'TCP' ? 'zap' : 'radio', 'sm') + '</span>' +
+          '<span class="meta"><span class="name-line"><span class="name">' + esc(t.name) + '</span>' +
+          '<button class="rename-btn" data-rename="' + t.id + '" title="重命名任务">' + icon('pencil', 'sm') + '</button></span>' +
+          '<span class="addr" title="' + esc(addr) + '">' + esc(addr) + '</span></span>' +
+          '<span class="status-dot ' + (t.running ? 'on' : '') + '"></span></div>';
+      });
+      html += '</div></div>';
+    });
+    if (!html) html = '<p class="empty-note" style="padding:12px 8px">' + (list.length && kw ? '没有匹配的任务' : '暂无中转任务') + '</p>';
+    $('#taskTree').innerHTML = html;
+    $('#taskCount').textContent = list.length;
+    const running = list.filter((t) => t.running).length;
+    $('#sideRunning').textContent = running + ' 个运行中';
+    $('#filterClear').style.display = filterText ? 'grid' : 'none';
+  }
+
+  // ---------- 概览 ----------
+  function renderOverview() {
+  /* __USOPP_WIRED_BEGIN__ terminalStatusLabel */
+    const t = active();
+    $('#ovTitleText').textContent = t.name;
+    $('#renameFromOverview').disabled = !t.id;
+    $('#deleteFromOverview').disabled = !t.id;
+    $('#toggleRun').disabled = !t.id;
+    $('#ovSub').textContent = t.mode + ' · 平台 ' + t.platformIp + ':' + t.platformPort + (t.mode === 'TCP' ? ' → 本地 :' + t.localPort : ' · 本地 :' + t.localPort + ' → ' + t.terminalIp + ':' + t.terminalPort);
+    $('#ovBadges').innerHTML =
+      '<span class="badge blue">' + t.mode + ' v0.1.0</span>' +
+      '<span class="badge ' + (t.running ? 'green' : 'gray') + '"><i class="dot"></i>' + (t.running ? '转发中' : '已停止') + '</span>' +
+      '<span class="badge">' + (t.forward ? '双向透传' : '仅显示不转发') + '</span>';
+    $('#toggleRun').innerHTML = icon(t.running ? 'stop' : 'play', 'sm') + (t.running ? '暂停转发' : '启动转发');
+
+    const dataEvents = t.events.filter((e) => !e.sys);
+    const rr = dataEvents.filter((e) => e.dir === 'RR').length;
+    const lr = dataEvents.length - rr;
+    const up = t.running ? now() - t.startedAt : (t.stoppedMs || 0);
+    $('#statRow').innerHTML = [
+      ['运行时间', fmtUptime(up), t.running ? '自 ' + fmtTime(t.startedAt).slice(11) + ' 起' : '当前未运行'],
+      ['收发报文', String(dataEvents.length), 'RR ' + rr + ' · LR ' + lr + ' · 连接事件 ' + (t.events.length - dataEvents.length)],
+      ['转发流量', fmtBytes(bytesOf(t)), '本任务累计，未截断'],
+      ['连接状态', connCount(t) + ' / 2', connCount(t) === 2 ? '平台与终端均已连接' : (connCount(t) === 1 ? '仅一端连接' : '两端均未连接')]
+    ].map((s, i) => '<div class="stat"><div class="label">' + s[0] + '</div><div class="value">' + s[1] + '</div><div class="hint">' + s[2] + '</div></div>').join('');
+
+    renderDetail();
+    if (subView === 'activity') renderCharts();
+  }
+
+  function renderDetail() {
+    const t = active();
+    const connected = t.running;
+    const rows = [
+      ['平台地址', t.platformIp + ':' + t.platformPort, connected ? '已连接' : '未连接'],
+      ['本地监听端口', ':' + t.localPort, connected ? '监听中' : '未监听'],
+      ['终端地址', t.mode === 'UDP' ? t.terminalIp + ':' + t.terminalPort : '动态接入', t.mode === 'UDP' && connected ? '转发目标' : (connected ? '已接入' : '等待接入')],
+      ['URL（可选）', t.platformUrl || '—', '未配置'],
+      ['转发模式', t.forward ? '双向透传' : '仅本地显示', t.forward ? '生效中' : '已关闭'],
+      ['接收字符限制', t.limit ? t.limit + ' 字节' : '不限', '超限仅提示，不截断']
+    ];
+    $('#sub-detail').innerHTML = '<table class="detail-table"><thead><tr><th style="width:24%">项目</th><th style="width:48%">当前值</th><th>状态</th></tr></thead><tbody>' +
+      rows.map((r) => '<tr><td>' + esc(r[0]) + '</td><td class="mono">' + esc(r[1]) + '</td><td class="' + (r[2].includes('未') || r[2] === '等待接入' ? 'off' : 'ok') + '">' + esc(r[2]) + '</td></tr>').join('') +
+      '</tbody></table>';
+  }
+
+  const chartDefs = [
+    { key: 'rate', title: '报文速率', series: [['rr', 'RR 平台→终端', '#2563eb'], ['lr', 'LR 终端→平台', '#ea580c']], unit: ' 条/s', max: 8 },
+    { key: 'conn', title: '连接数', series: [['conn', '活动连接', '#2563eb']], unit: ' 个', max: 2 },
+    { key: 'mem', title: '内存占用', series: [['mem', 'Memory', '#7c3aed']], unit: ' MB', max: 4 },
+    { key: 'net', title: '网络吞吐', series: [['inb', 'Network Input', '#0d9488'], ['outb', 'Network Output', '#64748b']], unit: ' MB/s', max: 2 }
+  ];
+  function chartSVG(def, t) {
+    const W = 400, H = 128, L = 36, R = 6, T = 8, B = 20;
+    const pw = W - L - R, ph = H - T - B;
+    const parts = ['<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + def.title + '">'];
+    [0, .5, 1].forEach((f) => {
+      const y = T + ph * f;
+      parts.push('<line class="' + (f === 1 ? 'axis' : 'grid') + '" x1="' + L + '" y1="' + y + '" x2="' + (W - R) + '" y2="' + y + '"/>');
+      parts.push('<text x="' + (L - 6) + '" y="' + (y + 3) + '" text-anchor="end">' + (def.max * (1 - f)).toFixed(def.max <= 2 ? 0 : 1) + '</text>');
+    });
+    def.series.forEach((s) => {
+      const data = t.charts[s[0]];
+      const pts = data.map((v, i) => [L + (i / (data.length - 1)) * pw, T + ph - Math.min(1, v / def.max) * ph]);
+      const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
+      parts.push('<path d="' + d + ' L ' + (L + pw) + ' ' + (T + ph) + ' L ' + L + ' ' + (T + ph) + ' Z" fill="' + s[2] + '" opacity=".10"/>');
+      parts.push('<path d="' + d + '" fill="none" stroke="' + s[2] + '" stroke-width="1.8" stroke-linejoin="round"/>');
+      const last = pts[pts.length - 1];
+      parts.push('<circle cx="' + last[0].toFixed(1) + '" cy="' + last[1].toFixed(1) + '" r="2.8" fill="#fff" stroke="' + s[2] + '" stroke-width="1.8"/>');
+    });
+    parts.push('<text x="' + L + '" y="' + (H - 3) + '">' + fmtTime(now() - 26000).slice(14, 19) + '</text>');
+    parts.push('<text x="' + (L + pw / 2) + '" y="' + (H - 3) + '" text-anchor="middle">' + fmtTime(now() - 13000).slice(14, 19) + '</text>');
+    parts.push('<text x="' + (W - R) + '" y="' + (H - 3) + '" text-anchor="end">' + fmtTime(now()).slice(14, 19) + '</text>');
+    parts.push('</svg>');
+    return parts.join('');
+  }
+  function renderCharts() {
+    const t = active();
+    $('#charts').innerHTML = chartDefs.map((def) => {
+      const last = t.charts[def.series[0][0]].slice(-1)[0];
+      return '<div class="chart-card"><div class="chart-head"><div class="legend">' +
+        def.series.map((s) => '<span><i style="background:' + s[2] + '"></i>' + s[1] + '</span>').join('') +
+        '</div><span class="chart-value">' + last.toFixed(1) + def.unit + '</span></div>' + chartSVG(def, t) + '</div>';
+    }).join('');
+  }
+
+  // ---------- 实时数据 ----------
+  function eventText(e, hexMode) {
+    if (e.sys) return e.sys + ' ' + e.addr + ' ' + e.action;
+    return e.dir + ' ' + (hexMode ? e.hex : hexToText(e.hex));
+  }
+  function visibleEvents() {
+    const t = active();
+    const kw = $('#dataSearch').value.trim().toLowerCase();
+    return t.events.filter((e) => (appSettings.showSystemEvents || !e.sys) && (!kw || eventText(e, t.hex).toLowerCase().includes(kw)));
+  }
+  let lastAutoScrollAt = 0;
+  function renderConsole() {
+    const t = active();
+    const evs = visibleEvents();
+    const el = $('#console');
+    const prevScroll = el.scrollTop;
+    $('#parseToggle').checked = t.parseEnabled;
+    $('#dataCounter').textContent = evs.length + ' 条 · ' + fmtBytes(evs.reduce((s, e) => s + payloadBytes(e), 0));
+    el.innerHTML = evs.length
+      ? evs.map((e) => {
+          const stamp = fmtTime(e.t, true);
+          if (e.sys) {
+            return '<div class="console-line"><span class="dir sys">[' + esc(e.sys) + '::' + stamp + ']</span>' +
+              '<span class="sys-addr">' + esc(e.addr) + '</span><span class="sys-act ' + (/断开|关闭/.test(e.action) ? 'off' : '') + '">' + esc(e.action) + '</span></div>';
+          }
+          const raw = '<div class="console-line"><span class="dir ' + (e.dir === 'LR' ? 'lr' : '') + '">[' + e.dir + '::' + stamp + ']</span>' +
+            '<span class="payload ' + (t.hex ? 'hex' : '') + '">' + esc(t.hex ? e.hex : hexToText(e.hex)) + '</span>' +
+            '<button class="line-copy" data-copy="' + esc(e.hex) + '" title="复制原始报文"><svg class="icon sm"><use href="#i-copy"/></svg></button></div>';
+          if (!t.parseEnabled || t.protocol === 'none') return raw;
+          const parsed = parseMessage(e, t.protocol);
+          if (!parsed) return raw;
+          return raw + '<div class="parsed-block"><div class="parsed-title">' + esc(parsed.title) +
+            '<span class="ok">' + esc(parsed.note) + '</span></div><div class="parsed-grid">' +
+            parsed.fields.map((f) => '<div><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>').join('') +
+            '</div></div>';
+        }).join('')
+      : '<div style="color:var(--console-muted);padding:18px 4px">暂无数据。启动转发后，收发报文与连接事件将实时显示在这里。</div>';
+    if ($('#autoScroll').checked) {
+      lastAutoScrollAt = Date.now(); // 标记程序滚动，避免 scroll 事件误判为用户上滚
+      el.scrollTop = el.scrollHeight;
+    } else {
+      el.scrollTop = prevScroll; // 关闭自动滚动后保留用户当前浏览位置
+    }
+  }
+
+  // ---------- 配置 / 发送 / 历史 ----------
+  function renderConfig() {
+    const t = active();
+    const isTcp = t.mode === 'TCP';
+    const head = (title, sub, ic, alt) => '<div class="card-head"><span class="ic' + (alt ? ' alt' : '') + '">' + icon(ic) + '</span><div><h3>' + title + '</h3><p>' + sub + '</p></div></div>';
+    const protocolHint = t.protocol === 'none'
+      ? '选择一种协议后，数据区会在原始报文下方显示解析结果。'
+      : t.protocol === 'bsj2929' ? 'UDP 协议：解析 29 29 包头、主信令、伪 IP 与 BCD 编码的位置数据。'
+      : t.protocol === 'ta200' ? '基于 JT/T 808-2013 的扩展协议，支持录音指令与扩展 0x0200 字段。'
+      : t.protocol === 'jt1078' ? '支持 0x9101 / 0x9102 / 0x9201 音视频信令解析。'
+      : '支持消息头、转义还原、校验及 0x0200 位置信息等常用消息体。';
+    let html = '';
+    if (isTcp) {
+      html += '<div class="card">' + head('与平台连接', '作为 TCP 客户端连接中转平台', 'plug') +
+        '<div class="card-body"><div class="row">' +
+        '<div class="field"><label>平台地址</label><input class="input mono" data-cfg="platformIp" value="' + esc(t.platformIp) + '" placeholder="IP 或域名"></div>' +
+        '<div class="field"><label>URL（可选）</label><input class="input" data-cfg="platformUrl" value="' + esc(t.platformUrl) + '" placeholder="URL"></div>' +
+        '<div class="field tiny"><label>端口</label><input class="input mono" type="number" data-cfg="platformPort" value="' + t.platformPort + '"></div>' +
+        '</div><div class="hr"></div><div class="row">' +
+        (t.platformUp
+          ? '<button class="btn sm" data-action="disconnect">' + icon('x', 'sm') + '断开服务器</button>'
+          : '<button class="btn sm primary" data-action="connect">' + icon('plug', 'sm') + '连接服务器</button>') +
+        '<span class="status-line"><i class="status-dot ' + (t.platformUp ? 'on' : '') + '"></i>' + (t.platformUp ? '平台已连接' : '未连接') + '</span>' +
+        '</div></div></div>';
+      html += '<div class="card">' + head('与终端连接', '监听本地端口，等待终端接入', 'monitor', true) +
+        '<div class="card-body"><div class="field" style="max-width:200px"><label>本地监听端口</label><input class="input mono" type="number" data-cfg="localPort" value="' + t.localPort + '"></div>' +
+        '<div class="hr"></div><div class="row">' +
+        (t.terminalListening
+          ? '<button class="btn sm" data-action="stoplisten">' + icon('stop', 'sm') + '停止监听</button>'
+          : '<button class="btn sm primary" data-action="listen">' + icon('play', 'sm') + '开始监听</button>') +
+        '<span class="status-line"><i class="status-dot ' + (!t.terminalListening ? '' : (t.terminalUp ? 'on' : 'warn')) + '"></i>' +
+        (!t.terminalListening ? '未开启监听' : (t.terminalUp ? '终端已链接' : '等待终端接入')) + '</span>' +
+        '</div></div></div>';
+    } else {
+      html += '<div class="card">' + head('平台', '远端 UDP 地址与本地监听端口', 'plug') +
+        '<div class="card-body"><div class="row">' +
+        '<div class="field"><label>平台地址</label><input class="input mono" data-cfg="platformIp" value="' + esc(t.platformIp) + '"></div>' +
+        '<div class="field tiny"><label>平台端口</label><input class="input mono" type="number" data-cfg="platformPort" value="' + t.platformPort + '"></div>' +
+        '<div class="field tiny"><label>本地端口</label><input class="input mono" type="number" data-cfg="localPort" value="' + t.localPort + '"></div>' +
+        '</div><div class="field"><label>URL（可选）</label><input class="input" data-cfg="platformUrl" value="' + esc(t.platformUrl) + '" placeholder="URL（可选）"></div></div></div>';
+      html += '<div class="card">' + head('终端（转发目标）', '本地报文的转发目的地', 'monitor', true) +
+        '<div class="card-body"><div class="row">' +
+        '<div class="field"><label>终端地址</label><input class="input mono" data-cfg="terminalIp" value="' + esc(t.terminalIp) + '"></div>' +
+        '<div class="field tiny"><label>端口</label><input class="input mono" type="number" data-cfg="terminalPort" value="' + t.terminalPort + '"></div>' +
+        '</div><p style="font-size:11.5px;color:var(--subtle);line-height:1.7;margin:0">本地收到的报文转发至此地址；「发送至终端」也发往此地址。</p></div></div>';
+    }
+    html += '<div class="card wide">' + head('转发与解析', '按传输模式选择协议并设置接收参数', 'sliders') +
+      '<div class="card-body"><div class="protocol-row">' +
+      '<div class="field"><label>协议类型</label><select class="input" data-cfg="protocol">' +
+      (isTcp ? ['none', 'jt808_2011', 'jt808_2013', 'jt808_2019', 'jt1078', 'ta200'] : ['none', 'bsj2929'])
+        .map((k) => '<option value="' + k + '"' + (t.protocol === k ? ' selected' : '') + '>' + PROTOCOLS[k] + '</option>').join('') +
+      '</select></div>' +
+      '<div class="field protocol-note"><label>解析说明</label><div style="font-size:12px;color:var(--muted);line-height:1.7">' + protocolHint + '</div></div>' +
+      '</div>' +
+      (isTcp ? '' : '<div class="options-fields"><div class="field compact"><label>接收字符（字节）</label><input class="input mono" type="number" data-cfg="limit" value="' + t.limit + '"></div></div>') +
+      '</div></div>';
+    $('#configGrid').innerHTML = html;
+    $('#cfgSub').textContent = t.name + ' · ' + t.mode + ' · 每个任务独立承载一个中转实例，配置互不影响';
+  }
+
+  function renderSend() {
+    const t = active();
+    $('#sendSub').textContent = '当前任务：' + t.name + '（' + t.mode + '）' + (t.running ? ' · 转发中' : ' · 未启动');
+    $('#toPlatform').checked = t.sendChecked.platform;
+    $('#toTerminal').checked = t.sendChecked.terminal;
+    $('#sendPlatform').value = t.sendContents.platform;
+    $('#sendTerminal').value = t.sendContents.terminal;
+    const rows = t.history.slice(0, 4);
+    $('#sendPreview').innerHTML = rows.length
+      ? '<table class="hist-table"><thead><tr><th style="width:20%">目标</th><th>内容</th><th style="width:24%">时间</th></tr></thead><tbody>' +
+        rows.map((h) => '<tr><td class="' + (h.target === 'platform' ? 'tag-lr' : 'tag-rr') + '">' + (h.target === 'platform' ? '平台 (LR)' : '终端 (RR)') + '</td><td class="mono">' + esc(h.content) + '</td><td class="mono">' + fmtTime(h.t, true).slice(11) + '</td></tr>').join('') +
+        '</tbody></table>'
+      : '<div style="font-size:12px;color:var(--subtle)">暂无发送记录</div>';
+  }
+  function renderHistory() {
+    const rows = active().history;
+    $('#historyTable').innerHTML = rows.length
+      ? '<table class="hist-table"><thead><tr><th style="width:16%">目标</th><th>内容</th><th style="width:22%">时间</th></tr></thead><tbody>' +
+        rows.map((h) => '<tr><td class="' + (h.target === 'platform' ? 'tag-lr' : 'tag-rr') + '">' + (h.target === 'platform' ? '平台 (LR)' : '终端 (RR)') + '</td><td class="mono">' + esc(h.content) + '</td><td class="mono">' + fmtTime(h.t, true) + '</td></tr>').join('') +
+        '</tbody></table>'
+      : '<div style="padding:28px;text-align:center;color:var(--subtle);font-size:12.5px">暂无发送记录，前往「手动发送」试一条报文。</div>';
+  }
+
+  function renderStatusbar() {
+    const t = active();
+    $('#barDot').className = 'status-dot ' + (t.running ? 'on' : '');
+    // 与参考图一致：状态栏分两段给出平台侧、客户端侧的具体消息，而不只是笼统的「已连接」
+    const serverMsg = t.running
+      ? '服务器 ' + t.platformIp + ':' + t.platformPort + ' 套接字连接已经连接.'
+      : '服务器 ' + t.platformIp + ' 已经断开，套接字连接已经关闭.';
+    const clientMsg = t.running
+      ? (t.mode === 'TCP' ? '客户端套接字连接成功，可以发送数据至目标服务器.' : 'UDP 服务已开启，终端 ' + t.terminalIp + ':' + t.terminalPort + ' 就绪.')
+      : '客户端套接字连接已经关闭.';
+    $('#barText').textContent = appSettings.detailedStatus
+      ? serverMsg + '   |   ' + clientMsg
+      : (t.running ? '双向透传中 · 平台与终端均已连接' : '已停止 · 未建立转发链路');
+    $('#barPlatform').textContent = t.platformUp ? '已连接' : '未连接';
+    $('#barPlatform').className = t.platformUp ? 'ok' : 'off';
+    const termState = !t.terminalListening ? ['未开启监听', 'off'] : (t.terminalUp ? ['终端已链接', 'ok'] : ['等待终端接入', 'warn']);
+    $('#barTerminal').textContent = termState[0];
+    $('#barTerminal').className = termState[1];
+  }
+  /* __USOPP_WIRED_END__ terminalStatusLabel */
+
+  function renderAll() {
+    renderTree(); renderOverview(); renderConsole(); renderConfig(); renderSend(); renderHistory(); renderStatusbar();
+    $('#hexToggle').checked = active().hex;
+    $('#noTaskHint').style.display = visibleTasks().length ? 'none' : 'flex';
+  }
+
+  // ---------- 视图切换 ----------
+  function setView(name, skipHash) {
+    viewName = name;
+    // 视图切换必须先完成；预览面板的沙箱 iframe 可能禁止操作 history，不能让它中断交互。
+    $$('.view-tab').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+    $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
+    $$('.rail-btn[data-rail-view]').forEach((b) => b.classList.toggle('active', b.dataset.railView === name));
+    if (name === 'data') { $('#unreadDot').style.display = 'none'; renderConsole(); }
+    if (name === 'config') renderConfig();
+    if (name === 'send') renderSend();
+    if (name === 'history') renderHistory();
+    if (name === 'overview') renderOverview();
+    if (!skipHash) {
+      try {
+        if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+      } catch (_) { /* 沙箱环境不支持时忽略，界面切换已完成 */ }
+    }
+  }
+  function selectTask(id) {
+    activeId = id;
+    renderAll();
+  }
+  let renameTargetId = '';
+  function openRename(id) {
+    const t = tasks.find((item) => item.id === id);
+    if (!t) return;
+    renameTargetId = id;
+    $('#renameInput').value = t.name;
+    $('#renameModal').classList.add('open');
+    setTimeout(() => { $('#renameInput').focus(); $('#renameInput').select(); }, 0);
+  }
+  function confirmRename() {
+/* __USOPP_WIRED_BEGIN__ confirmRename */
+    const name = $('#renameInput').value.trim();
+    if (!name) { toast('任务名称不能为空', true); return; }
+    const t = tasks.find((item) => item.id === renameTargetId);
+    if (!t) return;
+    const usopp = window.__usopp;
+    if (usopp && usopp.isWired(t.id)) {
+      void usopp.perform(t, 'rename', { name: name }).then((r) => {
+        if (!r.ok) { toast(r.message, true); return; }
+        $('#renameModal').classList.remove('open');
+        renderAll();
+        toast('任务已重命名为「' + name + '」');
+      });
+      return;
+    }
+    t.name = name;
+    $('#renameModal').classList.remove('open');
+    renderAll();
+    toast('任务已重命名为「' + name + '」');
+  }
+  let deleteTargetId = '';
+  function openDelete(id) {
+    const t = tasks.find((item) => item.id === id);
+    if (!t) return;
+    deleteTargetId = id;
+    $('#deleteTaskName').textContent = t.name;
+    $('#deleteModal').classList.add('open');
+  }
+  function confirmDelete() {
+    const idx = tasks.findIndex((item) => item.id === deleteTargetId);
+    if (idx < 0) return;
+    const t = tasks[idx];
+    const name = t.name;
+    const usopp = window.__usopp;
+    if (usopp && usopp.isWired(t.id)) {
+      void usopp.perform(t, 'delete').then((r) => {
+        if (!r.ok) { toast(r.message, true); return; }
+        tasks.splice(idx, 1);
+        usopp.wiredTaskIds.delete(t.id);
+        $('#deleteModal').classList.remove('open');
+        if (!visibleTasks().some((item) => item.id === activeId)) {
+          const list = visibleTasks();
+          activeId = list.length ? list[0].id : '';
+        }
+        renderAll();
+        toast('已删除任务「' + name + '」', true);
+      });
+      return;
+    }
+    tasks.splice(idx, 1);
+    $('#deleteModal').classList.remove('open');
+    if (!visibleTasks().some((item) => item.id === activeId)) {
+      const list = visibleTasks();
+      activeId = list.length ? list[0].id : '';
+    }
+    renderAll();
+    toast('已删除任务「' + name + '」', true);
+  }
+  /* __USOPP_WIRED_END__ confirmRename */
+
+  // ---------- 事件 ----------
+  // 任务栏是独立开关：开关状态跟随侧栏，不参与当前视图高亮。
+  function syncSidebarToggle() {
+    $('#railTasks').classList.toggle('active', !$('#sidebar').classList.contains('collapsed'));
+  }
+  // 拖动会写入内联 width，优先级高于 .sidebar.collapsed 的 width:0，
+  // 因此收起时必须显式置 0，展开时再恢复拖动前的宽度。
+  let savedSidebarWidth = '';
+  function toggleSidebar() {
+    const sidebar = $('#sidebar');
+    const collapsed = sidebar.classList.toggle('collapsed');
+    if (collapsed) {
+      savedSidebarWidth = sidebar.style.width;
+      sidebar.style.width = '0px';
+    } else {
+      sidebar.style.width = savedSidebarWidth;
+    }
+    syncSidebarToggle();
+  }
+  // 拖动分隔条调整任务栏宽度；双击复位到当前断点默认值
+  function defaultSidebarWidth() { return window.innerWidth <= 900 ? 220 : 288; }
+  const resizer = $('#sidebarResizer');
+  resizer.addEventListener('pointerdown', (e) => {
+    if ($('#sidebar').classList.contains('collapsed')) return;
+    e.preventDefault();
+    const sidebar = $('#sidebar');
+    const startX = e.clientX;
+    const startW = sidebar.getBoundingClientRect().width;
+    resizer.classList.add('dragging');
+    sidebar.style.transition = 'none'; // 拖动期间去掉过渡，避免宽度跟随滞后
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+    const move = (ev) => {
+      const max = Math.max(200, Math.min(360, window.innerWidth - 420));
+      const width = Math.min(max, Math.max(200, startW + ev.clientX - startX));
+      sidebar.style.width = width + 'px';
+    };
+    const up = () => {
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      resizer.classList.remove('dragging');
+      sidebar.style.transition = '';
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+  });
+  resizer.addEventListener('dblclick', () => {
+    const sidebar = $('#sidebar');
+    sidebar.style.transition = '';
+    sidebar.style.width = defaultSidebarWidth() + 'px';
+    toast('任务栏宽度已复位');
+  });
+  $('#viewTabs').addEventListener('click', (e) => {
+    const b = e.target.closest('.view-tab'); if (b) setView(b.dataset.view);
+  });
+  $$('.rail-btn[data-rail-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.railView)));
+  $('#railTasks').addEventListener('click', toggleSidebar);
+  $('#taskTree').addEventListener('click', (e) => {
+    const r = e.target.closest('[data-rename]');
+    if (r) { openRename(r.dataset.rename); return; }
+    const h = e.target.closest('[data-group]');
+    if (h) {
+      const key = h.dataset.group;
+      if (collapsedGroups.has(key)) collapsedGroups.delete(key); else collapsedGroups.add(key);
+      renderTree();
+      return;
+    }
+    const b = e.target.closest('[data-task]');
+    if (b) selectTask(b.dataset.task);
+  });
+  $('#taskTree').addEventListener('dblclick', (e) => {
+    const b = e.target.closest('[data-task]');
+    if (b && !e.target.closest('[data-rename]')) openRename(b.dataset.task);
+  });
+  $('#filterInput').addEventListener('input', (e) => {
+    filterText = e.target.value;
+    if (filterText) collapsedGroups.clear(); // 筛选时自动展开全部分组，避免「有结果却看不见」
+    renderTree();
+  });
+  $('#filterClear').addEventListener('click', () => { filterText = ''; $('#filterInput').value = ''; renderTree(); });
+  $('#collapseBtn').addEventListener('click', toggleSidebar);
+  ['sideAdd', 'tabAdd'].forEach((id) => $('#' + id).addEventListener('click', (e) => {
+    e.stopPropagation(); $('#addMenu').classList.toggle('open');
+  }));
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#addMenu') && !e.target.closest('#sideAdd') && !e.target.closest('#tabAdd')) $('#addMenu').classList.remove('open');
+  });
+  $('#addMenu').addEventListener('click', (e) => {
+/* __USOPP_WIRED_BEGIN__ addMenu */
+    const b = e.target.closest('[data-add]'); if (!b) return;
+    const mode = b.dataset.add;
+    const placeholderId = 't' + (tasks.length + 1);
+    const usopp = window.__usopp;
+    const task = makeTask(placeholderId, '新任务 ' + (tasks.length + 1), mode, false, { platformIp: '127.0.0.1', platformPort: 8000 + tasks.length, localPort: 9000 + tasks.length, events: 0, uptime: 0 });
+    const id = usopp ? usopp.createTask(mode === 'UDP' ? 'UDP' : 'TCP', task) : placeholderId;
+    tasks.push(task);
+    $('#addMenu').classList.remove('open');
+    selectTask(id); setView('config');
+    toast('已新建 ' + mode + ' 任务，请在转发配置中填写参数');
+  });
+  /* __USOPP_WIRED_END__ addMenu */
+
+  $('.subtabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sub]'); if (!b) return;
+    subView = b.dataset.sub;
+    $$('.subtab').forEach((s) => s.classList.toggle('active', s === b));
+    $('#sub-activity').style.display = subView === 'activity' ? '' : 'none';
+    $('#sub-detail').style.display = subView === 'detail' ? '' : 'none';
+    if (subView === 'activity') renderCharts(); else renderDetail();
+  });
+  $('#refreshBtn').addEventListener('click', () => { renderAll(); toast('已刷新当前任务状态与统计'); });
+  $('#saveParams').addEventListener('click', () => /* __USOPP_WIRED_BEGIN__ saveParams */ { const t = active(); const usopp = window.__usopp; if (usopp && usopp.isWired(t.id)) { void usopp.perform(t, 'saveParams').then((r) => toast(r.ok ? '参数已保存到 usopp-config.txt（' + tasks.length + ' 个任务）' : r.message, !r.ok)); return; } toast('参数已保存到 usopp-config.txt（' + tasks.length + ' 个任务）'); } ); /* __USOPP_WIRED_END__ saveParams */
+  $('#toggleRun').addEventListener('click', () => toggleRun());
+  /* __USOPP_WIRED_BEGIN__ syncRelay */
+  // 平台已连接 + 已开启监听即视为「转发中」；终端是否接入只影响终端状态展示（等待终端接入）
+  function syncRelay(t, wasRunning) {
+    t.running = t.platformUp && t.terminalListening;
+    if (t.running && !wasRunning) t.startedAt = now();
+    if (!t.running && wasRunning) t.stoppedMs = Math.max(1, now() - t.startedAt);
+  }
+  /* __USOPP_WIRED_END__ syncRelay */
+  function toggleRun() {
+/* __USOPP_WIRED_BEGIN__ toggleRun */
+    const t = active();
+    const usopp = window.__usopp;
+    if (usopp && usopp.isWired(t.id)) {
+      void usopp.perform(t, 'toggleRun').then((r) => {
+        renderAll();
+        toast(r.ok ? t.name + (t.running ? ' 已启动转发' : ' 已停止转发') : r.message, !r.ok);
+      });
+      return;
+    }
+    const wasRunning = t.running;
+    t.platformUp = !wasRunning;
+    t.terminalListening = !wasRunning;
+    t.terminalUp = !wasRunning;
+    t.running = !wasRunning;
+    if (t.running) {
+      t.startedAt = now();
+      pushSystem(t, t.mode === 'UDP' ? 'UDP开启' : '与平台连接', t.platformIp + ':' + t.platformPort, t.mode === 'UDP' ? '开启' : '连接');
+      pushSystem(t, t.mode === 'UDP' ? 'UDP开启' : '与终端连接', ':' + t.localPort, t.mode === 'UDP' ? '开启' : '连接');
+    } else {
+      t.stoppedMs = Math.max(1, now() - t.startedAt);
+      pushSystem(t, t.mode === 'UDP' ? 'UDP关闭' : '与平台断开', t.platformIp + ':' + t.platformPort, t.mode === 'UDP' ? '关闭' : '断开');
+      pushSystem(t, t.mode === 'UDP' ? 'UDP关闭' : '与终端断开', ':' + t.localPort, t.mode === 'UDP' ? '关闭' : '断开');
+    }
+    renderAll();
+    toast(t.name + (t.running ? ' 已启动转发' : ' 已停止转发'), !t.running);
+  }
+  /* __USOPP_WIRED_END__ toggleRun */
+  $('#dataSearch').addEventListener('input', renderConsole);
+  $('#autoScroll').addEventListener('change', (e) => {
+    appSettings.autoScroll = e.target.checked;
+    if (e.target.checked) renderConsole();
+  });
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+    return new Promise((resolve, reject) => {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy') ? resolve() : reject(new Error('copy failed')); }
+      catch (err) { reject(err); }
+      finally { ta.remove(); }
+    });
+  }
+  $('#console').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-copy]');
+    if (!btn) return;
+    e.stopPropagation();
+    copyText(btn.dataset.copy).then(() => toast('已复制原始报文（' + btn.dataset.copy.split(' ').length + ' 字节）'))
+      .catch(() => toast('复制失败，请手动选择报文', true));
+  });
+  // 用户向上滚动报文区时自动关闭自动滚动；程序自身的滚动不触发此逻辑
+  $('#console').addEventListener('scroll', () => {
+    if (Date.now() - lastAutoScrollAt < 120) return;
+    const el = $('#console');
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+    if (!atBottom && $('#autoScroll').checked) {
+      $('#autoScroll').checked = false;
+      appSettings.autoScroll = false;
+      toast('已关闭自动滚动（检测到向上滚动）');
+    }
+  });
+  $('#hexToggle').addEventListener('change', (e) => { active().hex = e.target.checked; renderConsole(); renderConfig(); toast('展示模式已切换为' + (e.target.checked ? '十六进制' : '文本')); });
+  $('#parseToggle').addEventListener('change', (e) => {
+    active().parseEnabled = e.target.checked;
+    renderConsole();
+    toast(e.target.checked ? '已开启协议解析显示' : '已关闭协议解析显示');
+  });
+  $('#clearData').addEventListener('click', () => /* __USOPP_WIRED_BEGIN__ clearData */ { const t = active(); const usopp = window.__usopp; if (usopp && usopp.isWired(t.id)) { void usopp.perform(t, 'clearData').then((r) => { renderConsole(); renderOverview(); renderConfig(); toast(r.ok ? '当前任务显示区已清空，不影响连接' : r.message, !r.ok); }); return; } t.events = []; renderConsole(); renderOverview(); renderConfig(); toast('当前任务显示区已清空，不影响连接'); } ); /* __USOPP_WIRED_END__ clearData */
+  $('#exportData').addEventListener('click', () => {
+/* __USOPP_WIRED_BEGIN__ exportData */
+    const t = active();
+    const usopp = window.__usopp;
+    if (usopp && usopp.isWired(t.id)) {
+      void usopp.perform(t, 'exportData').then((r) => {
+        if (r.message) { toast(r.message, !r.ok); return; }
+        toast('已导出 ' + t.events.length + ' 条报文');
+      });
+      return;
+    }
+    const text = t.events.map((e) => e.sys
+      ? '[' + e.sys + '::' + fmtTime(e.t, true) + '] ' + e.addr + ' ' + e.action
+      : '[' + e.dir + '::' + fmtTime(e.t, true) + '] ' + (t.hex ? e.hex : hexToText(e.hex))).join('\n');
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = t.name + '-报文日志.txt'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('已导出 ' + t.events.length + ' 条报文');
+  });
+  /* __USOPP_WIRED_END__ exportData */
+  $('#configGrid').addEventListener('input', (e) => {
+/* __USOPP_WIRED_BEGIN__ configGridInput */
+    const key = e.target.dataset.cfg; if (!key) return;
+    const t = active();
+    const val = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? Number(e.target.value) || 0 : e.target.value;
+    const previousProtocol = t.protocol;
+    t[key] = val;
+    renderTree();
+    if (key === 'hex') { $('#hexToggle').checked = val; renderConsole(); }
+    if (key === 'protocol') {
+      const usopp = window.__usopp;
+      if (usopp && usopp.isWired(t.id)) {
+        void usopp.perform(t, 'setProtocol', val).then((r) => {
+          if (!r.ok) t.protocol = previousProtocol;
+          renderConsole(); renderOverview(); renderConfig();
+          toast(r.ok ? (val === 'none' ? '已关闭协议解析，显示原始报文' : '已切换协议为 ' + PROTOCOLS[val] + '，数据区将实时解析') : r.message, !r.ok);
+        });
+        return;
+      }
+      t.events = seedEvents(18, now(), t.platformIp, t.mode, val);
+      renderConsole(); renderOverview(); renderConfig();
+      toast(val === 'none' ? '已关闭协议解析，显示原始报文' : '已切换协议为 ' + PROTOCOLS[val] + '，数据区将实时解析');
+    }
+    const usoppForCfg = window.__usopp;
+    if (usoppForCfg && usoppForCfg.isWired(t.id) && key !== 'protocol') usoppForCfg.updateConfig(t, key, val);
+    if (key === 'platformIp' || key === 'platformPort' || key === 'localPort') { renderOverview(); renderTree(); }
+  });
+  /* __USOPP_WIRED_END__ configGridInput */
+  $('#configGrid').addEventListener('click', (e) => {
+/* __USOPP_WIRED_BEGIN__ configGridClick */
+    const b = e.target.closest('[data-action]'); if (!b) return;
+    const action = b.dataset.action;
+    if (action === 'toggleRun') { toggleRun(); renderConfig(); return; }
+    if (action === 'connect' || action === 'listen') {
+      const t = active();
+      const isPlatform = action === 'connect';
+      if (isPlatform ? t.platformUp : t.terminalListening) {
+        toast(isPlatform ? '平台已连接' : '监听已开启', true);
+        return;
+      }
+      const usopp = window.__usopp;
+      if (usopp && usopp.isWired(t.id)) {
+        // 三态即时反馈：先按点击意图乐观更新，perform 失败再回滚到点击前的值。
+        const prevPlatform = t.platformUp;
+        const prevListening = t.terminalListening;
+        const prevTerminal = t.terminalUp;
+        if (isPlatform) t.platformUp = true;
+        else { t.terminalListening = true; t.terminalUp = false; }
+        renderAll();
+        void usopp.perform(t, action).then((r) => {
+          if (!r.ok) {
+            t.platformUp = prevPlatform; t.terminalListening = prevListening; t.terminalUp = prevTerminal;
+            renderAll();
+            toast(r.message, true);
+            return;
+          }
+          renderAll();
+          toast(isPlatform ? '已连接平台 ' + t.platformIp + ':' + t.platformPort : '已开始监听，等待终端接入');
+        });
+        return;
+      }
+      const was = t.running;
+      if (isPlatform) {
+        t.platformUp = true;
+        pushSystem(t, '与平台连接', t.platformIp + ':' + t.platformPort, '连接');
+        syncRelay(t, was);
+        renderAll();
+        toast('已连接平台 ' + t.platformIp + ':' + t.platformPort);
+      } else {
+        t.terminalListening = true;
+        t.terminalUp = false;
+        pushSystem(t, '开始监听', ':' + t.localPort, '监听');
+        syncRelay(t, was);
+        renderAll();
+        toast('已开始监听，等待终端接入');
+        setTimeout(() => {
+          if (!simDataOn || !tasks.includes(t) || !t.terminalListening || t.terminalUp) return;
+          const was2 = t.running;
+          t.terminalUp = true;
+          pushSystem(t, '与终端连接', ':' + t.localPort, '连接');
+          syncRelay(t, was2);
+          renderAll();
+        }, 1200);
+      }
+    }
+    if (action === 'disconnect' || action === 'stoplisten') {
+      const t = active();
+      const isPlatform = action === 'disconnect';
+      if (!(isPlatform ? t.platformUp : t.terminalListening)) {
+        toast(isPlatform ? '平台未连接' : '未开启监听', true);
+        return;
+      }
+      const usopp = window.__usopp;
+      if (usopp && usopp.isWired(t.id)) {
+        // 三态即时反馈：先按点击意图乐观更新，perform 失败再回滚到点击前的值。
+        const prevPlatform = t.platformUp;
+        const prevListening = t.terminalListening;
+        const prevTerminal = t.terminalUp;
+        if (isPlatform) t.platformUp = false;
+        else { t.terminalListening = false; t.terminalUp = false; }
+        renderAll();
+        void usopp.perform(t, action).then((r) => {
+          if (!r.ok) {
+            t.platformUp = prevPlatform; t.terminalListening = prevListening; t.terminalUp = prevTerminal;
+            renderAll();
+            toast(r.message, true);
+            return;
+          }
+          renderAll();
+          toast(isPlatform ? '已断开平台连接' : '已停止监听', true);
+        });
+        return;
+      }
+      const was = t.running;
+      if (isPlatform) {
+        t.platformUp = false;
+        pushSystem(t, '与平台断开', t.platformIp + ':' + t.platformPort, '断开');
+      } else {
+        t.terminalListening = false;
+        t.terminalUp = false;
+        pushSystem(t, '停止监听', ':' + t.localPort, '断开');
+      }
+      syncRelay(t, was);
+      renderAll();
+      toast(isPlatform ? '已断开平台连接' : '已停止监听', true);
+    }
+  });
+  /* __USOPP_WIRED_END__ configGridClick */
+  const sendInputId = { platform: 'sendPlatform', terminal: 'sendTerminal' };
+  ['platform', 'terminal'].forEach((target) => {
+    $('#' + sendInputId[target]).addEventListener('input', (e) => {
+      active().sendContents[target] = e.target.value;
+    });
+  });
+  $('#toPlatform').addEventListener('change', (e) => { active().sendChecked.platform = e.target.checked; });
+  $('#toTerminal').addEventListener('change', (e) => { active().sendChecked.terminal = e.target.checked; });
+  $$('[data-fill]').forEach((b) => b.addEventListener('click', () => {
+    const target = b.dataset.fill;
+    const text = $('#sendText').value;
+    if (!text.trim()) { toast('请先填写报文草稿', true); return; }
+    active().sendContents[target] = text;
+    $('#' + sendInputId[target]).value = text;
+    toast('草稿已填入' + (target === 'platform' ? '平台（LR）' : '终端（RR）') + '目标，尚未发送');
+  }));
+  $$('[data-send]').forEach((b) => b.addEventListener('click', () => {
+/* __USOPP_WIRED_BEGIN__ send */
+    const target = b.dataset.send;
+    const t = active();
+    const checked = target === 'platform' ? $('#toPlatform').checked : $('#toTerminal').checked;
+    const text = $('#' + sendInputId[target]).value.trim();
+    if (!checked) { toast(target === 'platform' ? '未勾选「发送至平台」，无法发送' : '未勾选「发送至终端」，无法发送', true); return; }
+    if (!text) { toast('发送内容不能为空', true); return; }
+    const bytes = new TextEncoder().encode(text);
+    const usopp = window.__usopp;
+    if (usopp && usopp.isWired(t.id)) {
+      void usopp.perform(t, 'send', { target: target, text: text }).then((r) => {
+        if (!r.ok) { toast(r.message, true); return; }
+        t.sendContents[target] = '';
+        renderConsole(); renderOverview(); renderConfig(); renderSend(); renderHistory();
+        toast('已发送至' + (target === 'platform' ? '平台（LR）' : '终端（RR）') + ' · ' + bytes.length + ' 字节');
+        if (viewName !== 'data') $('#unreadDot').style.display = 'block';
+      });
+      return;
+    }
+    const hex = Array.from(bytes).map((n) => pad(n.toString(16).toUpperCase(), 2)).join(' ');
+    t.events.push({ t: now(), dir: target === 'platform' ? 'LR' : 'RR', hex: hex });
+    t.history.unshift({ target: target, content: text, t: now() });
+    t.sendContents[target] = '';
+    renderConsole(); renderOverview(); renderConfig(); renderSend(); renderHistory();
+    toast('已发送至' + (target === 'platform' ? '平台（LR）' : '终端（RR）') + ' · ' + bytes.length + ' 字节');
+    if (viewName !== 'data') $('#unreadDot').style.display = 'block';
+  /* __USOPP_WIRED_END__ send */
+  }));
+  $('#clearHistory').addEventListener('click', () => /* __USOPP_WIRED_BEGIN__ clearHistory */ { const t = active(); const usopp = window.__usopp; if (usopp && usopp.isWired(t.id)) { void usopp.perform(t, 'clearHistory').then((r) => { renderHistory(); renderSend(); toast(r.ok ? '发送历史已清空' : r.message, !r.ok); }); return; } t.history = []; renderHistory(); renderSend(); toast('发送历史已清空'); } ); /* __USOPP_WIRED_END__ clearHistory */
+
+  // 图标栏 ? = 使用帮助，齿轮 = 设置；右上角 = 检测更新
+
+  let checkingUpdate = false;
+  $('#quickUpdateBtn').addEventListener('click', (e) => {
+/* __USOPP_WIRED_BEGIN__ quickUpdateBtn */
+    e.stopPropagation();
+    if (checkingUpdate) return;
+    checkingUpdate = true;
+    $('#quickCheckLabel').textContent = '检测中…';
+    $('#updateResult').textContent = '正在检测更新…';
+    $('#updatePopover').classList.add('open');
+    setTimeout(() => {
+      const finish = (text) => {
+        checkingUpdate = false;
+        $('#quickCheckLabel').textContent = '检测更新';
+        $('#updateResult').textContent = '检测完成：' + text;
+        toast(text);
+      };
+      const usopp = window.__usopp;
+      if (usopp && usopp.isTauri) {
+        void usopp.checkUpdate().then(finish, (err) => finish('检测更新失败：' + String(err)));
+        return;
+      }
+      finish('已是最新版本 v0.1.0');
+    }, 800);
+  });
+  /* __USOPP_WIRED_END__ quickUpdateBtn */
+  $('#updatePopover').addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', () => $('#updatePopover').classList.remove('open'));
+  $('#railNotes').addEventListener('click', () => $('#helpModal').classList.add('open'));
+  $('#railSettings').addEventListener('click', () => { renderSettings(); $('#settingsModal').classList.add('open'); });
+  $('#closeNotes').addEventListener('click', () => $('#notesModal').classList.remove('open'));
+  $('#closeHelp').addEventListener('click', () => $('#helpModal').classList.remove('open'));
+  $('#closeSettings').addEventListener('click', () => $('#settingsModal').classList.remove('open'));
+  // 重命名：任务树铅笔 / 双击任务名 / 概览标题铅笔 / 配置页按钮，四处入口
+  $('#renameFromOverview').addEventListener('click', () => openRename(activeId));
+  $('#deleteFromOverview').addEventListener('click', () => openDelete(activeId));
+  $('#renameFromConfig').addEventListener('click', () => openRename(activeId));
+  $('#closeRename').addEventListener('click', () => $('#renameModal').classList.remove('open'));
+  $('#cancelRename').addEventListener('click', () => $('#renameModal').classList.remove('open'));
+  $('#confirmRename').addEventListener('click', confirmRename);
+  $('#renameInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') confirmRename(); });
+  $('#closeDelete').addEventListener('click', () => $('#deleteModal').classList.remove('open'));
+  $('#cancelDelete').addEventListener('click', () => $('#deleteModal').classList.remove('open'));
+  $('#confirmDelete').addEventListener('click', confirmDelete);
+  ['notesModal', 'helpModal', 'settingsModal', 'renameModal', 'deleteModal'].forEach((id) => {
+    $('#' + id).addEventListener('click', (e) => { if (e.target.id === id) $('#' + id).classList.remove('open'); });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      ['notesModal', 'helpModal', 'settingsModal', 'renameModal', 'deleteModal'].forEach((id) => $('#' + id).classList.remove('open'));
+      $('#updatePopover').classList.remove('open');
+    }
+  });
+
+  // 设置控件：改动即时生效于本原型会话，并给出明确反馈
+  $$('#settingsModal [data-setting]').forEach((input) => input.addEventListener('change', () => {
+/* __USOPP_WIRED_BEGIN__ settingsChange */
+    const key = input.dataset.setting;
+    const value = input.type === 'checkbox' ? input.checked
+      : input.type === 'number' ? (Number(input.value) || 0)
+      : input.value;
+    appSettings[key] = value;
+    const usopp = window.__usopp;
+    if (usopp) {
+      if (key === 'defaultHex') usopp.settings.hexDisplayDefault = !!value;
+      if (key === 'defaultForward') usopp.settings.forwardDefault = !!value;
+      if (key === 'autoScroll') usopp.settings.autoScroll = !!value;
+      if (key === 'autoUpdate') usopp.settings.autoCheckUpdate = !!value;
+      if (key === 'showSystemEvents') usopp.appState.showSystemEvents = !!value;
+      if (key === 'channel' && usopp.isTauri) localStorage.setItem('usopp.update-channel', String(value));
+      if (['defaultHex', 'defaultForward', 'autoScroll', 'autoUpdate'].includes(key)) void usopp.appState.savePersistedConfig();
+    }
+    if (key === 'fontSize') $('#fontSizeLabel').textContent = ['小', '默认', '大'][Number(value)] || '默认';
+    if (key === 'defaultHex') {
+      tasks.forEach((t) => { t.hex = !!value; });
+      $('#hexToggle').checked = !!value;
+      renderConsole(); renderConfig();
+    }
+    if (key === 'autoScroll') { $('#autoScroll').checked = !!value; renderConsole(); }
+    if (key === 'showSystemEvents') renderConsole();
+    if (key === 'detailedStatus') renderStatusbar();
+    if (key === 'expandGroups') {
+      collapsedGroups.clear();
+      if (!value) { collapsedGroups.add('running'); collapsedGroups.add('stopped'); }
+      renderTree();
+    }
+    const label = input.dataset.label || '设置';
+    const message = input.type === 'checkbox'
+      ? label + (value ? ' 已开启' : ' 已关闭')
+      : key === 'language' ? '界面语言已设为 ' + input.options[input.selectedIndex].textContent + '（原型界面保持中文演示）'
+      : label + ' 已更新';
+    toast(message);
+  }));
+  /* __USOPP_WIRED_END__ settingsChange */
+
+  // 左侧分类导航与搜索：点击切换右侧分组卡片
+  $$('.settings-side .nav-item').forEach((btn) => btn.addEventListener('click', () => {
+    const section = btn.dataset.section;
+    $$('.settings-side .nav-item').forEach((b) => b.classList.toggle('active', b === btn));
+    $$('.settings-pane').forEach((p) => p.classList.toggle('active', p.dataset.pane === section));
+    $('#settingsSection').textContent = btn.textContent.trim();
+    $('.settings-main').scrollTop = 0;
+  }));
+  $('#settingsSearch').addEventListener('input', (e) => {
+    const kw = e.target.value.trim().toLowerCase();
+    let visible = 0;
+    $$('.settings-side .nav-item').forEach((btn) => {
+      const haystack = (btn.textContent + ' ' + (btn.dataset.keywords || '')).toLowerCase();
+      const match = !kw || haystack.includes(kw);
+      btn.style.display = match ? '' : 'none';
+      if (match) visible++;
+    });
+    $('#settingsEmpty').style.display = visible ? 'none' : 'block';
+  });
+  $$('[data-check-update]').forEach((b) => b.addEventListener('click', () => /* __USOPP_WIRED_BEGIN__ checkUpdateButtons */ { const usopp = window.__usopp; if (usopp && usopp.isTauri) { void usopp.checkUpdate().then((text) => toast(text), () => toast('检测更新失败', true)); return; } toast('已是最新版本 v0.1.0'); } )); /* __USOPP_WIRED_END__ checkUpdateButtons */
+  $('#openHelpFromSettings').addEventListener('click', () => {
+    $('#settingsModal').classList.remove('open');
+    $('#helpModal').classList.add('open');
+  });
+  $('#exportConfig').addEventListener('click', () => /* __USOPP_WIRED_BEGIN__ exportConfig */ { const t = active(); const usopp = window.__usopp; if (usopp && usopp.isWired(t.id)) { void usopp.perform(t, 'exportConfig').then((r) => toast(r.ok ? '任务参数已导出到 usopp-config.txt' : r.message, !r.ok)); return; } toast('任务参数已导出到 usopp-config.txt'); } ); /* __USOPP_WIRED_END__ exportConfig */
+  $('#clearHistoryAll').addEventListener('click', () => {
+/* __USOPP_WIRED_BEGIN__ clearHistoryAll */
+    const usopp = window.__usopp;
+    if (usopp && usopp.isWired(active().id)) {
+      void usopp.perform(active(), 'clearHistoryAll').then((r) => {
+        tasks.forEach((t) => { if (usopp.isWired(t.id)) usopp.syncTask(t); });
+        renderHistory(); renderSend(); toast(r.ok ? '所有任务的发送历史已清空' : r.message, !r.ok);
+      });
+      return;
+    }
+    tasks.forEach((t) => { t.history = []; });
+    renderHistory(); renderSend(); toast('所有任务的发送历史已清空');
+  });
+  /* __USOPP_WIRED_END__ clearHistoryAll */
+  $('#clearAllLogs').addEventListener('click', () => {
+/* __USOPP_WIRED_BEGIN__ clearAllLogs */
+    const usopp = window.__usopp;
+    if (usopp && usopp.isWired(active().id)) {
+      void usopp.perform(active(), 'clearAllLogs').then((r) => {
+        tasks.forEach((t) => { if (usopp.isWired(t.id)) usopp.syncTask(t); });
+        renderConsole(); renderOverview(); renderConfig(); toast(r.ok ? '所有任务的数据区已清空，连接不受影响' : r.message, !r.ok);
+      });
+      return;
+    }
+    tasks.forEach((t) => { t.events = []; });
+    renderConsole(); renderOverview(); renderConfig(); toast('所有任务的数据区已清空，连接不受影响');
+  });
+  /* __USOPP_WIRED_END__ clearAllLogs */
+  $('#resetSettings').addEventListener('click', () => {
+    Object.assign(appSettings, defaultAppSettings);
+    renderSettings();
+    tasks.forEach((t) => { t.hex = appSettings.defaultHex; });
+    $('#hexToggle').checked = appSettings.defaultHex;
+    $('#autoScroll').checked = appSettings.autoScroll;
+    collapsedGroups.clear(); renderTree();
+    renderConsole(); renderConfig(); renderStatusbar();
+    toast('设置已恢复默认值');
+  });
+
+  // 右上角模拟数据开关：生产构建隐藏且始终不开启
+  if (IS_PROD) $('#simToggle').style.display = 'none';
+  $('#simToggle').addEventListener('click', () => {
+    simDataOn = !simDataOn;
+    $('#simToggle').classList.toggle('on', simDataOn);
+    $('#simToggle').setAttribute('aria-pressed', String(simDataOn));
+    tasks.filter((t) => t.isDemo).forEach((t) => applyDemo(t, simDataOn));
+    if (!simDataOn) $('#unreadDot').style.display = 'none';
+    renderAll();
+    toast(simDataOn ? '模拟数据已开启' : '模拟数据已关闭', !simDataOn);
+  });
+
+  // 模拟实时数据流：仅在开启「模拟数据」且任务运行时产生报文与图表点
+  setInterval(() => {
+/* __USOPP_WIRED_BEGIN__ randomStream */
+    if (!simDataOn) return;
+    const usopp = window.__usopp;
+    const changed = tasks.filter((t) => t.running && !(usopp && usopp.isWired(t.id)));
+    changed.forEach((t) => {
+      if (Math.random() < .72) {
+        t.events.push({ t: now(), dir: Math.random() < .66 ? 'RR' : 'LR', hex: sampleForProtocol(t.protocol, Math.floor(Math.random() * 12)) });
+        if (t.id === activeId && viewName !== 'data') $('#unreadDot').style.display = 'block';
+      }
+      const c = t.charts;
+      const push = (arr, v, min, max) => { arr.push(Math.min(max, Math.max(min, v))); if (arr.length > 14) arr.shift(); };
+      push(c.rr, c.rr[c.rr.length - 1] + rnd(-1.6, 1.6), 0, 8);
+      push(c.lr, c.lr[c.lr.length - 1] + rnd(-1, 1), 0, 8);
+      push(c.conn, 2 + rnd(-.1, .1), 0, 2);
+      push(c.mem, c.mem[c.mem.length - 1] + rnd(-.08, .08), 1.5, 3.2);
+      push(c.inb, c.inb[c.inb.length - 1] + rnd(-.3, .3), 0, 2);
+      push(c.outb, c.outb[c.outb.length - 1] + rnd(-.2, .2), 0, 2);
+    });
+    if (!changed.length) return;
+    if (viewName === 'data') renderConsole();
+    if (viewName === 'overview' && subView === 'activity') renderCharts();
+    if (viewName === 'overview') {
+      const t = active();
+      if (t.running) renderOverview();
+    }
+    renderStatusbar();
+  /* __USOPP_WIRED_END__ randomStream */
+  }, 1600);
+
+  setInterval(() => { $('#barClock').textContent = fmtTime(now()).slice(11); }, 1000);
+
+  renderAll();
+  const VIEWS = ['overview', 'data', 'config', 'send', 'history'];
+  let initialHash = '';
+  try { initialHash = location.hash.slice(1); } catch (_) { /* 沙箱中读取受限时使用默认视图 */ }
+  setView(VIEWS.includes(initialHash) ? initialHash : 'overview', true);
+  syncSidebarToggle();
+  window.addEventListener('hashchange', () => {
+    try {
+      const v = location.hash.slice(1);
+      if (VIEWS.includes(v) && v !== viewName) setView(v, true);
+    } catch (_) { /* 忽略沙箱限制 */ }
+  });
+})();
+</script>
+<script type="module" src="/src/prototypeBridge.ts"></script>
+</body>
 </html>
