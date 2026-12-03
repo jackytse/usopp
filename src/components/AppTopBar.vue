@@ -4,7 +4,7 @@ import type { Window as TauriWindow } from "@tauri-apps/api/window";
 import { useToast } from "@nuxt/ui/composables";
 import { useAppState } from "@/stores/appState";
 import { useUpdater } from "@/composables/useUpdater";
-import { isDesktopRuntime, isMacOS } from "@/utils/platform";
+import { isDesktopRuntime, isMacOS, isWindows } from "@/utils/platform";
 import pkg from "../../package.json";
 
 const appState = useAppState();
@@ -23,7 +23,8 @@ const versionLabel = (): string => `v${currentVersion.value || pkg.version}`;
 const desktop = isDesktopRuntime();
 /** macOS 原生红黄绿按钮由系统绘制，左侧留出其占位区，不画假按钮。 */
 const macInset = desktop && isMacOS();
-const showWindowControls = desktop && !isMacOS();
+/** 仅 Windows 绘制应用内窗口按钮；macOS 用原生按钮，其他平台不显示。 */
+const showWindowControls = desktop && isWindows();
 const maximized = ref(false);
 
 let appWindow: TauriWindow | null = null;

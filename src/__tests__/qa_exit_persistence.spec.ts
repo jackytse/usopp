@@ -368,7 +368,10 @@ interface BridgeLike {
   isTauri: boolean;
   isWired(id: string): boolean;
   wiredTaskIds: Set<string>;
-  appState: { savePersistedConfig: () => Promise<boolean> };
+  appState: {
+    savePersistedConfig: () => Promise<boolean>;
+    exportTaskConfigFile: (tabId: string) => Promise<{ path: string | null; cancelled: boolean }>;
+  };
   perform(
     task: unknown,
     action: string,
@@ -876,17 +879,34 @@ describe("用户任务本地持久化与恢复", () => {
     expect(setItem).toHaveBeenCalledTimes(1); // 空快照仍写一次，但不含 demo
   });
 
-  it("保存参数仍走 appState.savePersistedConfig()，localStorage 不写 PersistedConfig", async () => {
+  it("保存参数走 appState.exportTaskConfigFile()，localStorage 不写 PersistedConfig", async () => {
     const h = makeHarness();
     const bridge = await loadBridge(h, false);
+    const exportSpy = vi.spyOn(bridge.appState, "exportTaskConfigFile");
     const saveSpy = vi.spyOn(bridge.appState, "savePersistedConfig");
     const before = h.storage.data.size;
 
     await bridge.perform(makeTaskLike("a-1"), "saveParams");
-    // 无真实 Tauri IPC 时 savePersistedConfig() 返回 false，但接线必须命中；
-    // 关键断言是：走文件保存链路，且不往 localStorage 写 PersistedConfig。
-    expect(saveSpy).toHaveBeenCalledTimes(1);
+    // 保存参数改为 JSON 文件导出：接线必须命中新方法，且不得再走 savePersistedConfig；
+    // 关键断言是：不往 localStorage 写 PersistedConfig。
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+    expect(exportSpy).toHaveBeenCalledWith("a-1");
+    expect(saveSpy).not.toHaveBeenCalled();
     expect(h.storage.data.size).toBe(before);
+  });
+
+  it("保存参数：取消导出时 perform 返回 ok=true 且提示「已取消保存」", async () => {
+    const h = makeHarness();
+    const bridge = await loadBridge(h, false);
+    const exportSpy = vi
+      .spyOn(bridge.appState, "exportTaskConfigFile")
+      .mockResolvedValue({ path: null, cancelled: true });
+
+    const result = await bridge.perform(makeTaskLike("a-cancel"), "saveParams");
+
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ ok: true, message: "已取消保存" });
+    expect(result.message).toContain("已取消保存");
   });
 
   it("rename 从 { name } payload 取名称，不把对象字符串化为 [object Object]", async () => {

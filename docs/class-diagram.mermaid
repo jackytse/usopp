@@ -1,271 +1,254 @@
+%% USOPP 增量设计类图：运行时快照记录/恢复 + 既有事件模型
+%% 架构师：高见远（software-architect）
+%% 对应 docs/system_design.md 第 3 节。
+
 classDiagram
     direction LR
 
-    %% ============ 枚举 ============
-    class RelayMode {
-        <<enumeration>>
-        TCP
-        UDP
+    %% ============ 常量 ============
+    class RuntimeConstants {
+        <<constants: relay/recorder.rs>>
+        +usize MAX_DATA_PER_INSTANCE = 500
+        +usize MAX_SYSTEM_EVENTS_PER_INSTANCE = 200
+        +usize MAX_BUCKETS = 30
+        +u64 FLUSH_INTERVAL_MS = 1000
+        +u64 RECORD_TICK_MS = 32
+        +usize MAX_RUNTIME_FILE_BYTES = 16MiB
+        +u32 SNAPSHOT_VERSION = 1
+        +str RUNTIME_FILE = "usopp-runtime.txt"
     }
 
-    class ConnState {
-        <<enumeration>>
-        IDLE
-        CONNECTING
-        CONNECTED
-        LISTENING
-        RUNNING
-        ERROR
-        TIMEOUT
+    %% ============ Rust 快照数据模型（serde snake_case）============
+    class RuntimeSnapshot {
+        +u32 version
+        +HashMapString_InstanceRuntimeSnapshot instances
+        +default() RuntimeSnapshot
+        +from_json(json: str) RuntimeSnapshot$
+        +to_json(self) Result~String~
     }
 
-    class Direction {
-        <<enumeration>>
-        RR
-        LR
+    class InstanceRuntimeSnapshot {
+        +Vec~RecordedDataEvent~ data_events
+        +Vec~RecordedSystemEvent~ system_events
+        +Option~InstanceStatus~ last_status
+        +Option~i64~ started_at_ms
+        +i64 accumulated_ms
+        +Vec~RecordedBucket~ chart_buckets
+        +i64 last_connection_sample_ms
     }
 
-    class ErrorCode {
-        <<enumeration>>
-        PORT_IN_USE
-        CONNECT_FAILED
-        NOT_CONNECTED
-        NO_TERMINAL
-        INVALID_PARAM
-        ALREADY_RUNNING
-        RECV_LIMIT_EXCEEDED
-        IO_ERROR
+    class RecordedDataEvent {
+        +Direction direction
+        +i64 timestamp_ms
+        +String payload_hex
     }
 
-    %% ============ 配置数据模型 ============
-    class TcpConfig {
-        +platformIp: String
-        +platformUrl: String
-        +platformPort: u16
-        +localListenPort: u16
-        +forwardEnabled: bool
-        +hexDisplay: bool
-        +timeoutSeconds: u32
+    class RecordedSystemEvent {
+        +String instance_id
+        +i64 timestamp_ms
+        +String kind
+        +String label
+        +String address
+        +String result
+        +String tone
     }
 
-    class UdpConfig {
-        +platformIp: String
-        +platformUrl: String
-        +platformPort: u16
-        +localPort: u16
-        +terminalIp: String
-        +terminalPort: u16
-        +recvCharLimit: u32
-        +forwardEnabled: bool
-        +hexDisplay: bool
-        +timeoutSeconds: u32
+    class RecordedBucket {
+        +i64 bucket_start_ms
+        +u32 rr
+        +u32 lr
+        +u64 rr_bytes
+        +u64 lr_bytes
+        +u8 connections
+        +bool has_connection_sample
     }
 
-    class PersistedConfig {
-        +version: u32
-        +tabs: TabMeta[]
-        +activeTabId: String
-        +global: GlobalSettings
-        +sendHistory: SendHistoryEntry[]
-        +toJson() String
-        +fromJson(json: String) PersistedConfig
+    class AddressBookEntry {
+        +String platform_addr
+        +String terminal_addr
     }
 
-    class GlobalSettings {
-        +hexDisplayDefault: bool
-        +forwardDefault: bool
-        +timeoutSeconds: u32
-        +autoScroll: bool
-        +sendAreaVisible: bool
-    }
-
-    class TabMeta {
-        +tabId: String
-        +title: String
-        +mode: RelayMode
-        +tcpConfig: TcpConfig
-        +udpConfig: UdpConfig
-        +createdAt: i64
-    }
-
-    class SendHistoryEntry {
-        +instanceId: String
-        +target: String
-        +content: String
-        +timestampMs: i64
-    }
-
-    %% ============ 事件与状态模型 ============
+    %% ============ 既有事件模型（不改）============
     class RelayDataEvent {
-        +instanceId: String
-        +direction: Direction
-        +timestampMs: i64
-        +payload: Vec~u8~
-        +textPreview: String
+        <<existing: models/events.rs>>
+        +String instance_id
+        +Direction direction
+        +i64 timestamp_ms
+        +Vec~u8~ payload
+        +String text_preview
     }
 
     class InstanceStatus {
-        +instanceId: String
-        +state: ConnState
-        +platformConnected: bool
-        +terminalConnected: bool
-        +message: String
-    }
-
-    class TimeoutEvent {
-        +instanceId: String
-        +target: String
-        +state: ConnState
-        +message: String
+        <<existing: models/events.rs>>
+        +String instance_id
+        +ConnState state
+        +bool platform_connected
+        +bool terminal_connected
+        +bool terminal_listening
+        +String message
     }
 
     class RelayError {
-        +code: ErrorCode
-        +message: String
-        +instanceId: String
+        <<existing: error.rs>>
+        +i32 code
+        +String message
+        +String instance_id
     }
 
-    %% ============ 后端服务类 ============
-    class ConfigStore {
-        -path: PathBuf
-        +configPath() PathBuf
-        +load() Result~PersistedConfig~
-        +save(cfg: PersistedConfig) Result~void~
+    %% ============ Recorder + Store ============
+    class RuntimeRecorder {
+        -Mutex~RecorderState~ state
+        -RuntimeSnapshotStore store
+        -AtomicBool dirty
+        -AtomicU64 last_flush_ms
+        +new(path: PathBuf) RuntimeRecorder
+        +disabled() RuntimeRecorder
+        +update_address_book(cfg: PersistedConfig) void
+        +record_data(event: RelayDataEvent) void
+        +record_status(status: InstanceStatus) void
+        +record_error(error: RelayError) void
+        +tick_flush() void
+        -flush_now() void
+        -snapshot() RuntimeSnapshot
+        -load_snapshot() RuntimeSnapshot
+        -bounded_json(snapshot: RuntimeSnapshot) String
+    }
+
+    class RecorderState {
+        -HashMapString_InstanceRuntimeState instances
+        -HashMapString_AddressBookEntry address_book
+    }
+
+    class InstanceRuntimeState {
+        -VecDeque~RecordedDataEvent~ data_events
+        -VecDeque~RecordedSystemEvent~ system_events
+        -Option~InstanceStatus~ last_status
+        -Option~i64~ started_at_ms
+        -i64 accumulated_ms
+        -VecDeque~ConnectionSample~ connection_samples
+        -HashSetString seen_status_keys
+        -OptionTuple last_error_dedupe
+    }
+
+    class RuntimeSnapshotStore {
+        -PathBuf path
+        +new(base_dir: PathBuf) RuntimeSnapshotStore
+        +with_path(path: PathBuf) RuntimeSnapshotStore
+        +load() RuntimeSnapshot
+        +save(snapshot: RuntimeSnapshot) Result_VoidRelayError
+    }
+
+    class AtomicFileWriter {
+        <<module: store.rs>>
+        +atomic_write_text(path: Path, content: str) Result_VoidRelayError$
+    }
+
+    %% ============ EventSink / Manager / Commands ============
+    class EventSink {
+        <<modified: relay/mod.rs>>
+        -Option~AppHandle~ app
+        -ArcMutexVec_RelayDataEvent pending
+        +OptionArc_RuntimeRecorder recorder
+        +new(app: AppHandle) EventSink$
+        +null() EventSink$
+        +emit_data(event: RelayDataEvent) void
+        +flush_data() void
+        -emit_batch(batch: Vec~RelayDataEvent~) void
+        +emit_status(status: InstanceStatus) void
+        +emit_error(error: RelayErrorEvent) void
+        +tick_recorder_flush() void
+        +update_address_book(cfg: PersistedConfig) void
     }
 
     class RelayManager {
-        -instances: HashMap~String, RelayInstance~
-        -config: PersistedConfig
-        -eventSink: EventSink
-        -store: ConfigStore
-        +createInstance(tab: TabMeta) Result~String~
-        +disposeInstance(instanceId: String) Result~void~
-        +getInstance(instanceId: String) Option~RelayInstance~
-        +startTcp(instanceId: String, cfg: TcpConfig) Result~void~
-        +stopTcp(instanceId: String) Result~void~
-        +startUdp(instanceId: String, cfg: UdpConfig) Result~void~
-        +stopUdp(instanceId: String) Result~void~
-        +sendToPlatform(instanceId: String, bytes: Vec~u8~) Result~void~
-        +sendToTerminal(instanceId: String, bytes: Vec~u8~) Result~void~
-        +setForward(instanceId: String, enabled: bool) Result~void~
-        +shutdownAll() Result~void~
-        +loadConfig() Result~PersistedConfig~
-        +saveConfig(cfg: PersistedConfig) Result~void~
+        <<modified: relay/manager.rs>>
+        -EventSink sink
+        +new(store: ConfigStore, sink: EventSink) RelayManager
+        +load_config() PersistedConfig
+        +save_config(cfg: PersistedConfig) Result
+        +list_instances() Vec~InstanceStatus~
     }
 
-    class RelayInstance {
-        +instanceId: String
-        +mode: RelayMode
-        +status: InstanceStatus
-        -tcpRelay: Option~TcpRelay~
-        -udpRelay: Option~UdpRelay~
-        -forwardTask: Option~ForwardTask~
-        -forwardFlag: Arc~AtomicBool~
-        +start(cfg) Result~void~
-        +stop() Result~void~
-        +status() InstanceStatus
-        +evaluateConnectionState() void
-        +sendToPlatform(bytes: Vec~u8~) Result~void~
-        +sendToTerminal(bytes: Vec~u8~) Result~void~
+    class Commands {
+        <<module: commands.rs>>
+        +get_runtime_snapshot(app: AppHandle) ApiResponse~RuntimeSnapshot~$
     }
 
-    class TcpRelay {
-        -platformStream: Option~TcpStream~
-        -listener: Option~TcpListener~
-        -terminalStream: Option~TcpStream~
-        -cfg: TcpConfig
-        +connectPlatform(cfg: TcpConfig) Result~void~
-        +listenTerminal(port: u16) Result~void~
-        +disconnectPlatform() Result~void~
-        +stopListen() Result~void~
-        +isReady() bool
-        +takeIoHandles() (ReadHalf, WriteHalf)
+    class ApiResponse {
+        <<existing: error.rs · generic T>>
+        +i32 code
+        +OptionT data
+        +String message
     }
 
-    class UdpRelay {
-        -platformSocket: Option~UdpSocket~
-        -localSocket: Option~UdpSocket~
-        -terminalAddr: SocketAddr
-        -cfg: UdpConfig
-        +start(cfg: UdpConfig) Result~void~
-        +stop() Result~void~
-        +sendToPlatform(bytes: Vec~u8~) Result~void~
-        +sendToTerminal(bytes: Vec~u8~, peer: SocketAddr) Result~void~
+    %% ============ 前端 ============
+    class RuntimeSnapshotPayload {
+        <<TS: types/runtime.ts>>
+        +number version
+        +RecordString_InstanceRuntimePayload instances
     }
 
-    class ForwardTask {
-        -forwardFlag: Arc~AtomicBool~
-        -recvLimit: u32
-        -abortHandle: JoinHandle
-        +spawnBidirectional(a, b) ForwardTask
-        +applyForwardFlag(enabled: bool) void
-        +checkRecvLimit(len: u32) void
-        +abort() void
+    class InstanceRuntimePayload {
+        <<TS: types/runtime.ts>>
+        +RuntimeDataEventPayload[] data_events
+        +RuntimeSystemEventPayload[] system_events
+        +InstanceStatusPayload last_status
+        +number started_at_ms
+        +number accumulated_ms
+        +RuntimeBucketPayload[] chart_buckets
+        +number last_connection_sample_ms
     }
 
-    class EventSink {
-        <<interface>>
-        +emitData(evt: RelayDataEvent) void
-        +emitStatus(st: InstanceStatus) void
-        +emitError(err: RelayError) void
-        +emitTimeout(evt: TimeoutEvent) void
-    }
-
-    class TauriEventSink {
-        -appHandle: AppHandle
-        +emitData(evt: RelayDataEvent) void
-        +emitStatus(st: InstanceStatus) void
-        +emitError(err: RelayError) void
-        +emitTimeout(evt: TimeoutEvent) void
-    }
-
-    %% ============ 前端状态类（Pinia） ============
     class AppState {
-        +tabs: TabMeta[]
-        +activeTabId: String
-        +instances: Record~String, InstanceStatus~
-        +dataByTab: Map~String, RelayDataEvent[]~
-        +sendHistoryByTab: Map~String, SendHistoryEntry[]~
-        +sendAreaVisible: boolean
-        +activeInstanceId() String
-        +addTab(mode: RelayMode) String
-        +removeTab(tabId: String) void
-        +switchTab(tabId: String) void
-        +appendData(evt: RelayDataEvent) void
-        +appendSendHistory(entry: SendHistoryEntry) void
-        +clearData(tabId: String) void
-        +updateStatus(st: InstanceStatus) void
+        <<modified: stores/appState.ts>>
+        +applyRuntimeSnapshot(payload: RuntimeSnapshotPayload) void
+        +appendData(event: RelayDataEvent) void
+        +appendSystemEvent(event: SystemEvent) void
+        +applyStatusForMetrics(tabId, status) void
+    }
+
+    class PrototypeBridge {
+        <<modified: prototypeBridge.ts>>
+        -restoreRuntimeSnapshot() Promise~void~
+        -restoreWiredTaskIds() void
+        -refreshActivePrototypeStatuses(force: bool) Promise~void~
+    }
+
+    class hexToBytes {
+        <<utils: utils/format.ts>>
+        +hexToBytes(hex: string) number[]$
     }
 
     %% ============ 关系 ============
-    RelayManager "1" *-- "0..*" RelayInstance : 管理
-    RelayManager "1" *-- "1" PersistedConfig : 持有配置
-    RelayManager "1" o-- "1" ConfigStore : 使用(本机 txt)
-    RelayManager ..> EventSink : 依赖(推送)
-    RelayManager ..> TabMeta : 使用
-    TauriEventSink ..|> EventSink : 实现
-
-    RelayInstance "1" *-- "0..1" TcpRelay : TCP 模式
-    RelayInstance "1" *-- "0..1" UdpRelay : UDP 模式
-    RelayInstance "1" *-- "0..*" ForwardTask : 转发任务
-    RelayInstance "1" *-- "1" InstanceStatus : 状态
-    RelayInstance "1" o-- "1" Arc~AtomicBool~ : 转发开关
-
-    TcpRelay ..> TcpConfig : 配置
-    UdpRelay ..> UdpConfig : 配置
-    ForwardTask ..> EventSink : 推送数据
-
-    ConfigStore "1" *-- "1" PersistedConfig : 读写 usopp-config.txt
-    PersistedConfig "1" *-- "0..*" TabMeta : 包含
-    PersistedConfig "1" *-- "1" GlobalSettings : 包含
-    PersistedConfig "1" *-- "0..*" SendHistoryEntry : 包含(上限 200)
-    TabMeta "1" *-- "1" TcpConfig : 持有
-    TabMeta "1" *-- "1" UdpConfig : 持有
-
-    RelayDataEvent ..> Direction : 方向
-    InstanceStatus ..> ConnState : 状态
-    TimeoutEvent ..> ConnState : 连接态
-    RelayError ..> ErrorCode : 错误码
-    AppState "1" o-- "0..*" TabMeta : 前端镜像
-    AppState "1" o-- "0..*" RelayDataEvent : 前端缓存
-    AppState "1" o-- "0..*" SendHistoryEntry : 发送历史
+    RuntimeConstants ..> RuntimeRecorder : 上限/节流/版本
+    RuntimeSnapshot "1" *-- "0..*" InstanceRuntimeSnapshot : instances
+    InstanceRuntimeSnapshot "1" *-- "0..500" RecordedDataEvent
+    InstanceRuntimeSnapshot "1" *-- "0..200" RecordedSystemEvent
+    InstanceRuntimeSnapshot "1" *-- "0..30" RecordedBucket
+    InstanceRuntimeSnapshot "1" o-- "0..1" InstanceStatus : last_status
+    RecorderState "1" *-- "0..*" InstanceRuntimeState
+    RecorderState "1" o-- "0..*" AddressBookEntry
+    RuntimeRecorder --> RecorderState : 内存环形缓冲
+    RuntimeRecorder --> RuntimeSnapshotStore : 1s 节流 / 关键状态立即刷
+    RuntimeRecorder ..> RuntimeSnapshot : 产出
+    RuntimeSnapshotStore ..> AtomicFileWriter : 复用 tmp+rename
+    RuntimeRecorder ..> RelayDataEvent : record_data
+    RuntimeRecorder ..> InstanceStatus : record_status
+    RuntimeRecorder ..> RelayError : record_error
+    RuntimeRecorder ..> AddressBookEntry : 派生 address
+    EventSink "1" o-- "0..1" RuntimeRecorder : new(app) 注入 / null() 为空
+    EventSink ..> RelayDataEvent : 批量 emit + 记录
+    EventSink ..> InstanceStatus : emit_status + 记录
+    EventSink ..> RelayError : emit_error + 记录
+    EventSink ..> AtomicFileWriter : 32ms flusher 复用(不新增 ticker)
+    RelayManager --> EventSink : send_* 经 sink 发数据
+    RelayManager ..> AddressBookEntry : new/save_config 更新地址簿
+    Commands --> RuntimeRecorder : app.state 取 recorder
+    Commands --> RuntimeSnapshot : 返回 ApiResponse~RuntimeSnapshot~
+    ApiResponse <.. Commands
+    RuntimeSnapshotPayload ..> RuntimeSnapshot : IPC snake_case 对齐
+    RuntimeSnapshotPayload "1" *-- "0..*" InstanceRuntimePayload
+    AppState ..> RuntimeSnapshotPayload : applyRuntimeSnapshot 替换语义
+    PrototypeBridge --> AppState : 实例 settle 后写入快照
+    PrototypeBridge ..> Commands : get_runtime_snapshot → list_instances(true)
+    AppState ..> hexToBytes : payload_hex → number[]

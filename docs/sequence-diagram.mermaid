@@ -1,146 +1,98 @@
+%% USOPP 增量设计时序图：运行时数据记录 + 1s 落盘 / 前端刷新恢复顺序
+%% 架构师：高见远（software-architect）
+%% 对应 docs/system_design.md 第 4 节。Mermaid 只允许一个图类型，故用 Note 分段。
+
 sequenceDiagram
     autonumber
-    actor U as 用户
-    participant UI as 前端界面(App/TabBar/DataViewer)
-    participant PS as Pinia Store(AppState)
-    participant API as Tauri API(invoke/listen)
-    participant CMD as Tauri Commands(Rust)
-    participant SI as single-instance 插件
-    participant MGR as RelayManager
-    participant ST as Store(usopp-config.txt)
-    participant TR as TcpRelay / ForwardTask
-    participant UR as UdpRelay
 
-    Note over U,UR: ===== 场景一：应用启动 → 单实例校验(单窗口/不限进程) → 恢复配置 → 创建标签 =====
-    U->>UI: 双击启动应用（第二个应用实例）
-    UI->>API: 启动 Tauri App
-    API->>SI: single_instance::init 注册
-    SI-->>API: 检测到已有应用 → 聚焦已有窗口，不新开应用(单窗口)
-    Note right of SI: 首个应用继续(Tauri 默认多进程模型不限进程数)
-    API->>CMD: load_config()
-    CMD->>MGR: loadConfig()
-    MGR->>ST: 读取 usopp-config.txt(JSON 内容)
-    ST-->>MGR: PersistedConfig(tabs, activeTabId, global, sendHistory)
-    MGR-->>CMD: PersistedConfig
-    CMD-->>API: {code:0, data:config}
-    API-->>PS: hydrate(tabs, activeTabId, global, sendHistory)
-    PS->>UI: 渲染标签栏与配置区
-    alt 无历史配置
-        U->>UI: 点击「新建标签」
-        UI->>PS: addTab(TCP)
-        PS->>API: invoke create_instance(tabId, mode)
-        API->>CMD: create_instance
-        CMD->>MGR: createInstance(tabMeta)
-        MGR-->>CMD: instanceId
-        CMD-->>PS: {code:0, data:instanceId}
+    %% 参与者集中声明，避免 rect 块内声明导致部分渲染器解析异常
+    participant F as TCP/UDP forward / Manager::send_*
+    participant S as EventSink
+    participant R as RuntimeRecorder (Arc)
+    participant T as EventSink 32ms flusher (tauri::async_runtime)
+    participant FS as usopp-runtime.txt
+    participant UI as prototypeBridge.ts (index.html 真实桌面路径)
+    participant AS as appState (Pinia)
+    participant IPC as invokeCommand
+    participant CMD as commands::get_runtime_snapshot
+    participant REC as RuntimeRecorder
+    participant LM as commands::list_instances
+
+    %% ============================================================
+    rect rgb(232, 245, 255)
+    Note over F,FS: 场景一：数据事件记录 + 32ms 批量出口 + 1s 节流落盘
+
+    Note over S,R: EventSink 是唯一事件出口；测试模式 EventSink::null() 无 recorder，全链路空操作
+
+    F->>S: emit_data(RelayDataEvent{instance_id,direction,timestamp_ms,payload,text_preview})
+    S->>R: record_data(&event)
+    R->>R: payload → 大写 hex（无分隔）；push VecDeque(cap 500，超则 pop_front)；dirty=true
+    S->>S: pending.push(event)；满 200 条立即 drain
+
+    T->>S: flush_data()（每 32ms）
+    S-->>F: app.emit(EVENT_DATA, batch) → WebView（既有链路不变）
+    T->>R: tick_flush()
+    alt dirty && now - last_flush_ms >= 1000ms
+        R->>R: snapshot() 克隆内存态 → 生成 30 桶图表 → 序列化
+        R->>R: >16MB 时按 500→250→100→50→0 逐级裁剪 data_events/system_events
+        R->>FS: atomic_write_text(path, json)（复用 store.rs 原子写）
+        FS-->>R: Ok
+        R->>R: dirty=false；last_flush_ms=now
+    else 未到 1s 或无脏数据
+        R-->>R: 跳过（零磁盘写入）
+    end
     end
 
-    Note over U,UR: ===== 场景二：启动 TCP 转发 → 连接平台 + 监听终端 → 双向转发 → 推送数据 =====
-    U->>UI: 填写平台 IP/端口、本地监听端口
-    U->>UI: 点击「启动实例」(或连接服务器 + 开始监听)
-    UI->>PS: startTcp(tabId, cfg)
-    PS->>API: invoke tcp_connect + tcp_listen
-    API->>CMD: tcp_connect / tcp_listen
-    CMD->>MGR: startTcp(instanceId, cfg)
-    par 连接平台
-        MGR->>TR: connectPlatform(cfg.platformIp, port)
-        TR-->>MGR: 平台连接成功
-    and 监听终端
-        MGR->>TR: listenTerminal(cfg.localListenPort)
-        TR-->>MGR: 监听已建立(端口占用则回 PORT_IN_USE)
+    %% ============================================================
+    rect rgb(255, 245, 230)
+    Note over F,FS: 场景二：关键状态（停止/断开/异常）立即刷
+    F->>S: emit_status(InstanceStatus) / emit_error(RelayError)
+    S-->>F: app.emit(EVENT_STATUS / EVENT_ERROR)（既有链路不变）
+    S->>R: record_status / record_error
+    R->>R: last_status 覆盖；started_at_ms / accumulated_ms 迁移<br/>label/result/tone/address 派生；system_events push(cap 200)；dirty=true
+    alt state ∈ {IDLE, ERROR} 或连接位 true→false 或 error 事件
+        R->>FS: flush_now() 立即原子写（写完清 dirty，更新 last_flush_ms）
+    else 普通状态变更
+        R-->>R: 仅置脏，交 32ms flusher 的 1s 节流统一落盘
     end
-    MGR->>TR: spawnBidirectional(平台流 ↔ 终端流)
-    MGR->>API: emit relay://status {instanceId, CONNECTED/LISTENING}
-    API-->>PS: listen relay://status → updateStatus
-    PS->>UI: 状态灯变绿 + 状态栏文字同步
-
-    loop 双向透传（收到任一链路数据）
-        TR->>TR: recv(平台/终端) → bytes
-        TR->>API: emit relay://data {instanceId, direction, ts, bytes}
-        API-->>PS: listen relay://data → appendData(按 instanceId 过滤)
-        PS->>UI: 追加渲染(节流/环形缓冲)
-        alt forwardFlag = true
-            TR->>TR: send(对端链路) 透传
-        else forwardFlag = false
-            Note right of TR: 仅本地显示，不转发（R-04 即时生效）
-        end
-    end
-    opt 连接态异常（平台/终端连接失败、断开、未连接，持续超过 set_timeout 阈值）
-        MGR->>TR: RelayInstance.evaluateConnectionState()
-        TR->>API: emit relay://timeout {instanceId, target, state, message}
-        API-->>PS: listen → 状态灯黄 + 状态栏提示(R-14)
-        Note right of PS: 不按收包间隔计时；连接恢复后由新 status 清除黄灯
+    Note over R,FS: 冷启动 RuntimeRecorder::new(path) 先 load_snapshot() 入内存；坏 JSON/缺字段/超限 → 空快照 instances={}
     end
 
-    Note over U,UR: ===== 场景三：手动发送（平台 / 终端）=====
-    U->>UI: 勾选「发送至平台」填写内容点击「发送1」
-    UI->>PS: sendToPlatform(tabId, text) → 记入 sendHistory(target=platform)
-    PS->>API: invoke send_to_platform(instanceId, bytes)
-    API->>CMD: send_to_platform
-    CMD->>MGR: sendToPlatform(instanceId, bytes)
-    alt 平台未连接或未勾选
-        MGR-->>CMD: Err(NOT_CONNECTED)
-        CMD-->>API: {code:4xxx, message:"平台未连接"}
-        API-->>PS: toast 提示，不发送
-    else 已连接
-        MGR->>TR: send(平台流, bytes)
-        TR-->>MGR: 写入完成(方向 LR)
-        MGR->>API: emit relay://data {direction: LR, ...}
-        MGR-->>CMD: Ok
-        CMD-->>API: {code:0, data:null}
+    %% ============================================================
+    rect rgb(240, 255, 240)
+    Note over UI,LM: 场景三：前端刷新恢复顺序（实例 settle → 快照 → 强制 list_instances → 一次性呈现）
+
+    UI->>UI: restoreWiredTaskIds()：readPrototypeSnapshot()
+    UI->>AS: hydrate(config)：恢复 tabs / activeTabId / 会话状态
+    loop 每个 wiredId
+        UI->>AS: createInstance(id, mode) → pendingInstanceRestores
+        AS->>IPC: create_instance {tabId, mode}
+        IPC-->>AS: 实例就绪
     end
-    Note right of UI: 「发送至终端」(发送2)= 用户填写的具体报文内容，发往 terminalIp:terminalPort；无终端回 NO_TERMINAL；方向 RR
+    Note over UI: Promise.allSettled(pendingRestores) —— 实例 settle 后
 
-    Note over U,UR: ===== 场景四：UDP 启停与转发（终端地址 = 转发目标）=====
-    U->>UI: 切到 UDP 模式，填写平台/本地端口/终端地址，点击「开启UDP」
-    UI->>PS: startUdp(tabId, cfg)
-    PS->>API: invoke udp_start(instanceId, cfg)
-    API->>CMD: udp_start
-    CMD->>MGR: startUdp(instanceId, cfg)
-    MGR->>UR: start(cfg) 绑定本地端口 + 解析 terminalIp:terminalPort 为转发目标
-    UR-->>MGR: UDP socket ready
-    MGR->>UR: spawnBidirectional(本地 socket ↔ 终端地址 terminalIp:terminalPort)
-    MGR->>API: emit relay://status {instanceId, RUNNING}
-    loop UDP 收发
-        UR->>UR: recv_from(bytes, peer)
-        UR->>API: emit relay://data {direction, ts, bytes}
-        alt forwardFlag = true 且 len ≤ recvCharLimit
-            UR->>UR: send_to(终端地址, bytes) 完整转发
-        else len > recvCharLimit
-            UR->>API: emit relay://error {code:4007, message:"报文 N 字节超过上限 M"}
-            API-->>PS: toast + 状态栏/数据区标记（不截断、不丢弃）
-        end
+    UI->>IPC: get_runtime_snapshot {}（demo / 非 Tauri 不发此请求）
+    IPC->>CMD: invoke → app.state::<Arc<RuntimeRecorder>>()
+    CMD->>REC: snapshot()（返回已含启动期文件恢复的内存态）
+    REC-->>CMD: RuntimeSnapshot{version, instances:{…}}
+    CMD-->>IPC: ApiResponse{code:0,data:snapshot,message:""}
+    IPC-->>UI: response
+
+    alt code === 0 && data 存在
+        UI->>AS: applyRuntimeSnapshot(payload)（替换语义）
+        AS->>AS: dataByTab / systemEventsByTab[(instanceId,kind,timestamp_ms,label) 去重]<br/>chartSeriesByTab（30 桶直接写入；缺失走 data_events 重放）<br/>startedAtByTab / frozenUptimeByTab / instances(last_status)
+        AS->>AS: dataRevision += 1
+    else 命令失败 / code≠0 / 空数据
+        UI-->>UI: 静默降级（console.warn），不改 appState，继续后续同步
     end
-    U->>UI: 点击「关闭UDP」
-    UI->>PS: stopUdp(tabId)
-    PS->>API: invoke udp_stop(instanceId)
-    API->>CMD: udp_stop
-    CMD->>MGR: stopUdp(instanceId)
-    MGR->>UR: abort 任务 + 释放本地端口
-    MGR->>API: emit relay://status {IDLE, "UDP关闭."}
-    API-->>PS: updateStatus → 状态栏显示「UDP关闭.」
 
-    Note over U,UR: ===== 场景五：关闭标签 / 退出 → 释放资源 =====
-    U->>UI: 关闭某标签 / 退出应用
-    UI->>PS: removeTab(tabId) / shutdown
-    PS->>API: invoke dispose_instance(instanceId) / shutdown_all
-    API->>CMD: dispose_instance / shutdown_all
-    CMD->>MGR: disposeInstance / shutdownAll
-    MGR->>TR: abort ForwardTask + 断开 socket
-    MGR->>UR: abort + 释放端口
-    MGR-->>CMD: Ok(资源已释放)
-    CMD-->>API: {code:0, data:null}
-    PS->>UI: 移除标签视图
-
-    Note over U,UR: ===== 场景六：保存参数 / 导出日志 =====
-    U->>UI: 点击「保存参数设置」
-    UI->>PS: saveConfig()
-    PS->>API: invoke save_config(PersistedConfig 快照: 标签结构+复选框状态+发送历史)
-    API->>CMD: save_config
-    CMD->>MGR: saveConfig(cfg)
-    MGR->>ST: 写 usopp-config.txt.tmp → rename 原子替换(JSON 内容)
-    ST-->>MGR: 写入成功
-    MGR-->>CMD: Ok
-    U->>UI: 点击「保存显示区」
-    UI->>API: invoke plugin:fs writeTextFile(路径, 格式化日志)
-    API-->>UI: 写入成功 toast
+    UI->>AS: refreshActivePrototypeStatuses(true)（force 跳过本地 running 门槛）
+    AS->>IPC: list_instances {}
+    IPC->>LM: command
+    LM-->>AS: InstanceStatus[]（以后端实际状态为准）
+    AS->>AS: updateStatus + applyStatusForMetrics（沿用已恢复 startedAt，不重置运行起点）
+    loop 每个 wired task
+        UI->>UI: syncTask(task)：四布尔状态回写
+    end
+    UI->>UI: window.__usoppRenderAll?.() —— 概览四卡 / 图表 / 连接详情 / 数据列表一次性呈现
+    end

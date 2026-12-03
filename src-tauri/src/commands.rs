@@ -9,7 +9,8 @@ use tauri_plugin_dialog::DialogExt;
 use crate::error::{ApiResponse, RelayError};
 use crate::models::config::{PersistedConfig, RelayMode, TabMeta, TcpConfig, UdpConfig};
 use crate::models::InstanceStatus;
-use crate::relay::RelayManager;
+use crate::relay::recorder::RuntimeSnapshot;
+use crate::relay::{RelayManager, RuntimeRecorder};
 
 fn manager(app: &AppHandle) -> Arc<RelayManager> {
     app.state::<Arc<RelayManager>>().inner().clone()
@@ -43,6 +44,14 @@ pub async fn dispose_instance(app: AppHandle, instance_id: String) -> ApiRespons
 #[tauri::command]
 pub async fn list_instances(app: AppHandle) -> ApiResponse<Vec<InstanceStatus>> {
     ApiResponse::success(manager(&app).list_instances().await)
+}
+
+/// 前端刷新后恢复运行时数据：返回记录器内存快照（启动期已加载文件）。
+/// 空快照 / 坏数据同样是成功响应，前端静默降级由调用方处理。
+#[tauri::command]
+pub async fn get_runtime_snapshot(app: AppHandle) -> ApiResponse<RuntimeSnapshot> {
+    let recorder = app.state::<Arc<RuntimeRecorder>>();
+    ApiResponse::success(recorder.snapshot())
 }
 
 #[tauri::command]
@@ -143,6 +152,41 @@ pub async fn export_log(
 
     let result = relay
         .export_log_to(&instance_id, &content, path)
+        .map(|path| path.to_string_lossy().to_string());
+    ApiResponse::from_result(result)
+}
+
+/// 保存参数：把当前中转任务序列化后的 JSON 写到用户在系统对话框中选定的位置。
+#[tauri::command]
+pub async fn export_task_config(
+    app: AppHandle,
+    tab_id: String,
+    file_name: String,
+    content: String,
+) -> ApiResponse<String> {
+    // tab_id 只用于日志上下文，默认文件名由前端按任务标题生成。
+    eprintln!("[usopp] 导出任务配置 tab_id={}", tab_id);
+    let relay = manager(&app);
+
+    // 与 export_log 一致：Tauri command 运行在 async runtime 工作线程（非 UI 主线程），可用 blocking API。
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("JSON 文件", &["json"])
+        .set_title("保存中转任务")
+        .set_file_name(&file_name)
+        .blocking_save_file();
+
+    let Some(file_path) = picked else {
+        return ApiResponse::from_error(RelayError::export_cancelled());
+    };
+    let path = match file_path.into_path() {
+        Ok(path) => path,
+        Err(err) => return ApiResponse::from_error(RelayError::io_error("config", &err.to_string())),
+    };
+
+    let result = relay
+        .write_export_file(&content, path)
         .map(|path| path.to_string_lossy().to_string());
     ApiResponse::from_result(result)
 }

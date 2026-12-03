@@ -1,0 +1,431 @@
+/**
+ * 桌面端实际入口（index.html + prototypeBridge）复用已有 1s 落盘 tick 主动刷新。
+ * 用真实 bridge 模块注册的 tick 驱动，覆盖：调用门槛、状态回写、
+ * 停止停拉、慢响应防并发、IPC 失败静默降级。
+ */
+import { afterAll, describe, expect, it, vi } from "vitest";
+
+const H = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  getCurrentWindow: vi.fn(),
+  intervals: [] as Array<{ fn: () => void; delay: number }>,
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: H.invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: H.listen }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: H.getCurrentWindow }));
+
+const originalGlobals = {
+  window: (globalThis as { window?: unknown }).window,
+  document: (globalThis as { document?: unknown }).document,
+  navigator: (globalThis as { navigator?: unknown }).navigator,
+  localStorage: (globalThis as { localStorage?: unknown }).localStorage,
+};
+
+function makeElement() {
+  return {
+    textContent: "",
+    innerHTML: "",
+    dataset: {},
+    style: {},
+    isConnected: true,
+    classList: { add: vi.fn(), remove: vi.fn(), contains: vi.fn(() => false), toggle: vi.fn() },
+    setAttribute: vi.fn(),
+    appendChild: vi.fn(),
+    append: vi.fn(),
+    prepend: vi.fn(),
+    remove: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    querySelectorAll: vi.fn(() => []),
+  };
+}
+
+function installGlobals(): void {
+  const win = {
+    __TAURI_INTERNALS__: {},
+    setInterval: vi.fn((fn: () => void, delay: number) => {
+      H.intervals.push({ fn, delay });
+      return H.intervals.length;
+    }),
+    clearInterval: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  };
+  const doc = {
+    querySelector: vi.fn(() => null),
+    querySelectorAll: vi.fn(() => []),
+    getElementById: vi.fn(() => null),
+    createElement: vi.fn(() => makeElement()),
+    createElementNS: vi.fn(() => makeElement()),
+    createTextNode: vi.fn(() => makeElement()),
+    addEventListener: vi.fn(),
+    visibilityState: "visible",
+    head: makeElement(),
+    body: makeElement(),
+    documentElement: makeElement(),
+  };
+  Object.defineProperty(globalThis, "window", { value: win, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "document", { value: doc, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "navigator", {
+    value: { userAgent: "node" },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "localStorage", {
+    value: { getItem: vi.fn(() => null), setItem: vi.fn() },
+    configurable: true,
+    writable: true,
+  });
+}
+
+function flush(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+type Bridge = (typeof import("../prototypeBridge"))["default"];
+
+interface TestTask {
+  id: string;
+  name: string;
+  running: boolean;
+  platformUp: boolean;
+  terminalListening: boolean;
+  terminalUp: boolean;
+  events: unknown[];
+  history: unknown[];
+}
+
+/** 每个用例独立模块实例 / Pinia / 时钟 / DOM 桩。 */
+async function setupBridge(): Promise<Bridge> {
+  installGlobals();
+  vi.resetModules();
+  H.invoke.mockReset();
+  H.invoke.mockRejectedValue(new Error("no real Tauri IPC"));
+  H.listen.mockReset();
+  H.listen.mockResolvedValue(() => {});
+  H.getCurrentWindow.mockReset();
+  H.getCurrentWindow.mockReturnValue({
+    onCloseRequested: vi.fn(async () => () => {}),
+    close: vi.fn().mockResolvedValue(undefined),
+    destroy: vi.fn().mockResolvedValue(undefined),
+    setFocus: vi.fn().mockResolvedValue(undefined),
+  });
+  H.intervals.length = 0;
+  const bridge = (await import("../prototypeBridge")).default;
+  // 模块导入期用 reject 保护；导入完成后改为成功响应，避免 addTab 的
+  // fire-and-forget create_instance 把 lastError 污染成非 null。
+  H.invoke.mockReset();
+  H.invoke.mockResolvedValue({ code: 0, data: null, message: "" });
+  return bridge;
+}
+
+function makeTask(id: string, overrides: Partial<TestTask> = {}): TestTask {
+  return {
+    id,
+    name: "桌面刷新任务",
+    // 默认故意与后端真实状态相反，确保回写断言靠的是真实同步而非初始值。
+    running: true,
+    platformUp: false,
+    terminalListening: false,
+    terminalUp: false,
+    events: [],
+    history: [],
+    ...overrides,
+  };
+}
+
+function mountTask(task: TestTask): { tick: () => void; renderAll: ReturnType<typeof vi.fn> } {
+  const win = globalThis.window as unknown as Record<string, unknown>;
+  win.__usoppTasks = [task];
+  const renderAll = vi.fn();
+  win.__usoppRenderAll = renderAll;
+  const sites = H.intervals.filter((site) => site.delay === 1000);
+  expect(sites).toHaveLength(1);
+  return { tick: sites[0]?.fn as () => void, renderAll };
+}
+
+function backendStatus(instanceId: string, message = "后端主动拉取") {
+  return {
+    instance_id: instanceId,
+    state: "RUNNING",
+    platform_connected: true,
+    terminal_connected: true,
+    terminal_listening: true,
+    message,
+  };
+}
+
+/** 模拟刷新：localStorage 快照恢复 wired 任务，但原型本地 running 为 false。 */
+async function setupRestoredBridge(): Promise<{
+  bridge: Bridge;
+  task: TestTask;
+  renderAll: ReturnType<typeof vi.fn>;
+  initialRunning: boolean;
+}> {
+  installGlobals();
+  vi.resetModules();
+  H.invoke.mockReset();
+  H.invoke.mockImplementation((command: string) => {
+    if (command === "create_instance") {
+      return Promise.resolve({ code: 0, data: "restored-1", message: "" });
+    }
+    if (command === "list_instances") {
+      return Promise.resolve({ code: 0, data: [backendStatus("restored-1")], message: "" });
+    }
+    return Promise.resolve({ code: 0, data: null, message: "" });
+  });
+  H.listen.mockReset();
+  H.listen.mockResolvedValue(() => {});
+  H.getCurrentWindow.mockReset();
+  H.getCurrentWindow.mockReturnValue({
+    onCloseRequested: vi.fn(async () => () => {}),
+    close: vi.fn().mockResolvedValue(undefined),
+    destroy: vi.fn().mockResolvedValue(undefined),
+    setFocus: vi.fn().mockResolvedValue(undefined),
+  });
+  H.intervals.length = 0;
+
+  const task = makeTask("restored-1", {
+    running: false,
+    platformUp: false,
+    terminalListening: false,
+    terminalUp: false,
+  });
+  const win = globalThis.window as unknown as Record<string, unknown>;
+  win.__usoppTasks = [task];
+  const renderAll = vi.fn();
+  win.__usoppRenderAll = renderAll;
+
+  const snapshot = {
+    version: 1,
+    activeId: "restored-1",
+    wiredIds: ["restored-1"],
+    tasks: [
+      {
+        id: "restored-1",
+        name: "刷新恢复任务",
+        mode: "TCP",
+        platformIp: "10.0.0.1",
+        platformPort: 9000,
+        localPort: 9100,
+        terminalIp: "127.0.0.1",
+        terminalPort: 9200,
+        platformUrl: "",
+        forward: true,
+        hex: false,
+        limit: 0,
+        protocol: "none",
+        sendContents: { platform: "", terminal: "" },
+        sendChecked: { platform: false, terminal: false },
+      },
+    ],
+  };
+  (globalThis.localStorage.getItem as ReturnType<typeof vi.fn>).mockReturnValue(
+    JSON.stringify(snapshot),
+  );
+
+  // running 不持久化：导入前的本地初态必须是 false，否则用例失去意义。
+  const initialRunning = task.running;
+  const bridge = (await import("../prototypeBridge")).default;
+  // 等待 create_instance settle 与恢复后的强制同步完成。
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  return { bridge, task, renderAll, initialRunning };
+}
+
+describe("桥接层复用落盘时钟主动刷新", () => {
+  afterAll(() => {
+    for (const [key, value] of Object.entries(originalGlobals)) {
+      Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+    }
+  });
+
+  it("wired 运行中任务每秒拉取，映射回写原型 task", async () => {
+    // Arrange
+    const bridge = await setupBridge();
+    const tabId = bridge.appState.addTab("TCP");
+    bridge.markWired(tabId);
+    bridge.appState.updateStatus({
+      instanceId: tabId,
+      state: "RUNNING",
+      platformConnected: true,
+      terminalConnected: true,
+      terminalListening: true,
+      message: "转发中",
+    });
+    const task = makeTask(tabId);
+    const { tick, renderAll } = mountTask(task);
+    H.invoke.mockReset();
+    H.invoke.mockResolvedValue({ code: 0, data: [backendStatus(tabId)], message: "" });
+
+    // Act
+    tick();
+    await flush();
+
+    // Assert
+    expect(H.invoke).toHaveBeenCalledTimes(1);
+    expect(H.invoke).toHaveBeenCalledWith("list_instances", {});
+    expect(bridge.appState.instances[tabId]?.message).toBe("后端主动拉取");
+    // 四布尔初始均为 false，以下断言证明 syncPrototypeFromEvent 确实回写了原型。
+    expect(task.platformUp).toBe(true);
+    expect(task.terminalListening).toBe(true);
+    expect(task.terminalUp).toBe(true);
+    expect(task.running).toBe(true);
+    // 状态签名由 false 变为 true，按需触发一次全量重绘。
+    expect(renderAll).toHaveBeenCalledTimes(1);
+    // 主动拉取不得伪造成系统事件。
+    expect(bridge.appState.systemEventsByTab[tabId]).toBeUndefined();
+  });
+
+  it("非 wired 或已停止的任务不拉取", async () => {
+    const bridge = await setupBridge();
+    const tabId = bridge.appState.addTab("TCP");
+    // 未 markWired：即使原型任务显示 running 也不拉取。
+    const task = makeTask(tabId);
+    const { tick } = mountTask(task);
+    H.invoke.mockReset();
+    H.invoke.mockResolvedValue({ code: 0, data: [], message: "" });
+
+    tick();
+    await flush();
+    expect(H.invoke).not.toHaveBeenCalled();
+
+    // 已 wired 但任务停止：仍不拉取。
+    bridge.markWired(tabId);
+    task.running = false;
+    tick();
+    await flush();
+    expect(H.invoke).not.toHaveBeenCalled();
+
+    // 恢复 running 后才开始拉取。
+    task.running = true;
+    tick();
+    await flush();
+    expect(H.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("停止转发后时钟继续运行但停拉", async () => {
+    const bridge = await setupBridge();
+    const tabId = bridge.appState.addTab("UDP");
+    bridge.markWired(tabId);
+    const task = makeTask(tabId);
+    const { tick } = mountTask(task);
+    H.invoke.mockReset();
+    H.invoke.mockResolvedValue({ code: 0, data: [], message: "" });
+
+    tick();
+    await flush();
+    expect(H.invoke).toHaveBeenCalledTimes(1);
+
+    task.running = false;
+    H.invoke.mockClear();
+    tick();
+    await flush();
+    expect(H.invoke).not.toHaveBeenCalled();
+    expect(H.intervals).toHaveLength(1);
+  });
+
+  it("上一次 IPC 未完成时不会并发叠加", async () => {
+    const bridge = await setupBridge();
+    const tabId = bridge.appState.addTab("TCP");
+    bridge.markWired(tabId);
+    bridge.appState.updateStatus({
+      instanceId: tabId,
+      state: "RUNNING",
+      platformConnected: true,
+      terminalConnected: true,
+      terminalListening: true,
+      message: "转发中",
+    });
+    const task = makeTask(tabId);
+    const { tick } = mountTask(task);
+    H.invoke.mockReset();
+    let resolveInvoke: ((value: unknown) => void) | null = null;
+    H.invoke.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveInvoke = resolve;
+        }),
+    );
+
+    tick();
+    await flush();
+    tick();
+    await flush();
+    expect(H.invoke).toHaveBeenCalledTimes(1);
+
+    // 用真实后端响应完成首次拉取：syncTask 据此保持 task.running=true，
+    // 下一次 tick 才应继续拉取（空数据会让任务合理地停转）。
+    resolveInvoke?.({ code: 0, data: [backendStatus(tabId)], message: "" });
+    await flush();
+    tick();
+    await flush();
+    expect(H.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("IPC 失败静默降级：不写 lastError、不追加系统事件、不清空状态与时间", async () => {
+    const bridge = await setupBridge();
+    const tabId = bridge.appState.addTab("TCP");
+    bridge.markWired(tabId);
+    bridge.appState.updateStatus({
+      instanceId: tabId,
+      state: "RUNNING",
+      platformConnected: true,
+      terminalConnected: true,
+      terminalListening: true,
+      message: "转发中",
+    });
+    const task = makeTask(tabId);
+    const { tick, renderAll } = mountTask(task);
+
+    H.invoke.mockReset();
+    H.invoke.mockResolvedValue({ code: 5001, data: null, message: "后端暂不可用" });
+    tick();
+    await flush();
+    expect(bridge.appState.lastError).toBeNull();
+    expect(bridge.appState.systemEventsByTab[tabId]).toBeUndefined();
+    expect(bridge.appState.instances[tabId]?.message).toBe("转发中");
+    // 失败不把旧原型状态覆盖成后端状态。
+    expect(task.platformUp).toBe(false);
+    expect(renderAll).not.toHaveBeenCalled();
+
+    // invoke 抛错时 invokeCommand 统一转为 code=5001，同样不产生错误 UI。
+    H.invoke.mockRejectedValue(new Error("IPC 断开"));
+    tick();
+    await flush();
+    expect(bridge.appState.lastError).toBeNull();
+    expect(bridge.appState.systemEventsByTab[tabId]).toBeUndefined();
+    expect(bridge.appState.instances[tabId]?.message).toBe("转发中");
+  });
+
+  it("刷新恢复后强制首次同步，本地 running=false 也能回写平台/终端连接态", async () => {
+    const { bridge, task, renderAll, initialRunning } = await setupRestoredBridge();
+
+    expect(bridge.isWired("restored-1")).toBe(true);
+    // 恢复初态：原型本地 running=false（不持久化），只能靠后端真实状态回写。
+    expect(initialRunning).toBe(false);
+    expect(H.invoke).toHaveBeenCalledWith("create_instance", {
+      tabId: "restored-1",
+      mode: "TCP",
+    });
+
+    // 核心断言：恢复后必须主动拉取一次并回写真实连接态。
+    const listCalls = H.invoke.mock.calls.filter((call) => call[0] === "list_instances");
+    expect(listCalls).toHaveLength(1);
+    expect(bridge.appState.instances["restored-1"]?.platformConnected).toBe(true);
+    expect(bridge.appState.instances["restored-1"]?.terminalConnected).toBe(true);
+    expect(bridge.appState.instances["restored-1"]?.terminalListening).toBe(true);
+    expect(task.platformUp).toBe(true);
+    expect(task.terminalUp).toBe(true);
+    expect(task.terminalListening).toBe(true);
+    expect(task.running).toBe(true);
+    expect(renderAll).toHaveBeenCalled();
+
+    // 常规 tick 仍是唯一轮询入口，且保持默认「仅转发中拉取」语义。
+    const tick = H.intervals.find((site) => site.delay === 1000)?.fn as () => void;
+    tick();
+    await flush();
+    expect(H.invoke.mock.calls.filter((call) => call[0] === "list_instances")).toHaveLength(2);
+  });
+});

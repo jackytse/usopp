@@ -11,6 +11,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { createPinia, setActivePinia } from "pinia";
 
 import type { ApiResponse, RelayDataEventPayload } from "@/types/events";
+import type { RuntimeSnapshotPayload } from "@/types/runtime";
 import type { SystemEventKind } from "@/types/views";
 import {
   mapDataEvent,
@@ -31,12 +32,14 @@ import {
 import { useAppState } from "@/stores/appState";
 import { useSettingsStore } from "@/stores/settings";
 import { invokeCommand } from "@/utils/ipc";
+import { isWindows } from "@/utils/platform";
 
 /**
  * Tauri 桌面窗口采用 Overlay 标题栏，原生提供红黄绿窗口按钮；
  * 原型自带的 .lights 圆点仅供浏览器预览使用，两者在桌面端会重叠成两排。
  * 仅在 Tauri 运行时注入最小样式：隐藏模拟圆点，并在 macOS 为原生按钮
  * 留出左侧空间（与 Vue 版 AppTopBar 的 macInset 一致），浏览器预览保持原样。
+ * Windows 则关闭原生装饰，在应用标题栏右侧注入自定义窗口按钮（见下方）。
  */
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const isMacOS =
@@ -92,6 +95,110 @@ function setupTauriTitlebarDrag(): void {
   titlebar.querySelectorAll<HTMLElement>(TITLEBAR_INTERACTIVE_SELECTOR).forEach((element) => {
     element.setAttribute("data-tauri-drag-region", "false");
   });
+}
+
+/**
+ * Windows 专属：在应用标题栏右侧绘制最小化 / 最大化（还原）/ 关闭按钮。
+ * 冻结原型与 index.html 不写入任何平台相关 DOM/CSS，只由 Tauri Windows 运行时注入；
+ * macOS 保留系统 traffic lights，浏览器预览与其他桌面平台完全不变。
+ * 关闭按钮沿用 bridge 的 close-requested 拦截，因此仍会弹出退出确认。
+ */
+const WIN_CONTROLS_MARKER = "data-usopp-win-controls";
+
+function setupWindowsWindowControls(): void {
+  if (!isTauri || !isWindows() || typeof document === "undefined") return;
+  if (document.querySelector(`[${WIN_CONTROLS_MARKER}]`)) return;
+  const titlebar = document.querySelector<HTMLElement>(".titlebar");
+  if (!titlebar || !titlebar.isConnected) return;
+
+  const style = document.createElement("style");
+  style.setAttribute(WIN_CONTROLS_MARKER, "");
+  style.textContent = [
+    ".titlebar { padding-right: 0 !important; }",
+    ".win-controls { display: flex; align-self: stretch; align-items: stretch; }",
+    ".win-controls .win-sep { width: 1px; height: 18px; align-self: center; margin-right: 6px; background: #e2e8f0; }",
+    ".win-controls button { width: 44px; height: 100%; padding: 0; border: 0; background: transparent; color: #475569; display: grid; place-items: center; cursor: default; transition: background-color 120ms ease, color 120ms ease; }",
+    ".win-controls button:hover { background: #e9edf3; }",
+    ".win-controls button:active { background: #dbe3ed; }",
+    '.win-controls button[data-win-action="close"]:hover { background: #c42b1c; color: #ffffff; }',
+    '.win-controls button[data-win-action="close"]:active { background: #a92418; color: #ffffff; }',
+    ".win-controls svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: square; }",
+    ".win-controls .win-restore { display: none; }",
+    '.win-controls[data-maximized="true"] .win-max { display: none; }',
+    '.win-controls[data-maximized="true"] .win-restore { display: block; }',
+  ].join("\n");
+  document.head.appendChild(style);
+
+  const controls = document.createElement("div");
+  controls.className = "win-controls";
+  controls.setAttribute(WIN_CONTROLS_MARKER, "");
+  controls.setAttribute("data-tauri-drag-region", "false");
+  controls.innerHTML = [
+    '<span class="win-sep" aria-hidden="true"></span>',
+    '<button type="button" data-win-action="minimize" title="最小化窗口" aria-label="最小化窗口"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6h9"/></svg></button>',
+    '<button type="button" data-win-action="maximize" title="最大化窗口" aria-label="最大化窗口"><svg class="win-max" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.6" y="1.6" width="8.8" height="8.8"/></svg><svg class="win-restore" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.6 1.6h6.8v6.8"/><path d="M1.6 3.6h6.8v6.8"/></svg></button>',
+    '<button type="button" data-win-action="close" title="关闭窗口" aria-label="关闭窗口"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5 10.5 10.5M10.5 1.5 1.5 10.5"/></svg></button>',
+  ].join("");
+  titlebar.appendChild(controls);
+
+  const maximizeButton = controls.querySelector<HTMLButtonElement>('[data-win-action="maximize"]');
+  const appWindowPromise = import("@tauri-apps/api/window")
+    .then(({ getCurrentWindow }) => getCurrentWindow())
+    .catch(() => null);
+
+  const syncMaximized = async (): Promise<void> => {
+    const appWindow = await appWindowPromise;
+    if (!appWindow || !maximizeButton) return;
+    try {
+      const maximized = await appWindow.isMaximized();
+      controls.dataset.maximized = String(maximized);
+      const label = maximized ? "还原" : "最大化";
+      maximizeButton.title = `${label}窗口`;
+      maximizeButton.setAttribute("aria-label", `${label}窗口`);
+    } catch {
+      controls.dataset.maximized = "false";
+    }
+  };
+
+  controls.addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
+      "button[data-win-action]",
+    );
+    const action = button?.dataset.winAction;
+    if (!action) return;
+    void appWindowPromise.then(async (appWindow) => {
+      if (!appWindow) return;
+      try {
+        if (action === "minimize") await appWindow.minimize();
+        else if (action === "maximize") {
+          await appWindow.toggleMaximize();
+          await syncMaximized();
+        } else if (action === "close") await appWindow.close();
+      } catch {
+        // 桌面窗口不可用时静默降级，不影响页面内操作。
+      }
+    });
+  });
+
+  // 双击标题栏空白处切换最大化，补齐原生标题栏的常用交互习惯。
+  titlebar.addEventListener("dblclick", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("button, a, input, select, textarea, [data-tauri-drag-region='false']")) {
+      return;
+    }
+    void appWindowPromise.then(async (appWindow) => {
+      if (!appWindow) return;
+      try {
+        await appWindow.toggleMaximize();
+        await syncMaximized();
+      } catch {
+        // 同上，静默降级。
+      }
+    });
+  });
+
+  window.addEventListener("resize", () => void syncMaximized());
+  void syncMaximized();
 }
 
 /**
@@ -578,62 +685,135 @@ function buildTabFromPersistedTask(task: PersistedPrototypeTask): TabMeta {
 /**
  * 启动时恢复 wired 标记，并在 appState 中重建同 id 的 tab 与后端实例：
  * 否则原型恢复的 wired 任务在 connect/listen/发送/保存时都找不到 tab。
+ *
+ * 恢复顺序（强约束）：hydrate → createInstance settle → get_runtime_snapshot →
+ * applyRuntimeSnapshot → refreshActivePrototypeStatuses(true) → syncTask + renderAll。
  */
 function restoreWiredTaskIds(): void {
   const snapshot = readPrototypeSnapshot();
-  if (!snapshot) return;
-  const savedTasks = new Map<string, PersistedPrototypeTask>();
-  for (const task of snapshot.tasks) {
-    if (task && typeof task.id === "string") savedTasks.set(task.id, task);
+  if (snapshot) {
+    const savedTasks = new Map<string, PersistedPrototypeTask>();
+    for (const task of snapshot.tasks) {
+      if (task && typeof task.id === "string") savedTasks.set(task.id, task);
+    }
+    const restoredIds = snapshot.wiredIds.filter((id) => savedTasks.has(id));
+    for (const id of restoredIds) wiredTaskIds.add(id);
+
+    if (restoredIds.length > 0) {
+      // 合并已有真实 tab，避免 hydrate 丢弃启动时已加载的 PersistedConfig。
+      const existingTabs = appState.tabs.map((tab) => ({
+        ...tab,
+        tcpConfig: { ...tab.tcpConfig },
+        udpConfig: { ...tab.udpConfig },
+      }));
+      const existingIds = new Set(existingTabs.map((tab) => tab.tabId));
+      const restoredTabs = restoredIds
+        .filter((id) => !existingIds.has(id))
+        .map((id) => buildTabFromPersistedTask(savedTasks.get(id) as PersistedPrototypeTask));
+      const tabs = [...existingTabs, ...restoredTabs];
+      const rememberedActive = appState.activeTabId;
+      const activeTabId = restoredIds.includes(snapshot.activeId)
+        ? snapshot.activeId
+        : tabs.some((tab) => tab.tabId === rememberedActive)
+          ? rememberedActive
+          : (tabs[0]?.tabId ?? "");
+
+      const config: PersistedConfig = {
+        version: PROTOTYPE_STORAGE_VERSION,
+        tabs,
+        activeTabId,
+        global: settings.snapshot(),
+        sendHistory: [],
+      };
+      appState.hydrate(config);
+
+      for (const id of restoredIds) {
+        if (appState.instances[id]) continue;
+        const mode: RelayMode =
+          (savedTasks.get(id) as PersistedPrototypeTask).mode === "UDP" ? "UDP" : "TCP";
+        const pending = appState.createInstance(id, mode);
+        pendingInstanceRestores.set(id, pending);
+        void pending
+          .catch((error: unknown) => {
+            console.warn("[usopp] 恢复 wired 实例失败:", error);
+          })
+          .finally(() => {
+            pendingInstanceRestores.delete(id);
+          });
+      }
+    }
   }
-  const restoredIds = snapshot.wiredIds.filter((id) => savedTasks.has(id));
-  for (const id of restoredIds) wiredTaskIds.add(id);
-  if (!restoredIds.length) return;
 
-  // 合并已有真实 tab，避免 hydrate 丢弃启动时已加载的 PersistedConfig。
-  const existingTabs = appState.tabs.map((tab) => ({
-    ...tab,
-    tcpConfig: { ...tab.tcpConfig },
-    udpConfig: { ...tab.udpConfig },
-  }));
-  const existingIds = new Set(existingTabs.map((tab) => tab.tabId));
-  const restoredTabs = restoredIds
-    .filter((id) => !existingIds.has(id))
-    .map((id) => buildTabFromPersistedTask(savedTasks.get(id) as PersistedPrototypeTask));
-  const tabs = [...existingTabs, ...restoredTabs];
-  const rememberedActive = appState.activeTabId;
-  const activeTabId = restoredIds.includes(snapshot.activeId)
-    ? snapshot.activeId
-    : tabs.some((tab) => tab.tabId === rememberedActive)
-      ? rememberedActive
-      : (tabs[0]?.tabId ?? "");
+  // 没有 wired 任务时 allSettled([]) 也会触发：配置里的 tab 同样需要快照恢复。
+  // 非 Tauri 不发任何恢复请求，也不在启动期额外重绘；demo 守卫在 action 内部。
+  if (!isTauri || appState.tabs.length === 0) return;
+  const pendingRestores = [...pendingInstanceRestores.values()];
+  void Promise.allSettled(pendingRestores).then(async () => {
+    await restoreRuntimeSnapshot();
+    // force 跳过本地 running=false 门槛；render=false 让 syncTask + renderAll 只做一次。
+    await refreshActivePrototypeStatuses(true, false);
+    const tasks = window.__usoppTasks;
+    if (Array.isArray(tasks)) {
+      for (const task of tasks) {
+        if (task && isWired(task.id)) syncTask(task);
+      }
+    }
+    window.__usoppRenderAll?.();
+  });
+}
 
-  const config: PersistedConfig = {
-    version: PROTOTYPE_STORAGE_VERSION,
-    tabs,
-    activeTabId,
-    global: settings.snapshot(),
-    sendHistory: [],
-  };
-  appState.hydrate(config);
-
-  for (const id of restoredIds) {
-    if (appState.instances[id]) continue;
-    const mode: RelayMode =
-      (savedTasks.get(id) as PersistedPrototypeTask).mode === "UDP" ? "UDP" : "TCP";
-    const pending = appState.createInstance(id, mode);
-    pendingInstanceRestores.set(id, pending);
-    void pending
-      .catch((error: unknown) => {
-        console.warn("[usopp] 恢复 wired 实例失败:", error);
-      })
-      .finally(() => {
-        pendingInstanceRestores.delete(id);
-      });
+/** 拉取并应用后端运行时快照；命令失败 / 空数据一律静默降级。 */
+async function restoreRuntimeSnapshot(): Promise<void> {
+  if (!isTauri || appState.demoMode) return;
+  try {
+    const response = await invokeCommand<RuntimeSnapshotPayload>("get_runtime_snapshot", {});
+    if (response.code !== 0 || !response.data) {
+      console.warn("[usopp] 运行时快照不可用（已静默降级）:", response.message);
+      return;
+    }
+    appState.applyRuntimeSnapshot(response.data);
+  } catch (error) {
+    console.warn("[usopp] 拉取运行时快照失败（已静默降级）:", error);
   }
 }
 
 let lastPersistedPrototypeJson = "";
+/** 原型落盘 tick 内的状态拉取在途标记：IPC 慢时不重复发起。 */
+let prototypeStatusRefreshInFlight = false;
+
+/**
+ * 桌面端实际生效路径：复用已有的 1s 落盘时钟，转发中主动拉取后端状态。
+ * 映射/updateStatus/applyStatusForMetrics/静默降级全部复用 appState action，
+ * 这里只负责同步回原型 wired 任务，不追加系统事件。
+ * force 仅用于刷新恢复后的首次同步：跳过本地 running 门槛，以后端真实状态为准。
+ */
+async function refreshActivePrototypeStatuses(force = false, render = true): Promise<void> {
+  const tasks = window.__usoppTasks;
+  if (!isTauri || appState.demoMode || prototypeStatusRefreshInFlight || !Array.isArray(tasks)) {
+    return;
+  }
+  // 恢复链路由调用方统一 syncTask + renderAll，避免同一帧重复重绘。
+  if (!render && !force) return;
+  if (!force) {
+    const runningTask = (task: (typeof tasks)[number] | undefined): boolean =>
+      !!task && isWired(task.id) && task.running === true;
+    if (!tasks.some(runningTask)) {
+      return;
+    }
+  }
+  prototypeStatusRefreshInFlight = true;
+  let refreshed = false;
+  try {
+    refreshed = await appState.refreshInstanceStatuses();
+    if (refreshed && render) {
+      for (const task of tasks) {
+        if (isWired(task.id)) syncPrototypeFromEvent(task.id);
+      }
+    }
+  } finally {
+    prototypeStatusRefreshInFlight = false;
+  }
+}
 
 /** 自动保存非 demo 任务配置、活跃任务 id 与 wired 标记；失败时静默降级。 */
 function persistPrototypeTasks(): void {
@@ -684,7 +864,11 @@ function persistPrototypeTasks(): void {
 
 restoreWiredTaskIds();
 if (typeof window !== "undefined" && typeof document !== "undefined") {
-  window.setInterval(persistPrototypeTasks, 1000);
+  // 唯一 1s 时钟：原有落盘逻辑保持不变，桌面端转发中复用同一 tick 主动刷新状态。
+  window.setInterval(() => {
+    persistPrototypeTasks();
+    void refreshActivePrototypeStatuses();
+  }, 1000);
   window.addEventListener("pagehide", persistPrototypeTasks);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") persistPrototypeTasks();
@@ -928,8 +1112,23 @@ async function perform(
       ok = typeof payload === "string" && PROTOCOL_VALUES.has(payload);
       break;
     }
-    case "saveParams":
+    case "saveParams": {
+      // 「保存参数」改为导出当前任务 JSON，由系统对话框决定保存位置。
+      // 取消是正常交互：perform 在 ok=false 时会丢弃 successMessage，故必须 ok=true。
+      const result = await appState.exportTaskConfigFile(task.id);
+      if (result.cancelled) {
+        ok = true;
+        successMessage = "已取消保存";
+      } else if (result.path) {
+        ok = true;
+        successMessage = `已保存为 JSON 文件：${result.path}`;
+      } else {
+        ok = false;
+      }
+      break;
+    }
     case "exportConfig": {
+      // 设置页的「导出配置」行为不变，仍写 usopp-config.txt。
       ok = await appState.savePersistedConfig();
       break;
     }
@@ -1187,6 +1386,7 @@ if (isTauri) {
   void registerRelayEvents();
   void setupExitConfirmation();
   setupSettingsModalShortcut();
+  setupWindowsWindowControls();
 }
 
 export default bridge;

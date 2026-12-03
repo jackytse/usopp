@@ -6,18 +6,134 @@ pub mod models;
 pub mod relay;
 pub mod store;
 mod updater;
+pub mod window_state;
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
-use tauri::Manager;
+use tauri::{LogicalSize, Manager, WebviewWindow, WindowEvent};
 
+use crate::relay::recorder::RUNTIME_FILE;
 use crate::relay::{EventSink, RelayManager};
 use crate::store::ConfigStore;
+use crate::window_state::{
+    is_second_instance, should_flush_after, WindowState, WindowStateStore, MIN_WINDOW_HEIGHT,
+    MIN_WINDOW_WIDTH,
+};
+
+/// 单调时钟原点：用于 Resized 节流，避免系统时间跳变影响判定。
+static MONOTONIC_ORIGIN: OnceLock<Instant> = OnceLock::new();
+
+fn monotonic_ms() -> u64 {
+    let origin = MONOTONIC_ORIGIN.get_or_init(Instant::now);
+    origin.elapsed().as_millis().max(1) as u64
+}
+
+/// 向显示器可用区域兜底；work_area 不可用则回退 Monitor::size()。
+/// 可用区域小于下限时以下限为准（PRD 的下限优先）。
+fn clamp_to_monitor(window: &WebviewWindow, state: WindowState) -> WindowState {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+
+    let available = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .and_then(|monitor| {
+            let rect = monitor.work_area();
+            if rect.size.width > 0 && rect.size.height > 0 {
+                Some((rect.size.width, rect.size.height))
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            window
+                .current_monitor()
+                .ok()
+                .flatten()
+                .map(|monitor| (monitor.size().width, monitor.size().height))
+        });
+
+    let mut width = state.width.max(MIN_WINDOW_WIDTH) as f64;
+    let mut height = state.height.max(MIN_WINDOW_HEIGHT) as f64;
+    if let Some((available_width, available_height)) = available {
+        width = width.min(available_width as f64 / scale);
+        height = height.min(available_height as f64 / scale);
+    }
+    // 极小显示器场景：下限优先于可用区域。
+    WindowState {
+        width: width.max(MIN_WINDOW_WIDTH as f64).round() as u32,
+        height: height.max(MIN_WINDOW_HEIGHT as f64).round() as u32,
+    }
+}
+
+/// 冷启动恢复：load → 显示器可用区域兜底 → set_size(LogicalSize) → center()。
+fn restore_window_size(app: &tauri::AppHandle, store: &WindowStateStore) {
+    // 第二实例既不读也不写尺寸文件，完全不干扰主实例状态。
+    if is_second_instance() {
+        return;
+    }
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let state = clamp_to_monitor(&window, store.load());
+    if let Err(err) = window.set_size(LogicalSize::new(state.width as f64, state.height as f64)) {
+        eprintln!("[usopp] 恢复窗口尺寸失败: {err}");
+        return;
+    }
+    if let Err(err) = window.center() {
+        eprintln!("[usopp] 窗口居中失败: {err}");
+    }
+}
+
+/// 写入：第二实例 / 非主窗口 / 最大化跳过；Resized 前导节流 300ms，
+/// CloseRequested 强制 flush；两者都走 compare-and-skip。
+fn flush_window_size(
+    window: &WebviewWindow,
+    store: &WindowStateStore,
+    last_ms: &AtomicU64,
+    force: bool,
+) {
+    if is_second_instance() || window.label() != "main" {
+        return;
+    }
+    let now = monotonic_ms();
+    let last = last_ms.load(Ordering::Acquire);
+    if !should_flush_after(last, now, force) {
+        return;
+    }
+    last_ms.store(now, Ordering::Release);
+
+    // 最大化时窗口尺寸等于屏幕尺寸，不是用户期望的尺寸，保留上一次正常值。
+    if window.is_maximized().unwrap_or(false) {
+        return;
+    }
+    let physical = match window.inner_size() {
+        Ok(size) => size,
+        Err(err) => {
+            eprintln!("[usopp] 读取窗口尺寸失败: {err}");
+            return;
+        }
+    };
+    let mut scale = window.scale_factor().unwrap_or(1.0);
+    if !scale.is_finite() || scale <= 0.0 {
+        scale = 1.0;
+    }
+    let state = clamp_to_monitor(
+        window,
+        WindowState::from_physical(physical.width, physical.height, scale),
+    );
+    let _ = store.save_if_changed(state);
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // 第二实例绝不读写窗口尺寸文件：先立护栏，再聚焦主窗口。
+            window_state::mark_second_instance();
             // 第二个实例检测到后聚焦已有主窗口，不创建新窗口。
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
@@ -37,8 +153,38 @@ pub fn run() {
                 .path()
                 .app_config_dir()
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+
+            // 窗口尺寸记忆：可见前恢复历史值，再注册 Rust 侧写入者。
+            // 原有 ConfigStore / RelayManager 装配保持完全不变。
+            let window_store = WindowStateStore::new(base_dir.clone());
+            restore_window_size(app.handle(), &window_store);
+            let last_flush_ms = Arc::new(AtomicU64::new(0));
+            if let Some(window) = app.get_webview_window("main") {
+                if window.label() == "main" {
+                    let writer_window = window.clone();
+                    let writer_store = window_store.clone();
+                    let writer_last = Arc::clone(&last_flush_ms);
+                    window.on_window_event(move |event| match event {
+                        WindowEvent::Resized(_) => {
+                            flush_window_size(&writer_window, &writer_store, &writer_last, false);
+                        }
+                        WindowEvent::CloseRequested { .. } => {
+                            // 与前端退出确认链路并列运行，不拦截、不调用 close()。
+                            flush_window_size(&writer_window, &writer_store, &writer_last, true);
+                        }
+                        _ => {}
+                    });
+                }
+            }
+            app.manage(window_store);
+
+            // 运行时快照与配置同目录：sink 持有记录器，IPC 状态共享同一个 Arc。
+            let runtime_path = base_dir.join(RUNTIME_FILE);
+            let sink = EventSink::new(app.handle().clone(), runtime_path);
+            if let Some(recorder) = sink.recorder() {
+                app.manage(recorder);
+            }
             let store = ConfigStore::new(base_dir);
-            let sink = EventSink::new(app.handle().clone());
             let manager = Arc::new(RelayManager::new(store, sink));
             app.manage(manager);
             Ok(())
@@ -51,6 +197,7 @@ pub fn run() {
             commands::create_instance,
             commands::dispose_instance,
             commands::list_instances,
+            commands::get_runtime_snapshot,
             commands::tcp_connect,
             commands::tcp_disconnect,
             commands::tcp_listen,
@@ -62,6 +209,7 @@ pub fn run() {
             commands::send_to_terminal,
             commands::shutdown_all,
             commands::export_log,
+            commands::export_task_config,
             updater::updater_check,
             updater::updater_download_and_install,
         ])

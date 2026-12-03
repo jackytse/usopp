@@ -1,14 +1,11 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed } from "vue";
 import { useToast } from "@nuxt/ui/composables";
 import { useAppState } from "@/stores/appState";
 import type { UdpConfig as UdpConfigModel } from "@/types/relay";
-import RenameTaskDialog from "./RenameTaskDialog.vue";
 
 const appState = useAppState();
 const toast = useToast();
-const renameOpen = ref(false);
-const renameTarget = reactive({ id: "", title: "" });
 const tabId = computed(() => appState.activeTabId);
 const cfg = computed<UdpConfigModel>(
   () =>
@@ -58,14 +55,6 @@ function patchNumber(
   appState.updateUdpConfig(tabId.value, { [key]: number });
 }
 
-function openRename(): void {
-  const tab = appState.activeTab;
-  if (!tab) return;
-  renameTarget.id = tab.tabId;
-  renameTarget.title = tab.title;
-  renameOpen.value = true;
-}
-
 async function saveParameters(): Promise<void> {
   if (appState.demoMode) {
     toast.add({
@@ -75,8 +64,17 @@ async function saveParameters(): Promise<void> {
     });
     return;
   }
-  if (await appState.savePersistedConfig()) {
-    toast.add({ title: "参数已保存", description: "usopp-config.txt 已更新", color: "success" });
+  const result = await appState.exportTaskConfigFile(tabId.value);
+  if (result.cancelled) {
+    toast.add({ title: "已取消保存", color: "info" });
+    return;
+  }
+  if (result.path) {
+    toast.add({
+      title: "已保存为 JSON 文件",
+      description: result.path,
+      color: "success",
+    });
   }
 }
 
@@ -95,16 +93,6 @@ function statusTone(): "success" | "warning" | "neutral" {
         <h1 class="text-[17px] font-[650] text-highlighted">转发配置</h1>
         <p class="mt-1 text-xs text-dimmed">每个任务独立承载一个中转实例，配置互不影响</p>
       </div>
-      <UButton
-        size="sm"
-        variant="outline"
-        color="neutral"
-        icon="i-lucide-pencil"
-        label="重命名"
-        class="h-8 rounded-[7px] px-3 text-[12.5px]"
-        :disabled="!appState.activeTab"
-        @click="openRename"
-      />
       <UButton
         size="sm"
         variant="outline"
@@ -260,11 +248,5 @@ function statusTone(): "success" | "warning" | "neutral" {
         </div>
       </UCard>
     </div>
-
-    <RenameTaskDialog
-      v-model:open="renameOpen"
-      :tab-id="renameTarget.id"
-      :title="renameTarget.title"
-    />
   </div>
 </template>

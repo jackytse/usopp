@@ -13,6 +13,7 @@ import type {
   UdpConfig,
 } from "@/types/relay";
 import { createTcpConfig, createUdpConfig } from "@/types/relay";
+import { mapInstanceStatus, type InstanceStatusPayload } from "@/types/events";
 import type {
   ChartSeries,
   MainView,
@@ -24,6 +25,8 @@ import type {
   TimelineEntry,
 } from "@/types/views";
 import { createChartSeries, createSendDrafts } from "@/types/views";
+import type { RuntimeSnapshotPayload, RuntimeSystemEventPayload } from "@/types/runtime";
+import { hexToBytes } from "@/utils/format";
 import { pruneBuckets, upsertBucket, upsertConnectionBucket } from "@/utils/chart";
 import { createDemoFixture } from "@/utils/demoData";
 import { invokeCommand } from "@/utils/ipc";
@@ -47,6 +50,39 @@ export interface ExportLogResult {
 /** 视为「运行中」的连接态，与任务树状态点/运行时间起点共用一套口径。 */
 const ACTIVE_STATES = new Set(["CONNECTED", "LISTENING", "RUNNING"]);
 
+/** 快照字段缺省/类型不对时统一回退，绝不让坏数据中断刷新恢复。 */
+function finiteNumber(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+/** 前后端统一去重键：instanceId + kind + timestampMs + label。 */
+function systemEventKey(
+  instanceId: string,
+  kind: string,
+  timestampMs: number,
+  label: string,
+): string {
+  return `${instanceId}|${kind}|${timestampMs}|${label}`;
+}
+
+/** 把快照系统事件（snake_case）显式映射为前端 SystemEvent。 */
+function mapRuntimeSystemEvent(item: RuntimeSystemEventPayload): SystemEvent {
+  const kind = item?.kind === "error" ? "error" : "status";
+  const tone = item?.tone === "off" || item?.tone === "warn" ? item.tone : "ok";
+  const timestampMs = finiteNumber(item?.timestamp_ms);
+  const label = typeof item?.label === "string" && item.label.trim() ? item.label : "状态更新";
+  return {
+    id: systemEventKey(item?.instance_id ?? "", kind, timestampMs, label),
+    instanceId: typeof item?.instance_id === "string" ? item.instance_id : "",
+    timestampMs,
+    kind,
+    label,
+    address: typeof item?.address === "string" && item.address ? item.address : "—",
+    result: typeof item?.result === "string" && item.result ? item.result : "运行",
+    tone,
+  };
+}
+
 export interface AppError {
   code: number;
   message: string;
@@ -63,6 +99,25 @@ function cloneTab(tab: TabMeta): TabMeta {
     udpConfig: { ...tab.udpConfig },
     createdAt: tab.createdAt,
   };
+}
+
+/** Windows 保留设备名：按第一个点之前的段判定（CON.txt 仍属保留名），大小写不敏感。 */
+const RESERVED_FILE_BASENAMES = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/i;
+
+/** 由任务标题生成安全的 JSON 默认文件名：路径/非法字符与控制字符统一替换为下划线。 */
+function taskConfigFileName(title: string): string {
+  const safeTitle = Array.from(title)
+    .map((ch) => {
+      const code = ch.charCodeAt(0);
+      const illegal = /[\\/:*?"<>|]/.test(ch) || code < 0x20 || code === 0x7f;
+      return illegal ? "_" : ch;
+    })
+    .join("")
+    .trim();
+  const basename = safeTitle || "usopp-task";
+  // CON → CON_task.json；CON.txt → CON.txt_task.json（后缀加在标题末尾，不改动用户命名）。
+  const legalBasename = RESERVED_FILE_BASENAMES.test(basename) ? `${basename}_task` : basename;
+  return `${legalBasename}.json`;
 }
 
 /** 内存快照只含可 JSON 化的纯数据，绝不写盘。 */
@@ -107,6 +162,8 @@ export const useAppState = defineStore("appState", () => {
   const dataRevision = ref(0);
   let errorSequence = 0;
   let systemEventSequence = 0;
+  /** 主动拉取在途标记：唯一 1s 时钟在 IPC 响应慢时不叠加请求。 */
+  let statusRefreshInFlight = false;
 
   // ===== 会话级状态：只放内存，不进 PersistedConfig =====
   const activeView = ref<MainView>("overview");
@@ -547,6 +604,140 @@ export const useAppState = defineStore("appState", () => {
     sampleConnections();
   }
 
+  /**
+   * 刷新后把后端快照写入当前任务：替换语义 + 系统事件按 key 去重 + 桶缺失重放。
+   * 只覆盖快照中存在的任务，demo 模式与非法 payload 一律静默跳过。
+   */
+  function applyRuntimeSnapshot(payload: RuntimeSnapshotPayload): void {
+    if (demoMode.value) return;
+    if (
+      !payload ||
+      typeof payload !== "object" ||
+      !payload.instances ||
+      typeof payload.instances !== "object"
+    ) {
+      return;
+    }
+
+    let changed = false;
+    for (const tab of tabs.value) {
+      const runtime = payload.instances[tab.tabId];
+      if (!runtime || typeof runtime !== "object") continue;
+      changed = true;
+      const tabId = tab.tabId;
+
+      const dataEvents = (Array.isArray(runtime.data_events) ? runtime.data_events : [])
+        .filter((item) => item && (item.direction === "RR" || item.direction === "LR"))
+        .map((item) => ({
+          instanceId: tabId,
+          direction: item.direction,
+          timestampMs: finiteNumber(item.timestamp_ms),
+          payload: hexToBytes(item.payload_hex),
+          textPreview: "",
+        }));
+      dataByTab[tabId] = dataEvents;
+
+      const systemEvents: SystemEvent[] = [];
+      const seenKeys = new Set<string>();
+      for (const item of Array.isArray(runtime.system_events) ? runtime.system_events : []) {
+        const event = mapRuntimeSystemEvent({ ...item, instance_id: tabId });
+        const key = systemEventKey(event.instanceId, event.kind, event.timestampMs, event.label);
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        systemEvents.push(event);
+      }
+      // 快照拉取之后可能已有实时事件到达：保留快照中没有的去重键。
+      for (const event of systemEventsByTab[tabId] ?? []) {
+        const key = systemEventKey(event.instanceId, event.kind, event.timestampMs, event.label);
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        systemEvents.push(event);
+      }
+      systemEvents.sort((left, right) => left.timestampMs - right.timestampMs);
+      if (systemEvents.length > MAX_DATA_PER_TAB) {
+        systemEvents.splice(0, systemEvents.length - MAX_DATA_PER_TAB);
+      }
+      systemEventsByTab[tabId] = systemEvents;
+
+      const series = createChartSeries();
+      const buckets = Array.isArray(runtime.chart_buckets) ? runtime.chart_buckets : [];
+      if (buckets.length > 0) {
+        series.buckets = buckets
+          .slice(-30)
+          .map((bucket) => ({
+            bucketStartMs: finiteNumber(bucket?.bucket_start_ms),
+            rr: Math.max(0, finiteNumber(bucket?.rr)),
+            lr: Math.max(0, finiteNumber(bucket?.lr)),
+            rrBytes: Math.max(0, finiteNumber(bucket?.rr_bytes)),
+            lrBytes: Math.max(0, finiteNumber(bucket?.lr_bytes)),
+            connections: Math.max(0, Math.min(2, finiteNumber(bucket?.connections))),
+            hasConnectionSample: bucket?.has_connection_sample === true,
+          }))
+          .sort((left, right) => left.bucketStartMs - right.bucketStartMs);
+      } else {
+        // 兜底：旧快照没有桶时，用数据事件经既有 upsertBucket 重放。
+        for (const event of dataEvents) {
+          upsertBucket(series, event.timestampMs, event.direction, event.payload.length);
+        }
+      }
+      series.lastConnectionSampleMs = Math.max(0, finiteNumber(runtime.last_connection_sample_ms));
+      chartSeriesByTab[tabId] = series;
+
+      const lastStatus = runtime.last_status;
+      if (lastStatus && typeof lastStatus.instance_id === "string") {
+        const status = mapInstanceStatus({
+          ...lastStatus,
+          instance_id: tabId,
+          terminal_listening: !!lastStatus.terminal_listening,
+        });
+        instances[tabId] = status;
+        const startedAt =
+          typeof runtime.started_at_ms === "number" && Number.isFinite(runtime.started_at_ms)
+            ? runtime.started_at_ms
+            : null;
+        const accumulated = Math.max(0, finiteNumber(runtime.accumulated_ms));
+        if (ACTIVE_STATES.has(status.state) && startedAt != null) {
+          startedAtByTab[tabId] = startedAt;
+          frozenUptimeByTab[tabId] = 0;
+        } else if (ACTIVE_STATES.has(status.state) && accumulated > 0) {
+          // 活跃但只保存了累计时长：合成起点，避免随后 applyStatusForMetrics 把它清零。
+          startedAtByTab[tabId] = Date.now() - accumulated;
+          frozenUptimeByTab[tabId] = 0;
+        } else {
+          startedAtByTab[tabId] = null;
+          frozenUptimeByTab[tabId] = accumulated;
+        }
+      }
+    }
+    if (changed) dataRevision.value += 1;
+  }
+
+  /**
+   * 转发期间由唯一 1s 时钟驱动的主动状态拉取。
+   * 与 relay://status 事件共用映射和指标派生口径；不追加系统事件、不写 lastError，
+   * IPC 失败静默降级，避免后端暂不可用时每秒弹出错误提示。
+   */
+  async function refreshInstanceStatuses(): Promise<boolean> {
+    if (demoMode.value || statusRefreshInFlight) return false;
+    statusRefreshInFlight = true;
+    try {
+      const response = await invokeCommand<InstanceStatusPayload[]>("list_instances", {});
+      if (response.code !== 0 || !Array.isArray(response.data)) return false;
+      for (const payload of response.data) {
+        if (!payload || typeof payload.instance_id !== "string") continue;
+        const status = mapInstanceStatus(payload);
+        updateStatus(status);
+        applyStatusForMetrics(status.instanceId, status);
+      }
+      return true;
+    } catch (error) {
+      console.warn("[usopp] 拉取实例状态失败（已静默降级）:", error);
+      return false;
+    } finally {
+      statusRefreshInFlight = false;
+    }
+  }
+
   /** 对已有连接态每秒采样一次，避免 status 高频事件刷点。 */
   function sampleConnections(): void {
     if (demoMode.value) return;
@@ -919,6 +1110,36 @@ export const useAppState = defineStore("appState", () => {
     return { path: response.data, cancelled: false };
   }
 
+  /**
+   * 把指定任务保存为 JSON 文件：弹出系统保存对话框，由用户决定目录与文件名。
+   * 取消与真实失败分开返回，调用方据此选择提示文案，不误报「操作失败」。
+   */
+  async function exportTaskConfigFile(tabId: string): Promise<ExportLogResult> {
+    if (demoGuard("导出任务配置")) {
+      return { path: "演示模式 · 任务配置未写入磁盘", cancelled: false };
+    }
+    const tab = tabs.value.find((item) => item.tabId === tabId);
+    if (!tab) {
+      pushError(4005, "任务不存在，无法导出配置", tabId);
+      return { path: null, cancelled: false };
+    }
+    const content = JSON.stringify({ version: 1, task: cloneTab(tab) }, null, 2);
+    const response = await invokeCommand<string>("export_task_config", {
+      tabId,
+      fileName: taskConfigFileName(tab.title),
+      content,
+    });
+    // 用户取消系统保存对话框是正常交互，不写 lastError、不触发产品错误提示。
+    if (response.code === EXPORT_CANCELLED_CODE) {
+      return { path: null, cancelled: true };
+    }
+    if (response.code !== 0) {
+      pushError(response.code, response.message, tabId);
+      return { path: null, cancelled: false };
+    }
+    return { path: response.data, cancelled: false };
+  }
+
   return {
     tabs,
     activeTabId,
@@ -976,6 +1197,7 @@ export const useAppState = defineStore("appState", () => {
     clearData,
     updateStatus,
     markLimitExceeded,
+    refreshInstanceStatuses,
     // 新增 actions
     setActiveView,
     setOverviewSubTab,
@@ -987,6 +1209,7 @@ export const useAppState = defineStore("appState", () => {
     setDemoMode,
     appendSystemEvent,
     applyStatusForMetrics,
+    applyRuntimeSnapshot,
     sampleConnections,
     tickCharts,
     updateDraft,
@@ -1011,5 +1234,6 @@ export const useAppState = defineStore("appState", () => {
     sendToPlatform,
     sendToTerminal,
     exportLog,
+    exportTaskConfigFile,
   };
 });

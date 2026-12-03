@@ -6,6 +6,37 @@ use std::path::{Path, PathBuf};
 use crate::error::RelayError;
 use crate::models::PersistedConfig;
 
+/// tmp + rename 原子文本写入，供 ConfigStore 与窗口状态共用。
+///
+/// 任一步失败都会清理 `.tmp`；Windows 上目标已存在时先删除旧文件，
+/// 因为 `fs::rename` 在该平台不会覆盖已存在的文件。
+pub(crate) fn atomic_write_text(path: &Path, content: &str) -> Result<(), RelayError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|err| {
+        RelayError::io_error(&parent.to_string_lossy(), &err.to_string())
+    })?;
+
+    let tmp_path = PathBuf::from(format!("{}.tmp", path.to_string_lossy()));
+    let label = path.to_string_lossy();
+    fs::write(&tmp_path, content.as_bytes()).map_err(|err| {
+        let _ = fs::remove_file(&tmp_path);
+        RelayError::io_error(&label, &err.to_string())
+    })?;
+
+    // Windows 上 rename 目标已存在会失败，先移除旧文件；Unix 上直接覆盖即可。
+    if cfg!(windows) && path.exists() {
+        let _ = fs::remove_file(path);
+    }
+    fs::rename(&tmp_path, path).map_err(|err| {
+        let _ = fs::remove_file(&tmp_path);
+        RelayError::io_error(&label, &err.to_string())
+    })?;
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct ConfigStore {
     path: PathBuf,
@@ -52,27 +83,7 @@ impl ConfigStore {
         let content = normalized
             .to_json()
             .map_err(|err| RelayError::io_error("usopp-config.txt", &err.to_string()))?;
-
-        let parent = self.base_dir();
-        fs::create_dir_all(&parent).map_err(|err| {
-            RelayError::io_error(&parent.to_string_lossy(), &err.to_string())
-        })?;
-
-        let tmp_path = PathBuf::from(format!("{}.tmp", self.path.to_string_lossy()));
-        fs::write(&tmp_path, content.as_bytes()).map_err(|err| {
-            let _ = fs::remove_file(&tmp_path);
-            RelayError::io_error("usopp-config.txt", &err.to_string())
-        })?;
-
-        // Windows 上 rename 目标已存在会失败，先移除旧文件；Unix 上直接覆盖即可。
-        if cfg!(windows) && self.path.exists() {
-            let _ = fs::remove_file(&self.path);
-        }
-        fs::rename(&tmp_path, &self.path).map_err(|err| {
-            let _ = fs::remove_file(&tmp_path);
-            RelayError::io_error("usopp-config.txt", &err.to_string())
-        })?;
-        Ok(())
+        atomic_write_text(&self.path, &content)
     }
 }
 

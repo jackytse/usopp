@@ -170,7 +170,15 @@ const createItems = computed(() => [
     "
     aria-label="中转任务树"
   >
-    <div v-show="!props.collapsed" class="flex h-full min-w-0 flex-col">
+    <div
+      class="flex h-full min-w-[200px] flex-1 flex-col transition-opacity"
+      :class="
+        props.collapsed
+          ? 'pointer-events-none opacity-0 duration-[80ms]'
+          : 'opacity-100 delay-200 duration-150'
+      "
+      :aria-hidden="props.collapsed ? 'true' : undefined"
+    >
       <!-- 原型 .sidebar-head：padding 14px 14px 10px -->
       <div class="shrink-0 px-3.5 pt-3.5 pb-2.5">
         <div class="flex items-center gap-2">

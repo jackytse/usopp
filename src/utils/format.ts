@@ -13,6 +13,22 @@ export function formatHex(bytes: ArrayLike<number>): string {
   return parts.join(" ");
 }
 
+/**
+ * 把快照中的 hex 字符串还原为字节数组。
+ *
+ * 容忍空格/小写/奇数长度：去掉空白后每两位一组，最后一半个字节丢弃，
+ * 非法字符按 0 处理，保证坏数据不会让刷新恢复流程抛错。
+ */
+export function hexToBytes(hex: string): number[] {
+  if (typeof hex !== "string" || hex.length === 0) return [];
+  const compact = hex.replace(/\s+/g, "");
+  const pairs = compact.match(/.{2}/g) ?? [];
+  return pairs.map((pair) => {
+    const value = Number.parseInt(pair, 16);
+    return Number.isFinite(value) ? value & 0xff : 0;
+  });
+}
+
 /** UTF-8 容错解码，非法字节以替换字符显示。 */
 export function decodeUtf8(bytes: ArrayLike<number>): string {
   const array = Uint8Array.from(bytes as ArrayLike<number>);

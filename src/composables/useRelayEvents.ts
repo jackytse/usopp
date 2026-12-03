@@ -125,10 +125,15 @@ export function useRelayEvents(): void {
 
   onMounted(() => {
     void register();
-    // 唯一的 1s 时钟：连接采样 + 桶裁剪 + 运行时间刷新。onUnmounted 必须清理。
+    // 全应用唯一的数据刷新 1s 时钟：禁止新增第二个定时器/组件内轮询。
+    // 连接采样 + 桶裁剪 + 运行时间刷新；onUnmounted 必须清理。
     clockId = window.setInterval(() => {
       appState.sampleConnections();
       appState.tickCharts();
+      // 转发期间主动向后端拉取状态：时钟常驻，拉取由 action 内置 in-flight/静默降级。
+      if (!appState.demoMode && appState.runningTaskCount > 0) {
+        void appState.refreshInstanceStatuses();
+      }
       // 已关闭任务的 dedupe key 不再需要，避免长时间运行后无限增长。
       for (const key of lastEventAt.keys()) {
         const tabId = key.split("|", 1)[0] ?? "";

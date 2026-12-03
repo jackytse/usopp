@@ -14,3 +14,9 @@ export function isMacOS(): boolean {
   if (typeof navigator === "undefined") return false;
   return /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
 }
+
+/** 是否 Windows（仅 Windows 在应用标题栏右侧绘制自定义最小化/最大化/关闭按钮）。 */
+export function isWindows(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Windows/i.test(navigator.userAgent);
+}

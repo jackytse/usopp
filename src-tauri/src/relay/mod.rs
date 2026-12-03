@@ -3,16 +3,19 @@
 pub mod forward;
 pub mod instance;
 pub mod manager;
+pub mod recorder;
 pub mod tcp;
 pub mod udp;
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter};
 
 use crate::error::RelayError;
+use crate::models::config::PersistedConfig;
 use crate::models::events::{
     InstanceStatus, RelayDataEvent, RelayErrorEvent, EVENT_DATA, EVENT_ERROR, EVENT_STATUS,
 };
@@ -20,6 +23,7 @@ use crate::models::events::{
 pub use forward::ForwardTask;
 pub use instance::RelayInstance;
 pub use manager::RelayManager;
+pub use recorder::RuntimeRecorder;
 pub use tcp::TcpRelay;
 pub use udp::UdpRelay;
 
@@ -34,16 +38,20 @@ pub const DATA_BATCH_SIZE: usize = 200;
 pub struct EventSink {
     app: Option<AppHandle>,
     pending: Arc<Mutex<Vec<RelayDataEvent>>>,
+    /// 运行时记录器：所有 data/status/error 事件都经此出口记录，null() 下为空。
+    recorder: Option<Arc<RuntimeRecorder>>,
 }
 
 /// 架构文档中的 TauriEventSink 即绑定 AppHandle 的 EventSink。
 pub type TauriEventSink = EventSink;
 
 impl EventSink {
-    pub fn new(app: AppHandle) -> Self {
+    /// 桌面入口：构造记录器并复用既有 32ms flusher 做 1s 节流落盘。
+    pub fn new(app: AppHandle, runtime_path: PathBuf) -> Self {
         let sink = Self {
             app: Some(app),
             pending: Arc::new(Mutex::new(Vec::new())),
+            recorder: Some(Arc::new(RuntimeRecorder::new(runtime_path))),
         };
         let flusher = sink.clone();
         // 本方法在 Tauri setup 回调中调用，该上下文没有 Tokio 1.x reactor。
@@ -54,20 +62,45 @@ impl EventSink {
             loop {
                 ticker.tick().await;
                 flusher.flush_data();
+                flusher.tick_recorder_flush();
             }
         });
         sink
     }
 
-    /// 无窗口的纯逻辑测试使用。
+    /// 无窗口的纯逻辑测试使用：不启动 ticker，也不产生文件 I/O。
     pub fn null() -> Self {
         Self {
             app: None,
             pending: Arc::new(Mutex::new(Vec::new())),
+            recorder: None,
+        }
+    }
+
+    /// 取出与 sink 共享的同一个记录器，供 `app.manage()` 注册 IPC 状态。
+    pub fn recorder(&self) -> Option<Arc<RuntimeRecorder>> {
+        self.recorder.clone()
+    }
+
+    /// 把配置中的地址簿同步给记录器，供系统事件地址列派生。
+    pub fn update_address_book(&self, cfg: &PersistedConfig) {
+        if let Some(recorder) = &self.recorder {
+            recorder.update_address_book(cfg);
+        }
+    }
+
+    /// 由 32ms flusher 调用；节流逻辑在 recorder 内部，不新增定时器。
+    pub fn tick_recorder_flush(&self) {
+        if let Some(recorder) = &self.recorder {
+            recorder.tick_flush();
         }
     }
 
     pub fn emit_data(&self, event: RelayDataEvent) {
+        // 先落内存环形缓冲，再发 WebView；记录失败不影响既有事件链路。
+        if let Some(recorder) = &self.recorder {
+            recorder.record_data(&event);
+        }
         let batch: Vec<RelayDataEvent> = {
             let mut pending = lock_mutex(&self.pending);
             pending.push(event);
@@ -97,17 +130,22 @@ impl EventSink {
     }
 
     pub fn emit_status(&self, status: InstanceStatus) {
+        if let Some(recorder) = &self.recorder {
+            recorder.record_status(&status);
+        }
         if let Some(app) = &self.app {
             let _ = app.emit(EVENT_STATUS, status);
         }
     }
 
     pub fn emit_error(&self, error: RelayErrorEvent) {
+        if let Some(recorder) = &self.recorder {
+            recorder.record_error(&error);
+        }
         if let Some(app) = &self.app {
             let _ = app.emit(EVENT_ERROR, error);
         }
     }
-
 }
 
 /// 所有转发组件共享的上下文。

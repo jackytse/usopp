@@ -42,6 +42,12 @@ pub enum Direction {
     LR,
 }
 
+impl Default for Direction {
+    fn default() -> Self {
+        Direction::RR
+    }
+}
+
 impl Direction {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -73,7 +79,7 @@ impl RelayDataEvent {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub struct InstanceStatus {
     pub instance_id: String,

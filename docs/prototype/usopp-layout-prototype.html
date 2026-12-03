@@ -110,8 +110,10 @@
   .rail-dot { position: absolute; right: 7px; top: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--danger); }
 
   /* 任务侧栏 */
-  .sidebar { width: 288px; flex: none; display: flex; flex-direction: column; min-height: 0; background: #fff; border-right: 1px solid var(--border); transition: width .2s ease; }
-  .sidebar.collapsed { width: 0; overflow: hidden; border-right: 0; }
+  .sidebar { width: 288px; flex: none; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: #fff; border-right: 1px solid var(--border); transition: width .2s ease; }
+  .sidebar.collapsed { width: 0; border-right: 0; }
+  .sidebar-inner { width: 100%; min-width: 200px; flex: 1; min-height: 0; display: flex; flex-direction: column; opacity: 1; transition: opacity .14s ease .2s; }
+  .sidebar.collapsed .sidebar-inner { opacity: 0; pointer-events: none; transition: opacity .08s ease; }
   /* 任务栏宽度拖动条 */
   .sidebar-resizer { width: 5px; flex: none; position: relative; cursor: col-resize; z-index: 5; background: transparent; }
   .sidebar-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 2px; width: 1px; background: var(--border); transition: background .15s, width .15s, left .15s; }
@@ -184,7 +186,7 @@
   .view-tab .unread { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); }
   .tab-add { align-self: center; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--muted); display: grid; place-items: center; margin-left: 6px; }
   .tab-add:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-  .add-menu { position: absolute; top: 42px; right: 18px; z-index: 20; background: #fff; border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 12px 30px rgba(15,23,42,.14); padding: 6px; min-width: 168px; display: none; }
+  .add-menu { position: absolute; top: 0; left: 0; z-index: 20; background: #fff; border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 12px 30px rgba(15,23,42,.14); padding: 6px; min-width: 168px; display: none; }
   .add-menu.open { display: block; }
   .add-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; color: var(--text); text-align: left; }
   .add-menu button:hover { background: var(--surface-hover); }
@@ -287,11 +289,11 @@
   /* 方向配色对齐功能参考图：RR 蓝、LR 红；连接事件用中性灰，避免与报文混淆 */
   .console-line .dir { color: #8ec5ff; flex: none; }
   .console-line .dir.lr { color: #ffadad; }
-  .console-line .dir.sys { color: var(--console-muted); }
-  .console-line .payload { color: var(--console-fg); }
+  .console-line .dir.sys { color: var(--console-muted); flex: 0 1 auto; min-width: 0; }
+  .console-line .payload { color: var(--console-fg); flex: 1 1 auto; min-width: 0; }
   .console-line .payload.hex { color: var(--console-hex); }
-  .console-line .sys-addr { color: #cbd5e1; }
-  .console-line .sys-act { color: #86efac; }
+  .console-line .sys-addr { color: #cbd5e1; flex: 0 0 auto; white-space: nowrap; }
+  .console-line .sys-act { color: #86efac; flex: 0 0 auto; white-space: nowrap; margin-left: auto; }
   .console-line .sys-act.off { color: #fca5a5; }
   .parsed-block { background: rgba(37,99,235,.10); border-left: 2px solid #60a5fa; border-radius: 0 6px 6px 0; padding: 7px 10px; margin: 0 0 6px 2px; }
   .parsed-title { font-size: 11.5px; color: #bfdbfe; font-weight: 600; margin-bottom: 5px; }
@@ -451,7 +453,6 @@
     .view-tab { padding: 0 8px; font-size: 12px; gap: 5px; }
     .view-tab .icon.sm { width: 13px; height: 13px; }
     .tab-add { margin-left: 2px; width: 26px; height: 26px; }
-    .add-menu { right: 8px; }
   }
   @media (max-width: 900px) {
     .sidebar { width: 220px; }
@@ -487,7 +488,6 @@
     .titlebar { height: 38px; }
     .tabbar { height: 42px; }
     .statusbar { height: 28px; }
-    .add-menu { top: 38px; }
   }
 </style>
 </head>
@@ -553,20 +553,22 @@
     </nav>
 
     <aside class="sidebar" id="sidebar">
-      <div class="sidebar-head">
-        <h2>中转任务</h2><span class="count-pill" id="taskCount">6</span>
-        <span class="grow"></span>
-        <button class="icon-btn" id="collapseBtn" title="收起侧栏"><svg class="icon sm"><use href="#i-panel"/></svg></button>
-        <button class="icon-btn" id="sideAdd" title="新建任务"><svg class="icon sm"><use href="#i-plus"/></svg></button>
-      </div>
-      <div class="filter-wrap">
-        <svg class="icon sm"><use href="#i-search"/></svg>
-        <input class="filter-input" id="filterInput" placeholder="筛选任务名称 / 地址 / 协议" autocomplete="off">
-        <button class="icon-btn filter-clear" id="filterClear" title="清除筛选"><svg class="icon sm"><use href="#i-x"/></svg></button>
-      </div>
-      <div class="tree" id="taskTree"></div>
-      <div class="sidebar-foot">
-        <span class="status-dot on"></span><span id="sideRunning">2 个运行中</span>
+      <div class="sidebar-inner">
+        <div class="sidebar-head">
+          <h2>中转任务</h2><span class="count-pill" id="taskCount">6</span>
+          <span class="grow"></span>
+          <button class="icon-btn" id="collapseBtn" title="收起侧栏"><svg class="icon sm"><use href="#i-panel"/></svg></button>
+          <button class="icon-btn" id="sideAdd" title="新建任务"><svg class="icon sm"><use href="#i-plus"/></svg></button>
+        </div>
+        <div class="filter-wrap">
+          <svg class="icon sm"><use href="#i-search"/></svg>
+          <input class="filter-input" id="filterInput" placeholder="筛选任务名称 / 地址 / 协议" autocomplete="off">
+          <button class="icon-btn filter-clear" id="filterClear" title="清除筛选"><svg class="icon sm"><use href="#i-x"/></svg></button>
+        </div>
+        <div class="tree" id="taskTree"></div>
+        <div class="sidebar-foot">
+          <span class="status-dot on"></span><span id="sideRunning">2 个运行中</span>
+        </div>
       </div>
     </aside>
     <div class="sidebar-resizer" id="sidebarResizer" title="拖动调整任务栏宽度 · 双击复位"></div>
@@ -649,7 +651,6 @@
                 <div class="sub" id="cfgSub">每个任务独立承载一个中转实例，配置互不影响</div>
               </div>
               <span class="grow"></span>
-              <button class="btn sm" id="renameFromConfig"><svg class="icon sm"><use href="#i-pencil"/></svg>重命名</button>
               <button class="btn sm" id="saveParams"><svg class="icon sm"><use href="#i-download"/></svg>保存参数</button>
             </div>
             <div class="config-grid" id="configGrid"></div>
@@ -857,7 +858,7 @@
       <ol class="help-steps">
         <li>按 <b>+</b> 可新建多个标签，每个标签只承载一个实例，配置与运行状态互相隔离。</li>
         <li>左侧任务树按<b>运行中 / 已停止</b>分组；点分组标题可折叠，顶部输入框可按名称、地址、协议筛选。</li>
-        <li><b>保存参数</b>会把标签结构、开关状态、发送历史写入本机 usopp-config.txt，下次启动自动恢复。</li>
+        <li><b>保存参数</b>会把当前任务导出为 JSON 文件，并在系统对话框中由你选择保存位置与文件名。</li>
         <li>「接收超时」基于连接态判定：链路异常或断开即提示，恢复后自动消除，不看收包间隔。</li>
       </ol>
 
@@ -1665,7 +1666,7 @@
           ? '<button class="btn sm" data-action="stoplisten">' + icon('stop', 'sm') + '停止监听</button>'
           : '<button class="btn sm primary" data-action="listen">' + icon('play', 'sm') + '开始监听</button>') +
         '<span class="status-line"><i class="status-dot ' + (!t.terminalListening ? '' : (t.terminalUp ? 'on' : 'warn')) + '"></i>' +
-        (!t.terminalListening ? '未开启监听' : (t.terminalUp ? '终端已连接' : '等待终端接入')) + '</span>' +
+        (!t.terminalListening ? '未开启监听' : (t.terminalUp ? '已连接' : '等待终端接入')) + '</span>' +
         '</div></div></div>';
     } else {
       html += '<div class="card">' + head('平台', '远端 UDP 地址与本地监听端口', 'plug') +
@@ -1890,11 +1891,35 @@
   });
   $('#filterClear').addEventListener('click', () => { filterText = ''; $('#filterInput').value = ''; renderTree(); });
   $('#collapseBtn').addEventListener('click', toggleSidebar);
+  let addMenuTrigger = '';
+  function positionAddMenu(trigger) {
+    const menu = $('#addMenu');
+    menu.classList.add('open');
+    const host = menu.offsetParent || $('.window');
+    const hostRect = host.getBoundingClientRect();
+    const rect = trigger.getBoundingClientRect();
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    let left = rect.left - hostRect.left;
+    let top = rect.bottom - hostRect.top + 6;
+    if (left + width > hostRect.width - 8) left = rect.right - hostRect.left - width;
+    if (top + height > hostRect.height - 8) top = rect.top - hostRect.top - height - 6;
+    menu.style.left = Math.max(8, left) + 'px';
+    menu.style.top = Math.max(8, top) + 'px';
+  }
   ['sideAdd', 'tabAdd'].forEach((id) => $('#' + id).addEventListener('click', (e) => {
-    e.stopPropagation(); $('#addMenu').classList.toggle('open');
+    e.stopPropagation();
+    const menu = $('#addMenu');
+    if (menu.classList.contains('open') && addMenuTrigger === id) {
+      menu.classList.remove('open'); addMenuTrigger = ''; return;
+    }
+    addMenuTrigger = id;
+    positionAddMenu($('#' + id));
   }));
   document.addEventListener('click', (e) => {
-    if (!e.target.closest('#addMenu') && !e.target.closest('#sideAdd') && !e.target.closest('#tabAdd')) $('#addMenu').classList.remove('open');
+    if (!e.target.closest('#addMenu') && !e.target.closest('#sideAdd') && !e.target.closest('#tabAdd')) {
+      $('#addMenu').classList.remove('open'); addMenuTrigger = '';
+    }
   });
   $('#addMenu').addEventListener('click', (e) => {
     const b = e.target.closest('[data-add]'); if (!b) return;
@@ -1915,7 +1940,7 @@
     if (subView === 'activity') renderCharts(); else renderDetail();
   });
   $('#refreshBtn').addEventListener('click', () => { renderAll(); toast('已刷新当前任务状态与统计'); });
-  $('#saveParams').addEventListener('click', () => toast('参数已保存到 usopp-config.txt（' + tasks.length + ' 个任务）'));
+  $('#saveParams').addEventListener('click', () => toast('已保存为 JSON 文件（演示）'));
   $('#toggleRun').addEventListener('click', () => toggleRun());
   // 平台与终端各自独立连接；两端都在线才算「转发中」
   function syncRelay(t, wasRunning) {
@@ -1977,7 +2002,7 @@
       toast('已关闭自动滚动（检测到向上滚动）');
     }
   });
-  $('#hexToggle').addEventListener('change', (e) => { active().hex = e.target.checked; renderConsole(); renderConfig(); toast('展示模式已切换为' + (e.target.checked ? '十六进制' : '文本')); });
+  $('#hexToggle').addEventListener('change', (e) => { const t = active(); const usopp = window.__usopp; t.hex = e.target.checked; if (usopp && usopp.isWired(t.id)) usopp.updateConfig(t, 'hex', e.target.checked); renderConsole(); renderConfig(); toast('展示模式已切换为' + (e.target.checked ? '十六进制' : '文本')); });
   $('#parseToggle').addEventListener('change', (e) => {
     active().parseEnabled = e.target.checked;
     renderConsole();
@@ -2125,7 +2150,6 @@
   // 重命名：任务树铅笔 / 双击任务名 / 概览标题铅笔 / 配置页按钮，四处入口
   $('#renameFromOverview').addEventListener('click', () => openRename(activeId));
   $('#deleteFromOverview').addEventListener('click', () => openDelete(activeId));
-  $('#renameFromConfig').addEventListener('click', () => openRename(activeId));
   $('#closeRename').addEventListener('click', () => $('#renameModal').classList.remove('open'));
   $('#cancelRename').addEventListener('click', () => $('#renameModal').classList.remove('open'));
   $('#confirmRename').addEventListener('click', confirmRename);
@@ -2256,7 +2280,11 @@
     renderStatusbar();
   }, 1600);
 
-  setInterval(() => { $('#barClock').textContent = fmtTime(now()).slice(11); }, 1000);
+  setInterval(() => {
+    $('#barClock').textContent = fmtTime(now()).slice(11);
+    const activeTask = visibleTasks().find((t) => t.id === activeId);
+    if (activeTask && activeTask.running) renderOverview();
+  }, 1000);
 
   renderAll();
   const VIEWS = ['overview', 'data', 'config', 'send', 'history'];

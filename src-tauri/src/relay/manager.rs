@@ -24,6 +24,8 @@ impl RelayManager {
             eprintln!("[usopp] 读取配置失败，使用默认配置: {}", err.message);
             PersistedConfig::default()
         });
+        // 地址簿来自任务配置，构造期用刚读到的配置同步一次，避免在 async 上下文里阻塞取锁。
+        sink.update_address_book(&config);
         Self {
             instances: tokio::sync::Mutex::new(HashMap::new()),
             config: tokio::sync::Mutex::new(config),
@@ -178,6 +180,7 @@ impl RelayManager {
         let mut current = self.config.lock().await;
         *current = cfg;
         current.normalize();
+        self.sink.update_address_book(&current);
         Ok(())
     }
 
@@ -218,6 +221,22 @@ impl RelayManager {
         }
         fs::write(&path, text.as_bytes())
             .map_err(|err| RelayError::io_error("logs", &err.to_string()))?;
+        Ok(path)
+    }
+
+    /// 把当前中转任务 JSON 写入用户在保存对话框中选定的路径。
+    /// 与日志导出分开：这里写入 UTF-8 原文，不做换行规范化，也不改动既有 export_log_to。
+    pub fn write_export_file(
+        &self,
+        content: &str,
+        path: PathBuf,
+    ) -> Result<PathBuf, RelayError> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| RelayError::io_error("config", &err.to_string()))?;
+        }
+        fs::write(&path, content.as_bytes())
+            .map_err(|err| RelayError::io_error("config", &err.to_string()))?;
         Ok(path)
     }
 
