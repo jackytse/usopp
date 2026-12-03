@@ -13,7 +13,7 @@ const appState = useAppState();
     class="grid min-h-0 flex-1 grid-rows-[auto_minmax(7rem,1fr)_auto] gap-2 overflow-x-hidden overflow-y-auto p-2"
   >
     <template v-if="appState.activeTab">
-      <section class="min-h-0 overflow-hidden rounded-xl border border-muted bg-elevated/40">
+      <section class="min-h-max overflow-hidden rounded-xl border border-muted bg-elevated/40">
         <div class="flex shrink-0 items-center gap-2 border-b border-muted px-2.5 py-1">
           <UIcon name="i-lucide-settings-2" class="size-3.5 shrink-0 text-muted" />
           <span class="truncate text-xs font-semibold text-highlighted">
