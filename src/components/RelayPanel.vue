@@ -20,8 +20,8 @@ const appState = useAppState();
             {{ appState.activeTab.mode }} 中转配置
           </span>
         </div>
-        <!-- TCP/UDP 配置区都常驻展开，区域内滚动；字段通过滚动全部可达。 -->
-        <div class="panel-scroll max-h-[min(15vh,7rem)] overflow-y-auto p-2">
+        <!-- TCP/UDP 配置区常驻完整展开，不设内部滚动条；内容自然撑开。 -->
+        <div class="p-2">
           <TcpConfig
             v-if="appState.activeTab.mode === 'TCP'"
             :key="appState.activeTab.tabId + '-tcp'"

@@ -120,7 +120,7 @@ export function createDefaultSettings(): GlobalSettings {
     forwardDefault: true,
     timeoutSeconds: 3,
     autoScroll: true,
-    sendAreaVisible: true,
+    sendAreaVisible: false,
     autoCheckUpdate: true,
   };
 }

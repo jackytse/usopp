@@ -134,7 +134,7 @@ impl Default for GlobalSettings {
             forward_default: true,
             timeout_seconds: 3,
             auto_scroll: true,
-            send_area_visible: true,
+            send_area_visible: false,
             auto_check_update: true,
         }
     }
