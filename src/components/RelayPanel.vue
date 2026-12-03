@@ -10,7 +10,7 @@ const appState = useAppState();
 
 <template>
   <main
-    class="grid min-h-0 flex-1 grid-rows-[auto_minmax(12.25rem,1fr)_auto] gap-2 overflow-x-hidden overflow-y-auto p-2"
+    class="grid min-h-0 flex-1 grid-rows-[auto_minmax(7rem,1fr)_auto] gap-2 overflow-x-hidden overflow-y-auto p-2"
   >
     <template v-if="appState.activeTab">
       <section class="min-h-0 overflow-hidden rounded-xl border border-muted bg-elevated/40">

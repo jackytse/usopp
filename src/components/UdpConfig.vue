@@ -64,7 +64,7 @@ function statusTone(): "success" | "warning" | "neutral" {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-2 lg:grid-cols-3">
+  <div class="grid grid-cols-1 gap-2 md:grid-cols-3">
     <UCard variant="subtle" :ui="{ header: 'px-2.5 py-1 sm:px-2.5', body: 'p-2 sm:p-2' }">
       <template #header>
         <div class="flex items-center gap-2">
