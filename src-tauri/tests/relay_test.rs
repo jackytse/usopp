@@ -11,7 +11,10 @@ use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use usopp_lib::error::{ErrorCode, RelayError};
 use usopp_lib::models::config::{RelayMode, SendHistoryEntry, TabMeta, TcpConfig, UdpConfig};
 use usopp_lib::models::events::InstanceStatus;
-use usopp_lib::relay::{should_emit_limit_alert, EventSink, ForwardTask, RelayContext, TcpRelay, UdpRelay};
+use usopp_lib::relay::tcp::TERMINAL_REPLACED_MESSAGE;
+use usopp_lib::relay::{
+    should_emit_limit_alert, EventSink, ForwardTask, RelayContext, TcpRelay, UdpRelay,
+};
 
 fn make_context() -> RelayContext {
     RelayContext {
@@ -189,4 +192,55 @@ async fn create_instance_records_tab_id_and_mode() {
     assert_eq!(tab.tab_id, "tab-fixed");
     assert_eq!(tab.mode.as_str(), "UDP");
     assert!(tab.udp_config.forward_enabled);
+}
+
+#[tokio::test]
+async fn new_terminal_replacement_emits_status_event() {
+    // 新终端抢占旧连接时，必须上报一条系统事件，否则旧终端被静默顶掉、用户无从得知。
+    let local_port = free_port();
+    let (sink, log) = EventSink::with_status_log();
+    let ctx = RelayContext {
+        instance_id: "replace-test".to_string(),
+        sink,
+        status: Arc::new(Mutex::new(InstanceStatus::new("replace-test".to_string()))),
+        forward_flag: Arc::new(AtomicBool::new(true)),
+    };
+    let cfg = TcpConfig {
+        platform_ip: "127.0.0.1".to_string(),
+        platform_url: String::new(),
+        platform_port: 0,
+        local_listen_port: local_port,
+        forward_enabled: true,
+        hex_display: false,
+    };
+    let mut relay = TcpRelay::new(cfg.clone(), &ctx);
+    relay.listen_terminal(local_port, &ctx).await.expect("监听应成功");
+
+    let first = TcpStream::connect(("127.0.0.1", local_port))
+        .await
+        .expect("第一个终端应能接入");
+    // 等 accept 循环处理首个接入。
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let messages_after_first = log.lock().expect("日志锁可用").len();
+    assert!(messages_after_first >= 1, "首个终端接入应上报状态事件");
+
+    let second = TcpStream::connect(("127.0.0.1", local_port))
+        .await
+        .expect("第二个终端应能接入");
+    // 轮询等待抢占事件（accept 与事件上报是异步的）。
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut saw_replacement = false;
+    while Instant::now() < deadline {
+        let messages = log.lock().expect("日志锁可用").clone();
+        if messages.iter().any(|m| m == TERMINAL_REPLACED_MESSAGE) {
+            saw_replacement = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(saw_replacement, "新终端抢占应上报「终端连接已由新接入替换」事件");
+
+    drop(first);
+    drop(second);
+    relay.stop(&ctx).await;
 }

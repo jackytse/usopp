@@ -6,6 +6,7 @@ import {
   formatHex,
   formatLogLine,
   formatTimestamp,
+  isRepeatableSystemStatus,
 } from "@/utils/format";
 import type { RelayDataEvent } from "@/types/relay";
 
@@ -44,5 +45,15 @@ describe("format utils", () => {
   it("formats byte counts for display", () => {
     expect(formatByteCount(512)).toBe("512 B");
     expect(formatByteCount(2048)).toBe("2.0 KB");
+  });
+
+  it("识别反复发生的连接/断开事件，避免永久去重吞掉后续事件", () => {
+    expect(isRepeatableSystemStatus("终端已接入，开始双向透传")).toBe(true);
+    expect(isRepeatableSystemStatus("终端连接已断开，等待重新接入")).toBe(true);
+    expect(isRepeatableSystemStatus("终端连接异常，读取失败")).toBe(true);
+    expect(isRepeatableSystemStatus("终端连接已由新接入替换")).toBe(true);
+    expect(isRepeatableSystemStatus("平台连接异常，读取失败")).toBe(true);
+    expect(isRepeatableSystemStatus("转发中")).toBe(false);
+    expect(isRepeatableSystemStatus("已开始监听，等待终端接入")).toBe(false);
   });
 });

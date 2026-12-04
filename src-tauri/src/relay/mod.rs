@@ -1,6 +1,7 @@
 //! 转发模块：事件出口、共享上下文与 TCP/UDP/任务实现。
 
 pub mod forward;
+pub mod frame;
 pub mod instance;
 pub mod manager;
 pub mod recorder;
@@ -21,6 +22,7 @@ use crate::models::events::{
 };
 
 pub use forward::ForwardTask;
+pub use frame::FrameSplitter;
 pub use instance::RelayInstance;
 pub use manager::RelayManager;
 pub use recorder::RuntimeRecorder;
@@ -40,6 +42,8 @@ pub struct EventSink {
     pending: Arc<Mutex<Vec<RelayDataEvent>>>,
     /// 运行时记录器：所有 data/status/error 事件都经此出口记录，null() 下为空。
     recorder: Option<Arc<RuntimeRecorder>>,
+    /// 测试专用：记录 emit_status 的 message 序列；生产构造下为 None。
+    status_log: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 /// 架构文档中的 TauriEventSink 即绑定 AppHandle 的 EventSink。
@@ -52,6 +56,7 @@ impl EventSink {
             app: Some(app),
             pending: Arc::new(Mutex::new(Vec::new())),
             recorder: Some(Arc::new(RuntimeRecorder::new(runtime_path))),
+            status_log: None,
         };
         let flusher = sink.clone();
         // 本方法在 Tauri setup 回调中调用，该上下文没有 Tokio 1.x reactor。
@@ -74,7 +79,22 @@ impl EventSink {
             app: None,
             pending: Arc::new(Mutex::new(Vec::new())),
             recorder: None,
+            status_log: None,
         }
+    }
+
+    /// 测试专用：构造一个记录 status message 序列的 sink，用于断言系统事件上报。
+    pub fn with_status_log() -> (Self, Arc<Mutex<Vec<String>>>) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        (
+            Self {
+                app: None,
+                pending: Arc::new(Mutex::new(Vec::new())),
+                recorder: None,
+                status_log: Some(log.clone()),
+            },
+            log,
+        )
     }
 
     /// 取出与 sink 共享的同一个记录器，供 `app.manage()` 注册 IPC 状态。
@@ -130,6 +150,9 @@ impl EventSink {
     }
 
     pub fn emit_status(&self, status: InstanceStatus) {
+        if let Some(log) = &self.status_log {
+            lock_mutex(log).push(status.message.clone());
+        }
         if let Some(recorder) = &self.recorder {
             recorder.record_status(&status);
         }

@@ -1,5 +1,7 @@
 # Usopp 新版 UI（v2）增量 PRD
 
+> **时效说明（Vue 上线收尾）**：本文为历史阶段（UI v2 组件化）的需求文档。原型 `docs/prototype/usopp-layout-prototype.html` 与 `src/prototypeBridge.ts` **已归档，仅供回退/参考，不再维护双轨一致性**；**Vue 为当前唯一运行时**。文中"SSOT / 设计基线 / 视觉基线"等表述均为当时的历史口径，现行方案见 `docs/system_design.md`。
+
 | 项目 | 内容 |
 | --- | --- |
 | 文档名称 | Usopp 新版 UI 实现增量 PRD |

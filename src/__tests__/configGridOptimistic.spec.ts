@@ -134,7 +134,7 @@ function deferred<T>() {
 }
 
 describe("configGridClick WIRED 三态即时反馈", () => {
-  it("listen 点击后立即显示「停止监听 + 等待终端接入」，成功后保持", async () => {
+  it("listen 点击后立即显示「停止监听 + 等待接入」，成功后保持", async () => {
     const task = makeTask();
     const gate = deferred<{ ok: boolean; message: string }>();
     const h = makeHarness(task, () => gate.promise);
@@ -148,7 +148,7 @@ describe("configGridClick WIRED 三态即时反馈", () => {
 
     gate.resolve({ ok: true, message: "" });
     await vi.waitFor(() => expect(h.toasts).toHaveLength(1));
-    expect(h.toasts[0]).toEqual({ msg: "已开始监听，等待终端接入", err: false });
+    expect(h.toasts[0]).toEqual({ msg: "已开始监听，等待接入", err: false });
   });
 
   it("stoplisten 点击后立即回「开始监听 + 未开启监听」", async () => {

@@ -95,7 +95,19 @@ export function pruneBuckets(series: ChartSeries, nowMs: number): void {
   }
   const last = series.buckets[series.buckets.length - 1];
   if (!last || last.bucketStartMs < latest) {
-    series.buckets.push(createChartBucket(latest));
+    // 连接数是状态量（level），不是每秒归零的增量：未采样的占位桶必须沿用最近
+    // 一次真实采样值。否则 1s 时钟抖动漏采样时，占位桶的 0 会被 seriesToPoints
+    // 当真实活动连接数渲染，曲线在 2/0 之间来回波动（后端快照并无可疑 0）。
+    let connections = 0;
+    for (let index = series.buckets.length - 1; index >= 0; index -= 1) {
+      if (series.buckets[index].hasConnectionSample) {
+        connections = series.buckets[index].connections;
+        break;
+      }
+    }
+    const bucket = createChartBucket(latest);
+    bucket.connections = connections;
+    series.buckets.push(bucket);
   }
   if (series.buckets.length > MAX_BUCKETS) {
     series.buckets.splice(0, series.buckets.length - MAX_BUCKETS);
@@ -105,4 +117,27 @@ export function pruneBuckets(series: ChartSeries, nowMs: number): void {
 /** 把桶序列映射为 SVG 绘图所需的数值数组，最多返回 30 点。 */
 export function seriesToPoints(buckets: ChartBucket[], key: BucketCountKey): number[] {
   return buckets.slice(-MAX_BUCKETS).map((bucket) => bucket[key]);
+}
+
+/**
+ * 计算图表 Y 轴量程。
+ *
+ * - 默认沿用调用方给定的固定 max（连接数 / 内存 / 吞吐的既有语义不变）。
+ * - `autoExpand=true` 时以 max 为下限，数据超过 max 时取 `ceil(dataMax * 1.2)`，
+ *   避免固定上限把曲线压平（报文速率图专用）。
+ * - 无 max 且非 autoExpand 时按数据自动量程，最小为 1。
+ */
+export function resolveAxisMax(values: number[], max?: number, autoExpand = false): number {
+  let largest = 0;
+  for (const value of values) {
+    if (Number.isFinite(value)) largest = Math.max(largest, value);
+  }
+  const auto = Math.max(1, Math.ceil(largest * 1.2));
+  if (autoExpand) {
+    const floor = max != null && max > 0 ? max : 1;
+    // 仅在数据真正超过基准上限时扩展，避免 dataMax=7/8 时量程抖动到 9/10。
+    return largest > floor ? auto : floor;
+  }
+  if (max != null && max > 0) return max;
+  return auto;
 }

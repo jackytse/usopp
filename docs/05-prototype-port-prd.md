@@ -1,5 +1,7 @@
 # Usopp 原型源码照搬增量 PRD
 
+> **时效说明（Vue 上线收尾）**：本文为历史阶段（原型源码照搬）的需求文档，文中"原型是唯一 SSOT/视觉 SSOT"均为当时的口径，**该阶段已被 Vue 上线取代**。原型 `docs/prototype/usopp-layout-prototype.html` 与 bridge **已归档，仅供回退/参考，不再维护双轨一致性**；**Vue 为当前唯一运行时**。现行方案见 `docs/system_design.md`。
+
 | 项目 | 内容 |
 | --- | --- |
 | 文档名称 | 原型源码照搬（Prototype Port）增量 PRD |

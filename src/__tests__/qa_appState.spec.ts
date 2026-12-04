@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { createPinia, setActivePinia } from "pinia";
-import { useAppState, MAX_DATA_PER_TAB, MAX_SEND_HISTORY } from "@/stores/appState";
+import { useAppState, MAX_SEND_HISTORY } from "@/stores/appState";
 import { createDefaultSettings } from "@/types/relay";
 import type { RelayDataEvent } from "@/types/relay";
 
@@ -74,14 +74,14 @@ describe("QA - 多标签隔离 / 历史上限 / 4007 链路", () => {
     expect(state.sendHistory.filter((e) => e.instanceId === tabB)).toHaveLength(1);
   });
 
-  it("环形缓冲上限 5000/标签，FIFO 丢弃最旧", () => {
+  it("数据缓冲无条数上限，历史全部保留", () => {
     const state = useAppState();
     const tab = state.addTab("TCP");
-    for (let i = 0; i < MAX_DATA_PER_TAB + 20; i += 1) {
+    for (let i = 0; i < 1020; i += 1) {
       state.appendData(evt(tab, "RR", i));
     }
-    expect(state.dataByTab[tab]).toHaveLength(MAX_DATA_PER_TAB);
-    expect(state.dataByTab[tab][0].payload[0]).toBe(20);
+    expect(state.dataByTab[tab]).toHaveLength(1020);
+    expect(state.dataByTab[tab][0].payload[0]).toBe(0);
   });
 
   it("发送历史 200 上限 FIFO；hydrate 时超额同样裁剪到 200", () => {

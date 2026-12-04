@@ -191,7 +191,7 @@ impl RelayManager {
             .chars()
             .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' { ch } else { '_' })
             .collect();
-        format!("usopp-log-{safe_id}-{stamp}.txt")
+        format!("usopp-log-{safe_id}-{stamp}.log")
     }
 
     /// 导出日志的默认目录（应用配置目录下的 logs），用作保存对话框起始目录。

@@ -28,11 +28,20 @@
     --chart-lr: #ea580c;
     --chart-mem: #7c3aed;
     --chart-net: #0d9488;
+    --chart-conn: #2563eb;
+    --chart-net-out: #64748b;
+    --chart-grid: #eef2f7;
     --console-bg: #0c1424;
+    --console-border: #263657;
     --console-fg: #e8eef8;
     --console-muted: #93a5c4;
-    --console-dir: #ffadad;
+    --console-direction: #8ec5ff;
+    --console-direction-rr: #8ec5ff;
+    --console-direction-lr: #ffadad;
+    --console-dir: #8ec5ff; /* 旧别名：等同 --console-direction，RR 蓝 */
     --console-hex: #8ec5ff;
+    --console-system: #93a5c4;
+    --console-hover: rgba(255,255,255,.045);
     --radius: 10px;
     --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     --mono: "JetBrains Mono", "Cascadia Code", SFMono-Regular, Consolas, monospace;
@@ -252,8 +261,8 @@
   .chart-value { font-size: 11.5px; color: var(--subtle); font-variant-numeric: tabular-nums; }
   .chart-svg { display: block; width: 100%; height: 128px; overflow: visible; }
   .chart-svg text { font-family: var(--font); font-size: 9.5px; fill: var(--subtle); }
-  .chart-svg .grid { stroke: #eef2f7; stroke-width: 1; }
-  .chart-svg .axis { stroke: #e2e8f0; stroke-width: 1; }
+  .chart-svg .grid { stroke: var(--chart-grid); stroke-width: 1; }
+  .chart-svg .axis { stroke: var(--border); stroke-width: 1; }
   .empty-note { color: var(--subtle); font-size: 12.5px; padding: 12px 0; }
 
   .detail-table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -278,29 +287,48 @@
     background: var(--console-bg); color: var(--console-fg); border-radius: 9px;
     font-family: var(--mono); font-size: 12.5px; line-height: 1.9;
   }
-  .console::-webkit-scrollbar { width: 9px; }
-  .console::-webkit-scrollbar-thumb { background: #263657; border-radius: 9px; border: 2px solid var(--console-bg); }
-  .console-line { display: flex; gap: 12px; padding: 1px 30px 1px 4px; border-radius: 4px; white-space: pre-wrap; word-break: break-all; position: relative; }
-  .console-line:hover { background: rgba(255,255,255,.045); }
-  .line-copy { position: absolute; right: 4px; top: 0; width: 22px; height: 18px; border: 0; border-radius: 4px;
+  .console { scrollbar-color: #64748b rgba(148,163,184,.08); scrollbar-width: thin; }
+  .console::-webkit-scrollbar { width: 12px; height: 12px; }
+  .console::-webkit-scrollbar-thumb { background: #64748b; border-radius: 9999px; border: 3px solid var(--console-bg); }
+  .console::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  .console::-webkit-scrollbar-track { background: rgba(148,163,184,.08); border-radius: 9999px; }
+  .console-line { display: flex; gap: 12px; padding: 1px 58px 1px 4px; border-radius: 4px; white-space: pre-wrap; word-break: break-all; position: relative; }
+  .console-line:hover { background: var(--console-hover); }
+  .line-copy, .line-parse { position: absolute; top: 0; width: 22px; height: 18px; border: 0; border-radius: 4px;
     background: rgba(148,163,184,.12); color: #94a3b8; display: grid; place-items: center; opacity: 0; cursor: pointer; }
-  .console-line:hover .line-copy, .line-copy:focus { opacity: 1; }
-  .line-copy:hover { background: rgba(96,165,250,.22); color: #bfdbfe; }
+  .line-copy { right: 4px; }
+  .line-parse { right: 30px; }
+  .console-line:hover .line-copy, .line-copy:focus, .console-line:hover .line-parse, .line-parse:focus { opacity: 1; }
+  .line-copy:hover, .line-parse:hover { background: rgba(96,165,250,.22); color: #bfdbfe; }
+  .line-parse.active { background: rgba(96,165,250,.26); color:#bfdbfe; }
   /* 方向配色对齐功能参考图：RR 蓝、LR 红；连接事件用中性灰，避免与报文混淆 */
   .console-line .dir { color: #8ec5ff; flex: none; }
   .console-line .dir.lr { color: #ffadad; }
   .console-line .dir.sys { color: var(--console-muted); flex: 0 1 auto; min-width: 0; }
   .console-line .payload { color: var(--console-fg); flex: 1 1 auto; min-width: 0; }
   .console-line .payload.hex { color: var(--console-hex); }
+  /* 报文正文按方向着色：RR 蓝、LR 红，与方向标签一致；方向规则置于 hex 之后，hex 模式同样可区分方向 */
+  .console-line .payload.rr { color: #8ec5ff; }
+  .console-line .payload.lr { color: #ffadad; }
   .console-line .sys-addr { color: #cbd5e1; flex: 0 0 auto; white-space: nowrap; }
   .console-line .sys-act { color: #86efac; flex: 0 0 auto; white-space: nowrap; margin-left: auto; }
   .console-line .sys-act.off { color: #fca5a5; }
-  .parsed-block { background: rgba(37,99,235,.10); border-left: 2px solid #60a5fa; border-radius: 0 6px 6px 0; padding: 7px 10px; margin: 0 0 6px 2px; }
-  .parsed-title { font-size: 11.5px; color: #bfdbfe; font-weight: 600; margin-bottom: 5px; }
-  .parsed-title .ok { color: #86efac; font-weight: 400; margin-left: 8px; }
-  .parsed-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 3px 14px; font-size: 11.5px; }
-  .parsed-grid span { color: #94a3b8; margin-right: 6px; }
-  .parsed-grid b { color: #e2e8f0; font-weight: 500; font-family: var(--mono); }
+  /* 报文解析浮动面板（点击行尾图标打开） */
+  .parse-popover { position: fixed; right: 28px; top: 152px; width: 352px; max-height: min(62vh, 560px); z-index: 40; display: none;
+    flex-direction: column; background: #fff; border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+    box-shadow: 0 18px 46px rgba(15,23,42,.2); }
+  .parse-popover.open { display: flex; }
+  .parse-head { flex: none; display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px 12px; border-bottom: 1px solid var(--border); }
+  .parse-head b { font-size: 13px; font-weight: 650; display: block; }
+  .parse-head span { display: block; margin-top: 3px; font-size: 11.5px; color: var(--subtle); font-family: var(--mono); }
+  .parse-head .grow { flex: 1; }
+  .parse-body { overflow: auto; padding: 4px 16px 16px; }
+  .parse-section { margin-top: 14px; }
+  .parse-section > h4 { font-size: 11px; font-weight: 650; letter-spacing: .06em; color: var(--subtle); margin: 0 0 8px; }
+  .parse-row { display: grid; grid-template-columns: 88px 1fr; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--surface-muted); font-size: 12px; line-height: 1.6; }
+  .parse-row:last-child { border-bottom: 0; }
+  .parse-row span { color: var(--muted); }
+  .parse-row b { font-weight: 500; color: var(--text); font-family: var(--mono); word-break: break-all; }
   .console-foot { flex: none; display: flex; align-items: center; gap: 16px; padding: 4px 20px 14px; font-size: 11.5px; color: var(--subtle); }
   .console-foot .grow { flex: 1; }
 
@@ -361,6 +389,8 @@
   #barText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
   .pill { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; }
   .pill b { font-weight: 550; }
+  /* 时钟固定宽度 + 等宽字体：避免不同数字宽度让状态栏右侧长度跳动。 */
+  #barClock { flex: none; width: 76px; text-align: center; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   /* 浮层 */
   #toast { position: fixed; right: 20px; bottom: 48px; z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
@@ -602,7 +632,6 @@
               <span class="grow"></span>
               <div class="page-actions">
                 <button class="btn sm" id="deleteFromOverview" title="删除当前任务"><svg class="icon sm"><use href="#i-trash"/></svg>删除</button>
-                <button class="btn sm" id="refreshBtn"><svg class="icon sm"><use href="#i-refresh"/></svg>刷新</button>
                 <button class="btn sm primary" id="toggleRun"><svg class="icon sm"><use href="#i-stop"/></svg>暂停转发</button>
               </div>
             </div>
@@ -630,7 +659,6 @@
             <div class="toolbar-controls">
               <label class="check" title="默认开启；向上滚动报文区会自动关闭"><input type="checkbox" id="autoScroll" checked><span class="label-full">自动滚动</span><span class="label-short">滚动</span></label>
               <label class="check"><input type="checkbox" id="hexToggle"><span class="label-full">十六进制显示</span><span class="label-short">十六进制</span></label>
-              <label class="check" title="关闭后只显示原始报文"><input type="checkbox" id="parseToggle" checked><span class="label-full">解析显示</span><span class="label-short">解析</span></label>
               <button class="btn sm ghost" id="clearData" title="清空显示区"><svg class="icon sm"><use href="#i-trash"/></svg><span class="label-full">清空</span></button>
               <button class="btn sm" id="exportData" title="导出报文日志"><svg class="icon sm"><use href="#i-download"/></svg><span class="label-full">导出</span></button>
             </div>
@@ -639,7 +667,16 @@
           <div class="console-foot">
             <span><b style="color:#8ec5ff;font-weight:600">RR</b> 平台 → 终端 · <b style="color:#ffadad;font-weight:600">LR</b> 终端 → 平台 · 灰色为连接事件</span>
             <span class="grow"></span>
+            <span class="foot-hint" id="renderHint"></span>
             <span class="badge gray" id="dataCounter">0 条 · 0 B</span>
+          </div>
+          <div class="parse-popover" id="parsePopover">
+            <div class="parse-head">
+              <div><b id="parsePopTitle">报文解析</b><span id="parsePopMeta"></span></div>
+              <span class="grow"></span>
+              <button class="icon-btn" id="closeParse" title="关闭"><svg class="icon sm"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="parse-body" id="parsePopBody"></div>
           </div>
         </section>
 
@@ -833,16 +870,17 @@
       <div class="help-steps" style="list-style:none;padding-left:0">
         <div><span class="help-color" style="background:#8ec5ff"></span><b>RR</b> 平台 → 终端；<span class="help-color" style="background:#ffadad"></span><b>LR</b> 终端 → 平台。时间戳精确到毫秒。</div>
         <div><span class="help-color" style="background:#93a5c4"></span>灰色的<b>连接事件</b>记录连接、断开、监听等动作，带地址和结果，不计入报文字节。</div>
-        <div>鼠标移入报文行，末尾会出现<b>复制图标</b>，点击即可复制该条原始报文。</div>
+        <div>鼠标移入报文行，末尾会出现<b>解析图标</b>与<b>复制图标</b>：点击解析图标打开浮动面板查看详细解析，点击复制图标复制该条原始报文。</div>
         <div>勾选<b>十六进制显示</b>可切换为 <code style="font-family:var(--mono);font-size:11.5px;background:var(--surface-muted);padding:1px 5px;border-radius:4px">5F 8D 52 B6</code> 格式；搜索框支持按内容或 RR / LR 过滤。</div>
-        <div><b>清空</b>只清显示区不影响连接；<b>导出</b>会把当前任务全部事件（含连接事件）保存为 txt。</div>
+        <div>大数据量任务只渲染最近 400 条，向上滚动可逐页加载更早报文；计数器始终显示全量条数。</div>
+        <div><b>清空</b>只清显示区不影响连接；<b>导出</b>会把当前任务全部事件（含连接事件）保存为 log。</div>
       </div>
 
       <h3>协议实时解析</h3>
       <ol class="help-steps">
         <li>在<b>转发配置 → 转发与解析</b>中选择协议：TCP 任务可选 JT/T 808-2011 / 2013 / 2019、JT/T 1078-2016、移文 TA200 扩展；UDP 任务可选博实结 2929；两者均可选择不解析。</li>
-        <li>切换后数据区会按所选协议即时重放样例报文，并在每条原始报文下方给出<b>消息名称、校验结果与关键字段</b>。</li>
-        <li>工具栏的<b>解析显示</b>开关可临时隐藏解析块，只保留原始报文；任务级开启状态互相独立。</li>
+        <li>切换后数据区会按所选协议即时重放样例报文，报文行尾默认显示解析图标；选择「不解析」时不显示。</li>
+        <li>点击解析图标打开浮动面板，分「帧信息 / 业务字段」两段展示消息名称、校验结果、原始报文与关键字段。</li>
         <li>808 系列解析消息头、转义还原、校验与 0x0200 位置信息；1078 解析 0x9101 / 0x9102 音视频信令；TA200 解析录音相关指令；2929 按 UDP 包头与 BCD 位置数据解析。</li>
       </ol>
 
@@ -870,7 +908,7 @@
 
       <div class="help-callout">
         这是一份可交互原型：上面的按钮、输入框与任务树均可点击，操作会即时反馈在界面上。
-        右上角「模拟数据」默认关闭，开启后才显示演示报文与图表；生产构建不显示该开关。
+        右上角「模拟数据」默认开启，关闭后演示任务与报文会隐藏；生产构建不显示该开关。
       </div>
     </div>
   </div>
@@ -1129,7 +1167,7 @@
 
   // 生产构建可在脚本加载前设置 window.USOPP_PROD = true；原型预览也可用 ?prod=1 模拟
   const IS_PROD = window.USOPP_PROD === true || /[?&]prod=1/.test(location.search);
-  let simDataOn = false;
+  let simDataOn = !IS_PROD;
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -1252,7 +1290,7 @@
     0x8116: 'TA200 手动录音指令', 0x0116: 'TA200 手动录音应答', 0x0120: 'TA200 声控录音文件编号',
     0x0118: 'TA200 录音数据', 0x8118: 'TA200 录音数据应答', 0x0122: 'TA200 声控录音数据'
   };
-  function parse808Frames(hex) {
+  function parse808Frames(hex, protocol) {
     let bytes = hexToBytes(hex);
     if (bytes[0] !== 0x7E || bytes[bytes.length - 1] !== 0x7E) return null;
     bytes = bytes.slice(1, -1);
@@ -1267,12 +1305,38 @@
     let x = 0; for (let i = 0; i < un.length - 1; i++) x ^= un[i];
     const attrs = u16(un, 2), len = attrs & 0x3FF;
     const msgId = u16(un, 0);
-    const phone = bcdStr(un.slice(4, 10));
-    const seq = u16(un, 10);
+    const packaged = !!(attrs & 0x2000);
     let p = 12;
-    if (attrs & 0x2000) p += 4;
+    if (packaged) p += 4;
+    // JT/T 808-2019 消息头比 2011/2013 多 1 字节协议版本号，body 起点应再 +1；
+    // 某些厂家扩展头部也可能是 4 字节。对 0x0200 位置汇报用「末 6 字节时间须为合法 BCD」
+    // 来判定正确起点，自动适配各版本，避免经纬度/时间整体错位。
+    const bcdOk = (bytes) => bytes.every((v) => (v >> 4) <= 9 && (v & 15) <= 9);
+    if (msgId === 0x0200) {
+      const u32at = (pos) => ((un[pos] << 24) | (un[pos + 1] << 16) | (un[pos + 2] << 8) | un[pos + 3]) >>> 0;
+      // 候选按「离规范头部越近越优先」排序，先试 2019 版本号(+1)、分包(+4) 及其组合。
+      for (const cand of [p, p + 1, p + 4, p + 5, p + 8, p - 1, p - 4]) {
+        const probe = un.slice(cand, cand + len);
+        if (probe.length < 28) continue;
+        const lat = u32at(cand + 8) / 1e6, lon = u32at(cand + 12) / 1e6;
+        // 经纬度落在地理范围 + 时间字段是合法 BCD，才认为是正确起点。
+        if (lat >= 0 && lat <= 90 && lon >= 0 && lon <= 180 && bcdOk(probe.slice(22, 28))) {
+          p = cand;
+          break;
+        }
+      }
+    }
     const body = un.slice(p, p + len);
-    return { msgId, phone, seq, body, attrs, ckOk: x === ck, ck, len };
+    // 终端手机号紧跟在 msgId(2)+attrs(2)+[版本号/扩展头]+之后。
+    // 用帧总长精确反推头部变长字节数：un.length = 12 + versionBytes + (分包?4:0) + len + 校验1。
+    // 这样心跳(0x0002)等无 body 特征的消息也能正确定位手机号，不依赖 0x0200 的 BCD 启发式。
+    // 版本号字节数优先由转发配置选中的协议决定：JT/T 808-2019 头部多 1 字节协议版本号，
+    // 2011/2013/1078/TA200 没有。长度反推仅在报文无尾随冗余时作辅助，不能单独采信。
+    const versionBytes = protocol === 'jt808_2019' ? 1 : 0;
+    const phoneAt = 4 + versionBytes;
+    const phone = bcdStr(un.slice(phoneAt, phoneAt + 6));
+    const seq = u16(un, phoneAt + 6);
+    return { msgId, phone, seq, body, attrs, ckOk: x === ck, ck, len, headerLen: p, versionBytes };
   }
   function bcdTimeStr(bytes) {
     const s = bcdStr(bytes);
@@ -1300,7 +1364,7 @@
       }
       return { title: '博实结 2929 · ' + (cmd === 0x80 ? '位置数据上报' : cmd === 0x21 ? '平台确认包' : '上行数据'), note: 'UDP · 校验 ' + pad(b[b.length - 2].toString(16), 2).toUpperCase(), fields };
     }
-    const f = parse808Frames(e.hex);
+    const f = parse808Frames(e.hex, protocol);
     if (!f) return null;
     const b = f.body;
     const title = MSG_NAMES[f.msgId] || ('消息 0x' + f.msgId.toString(16).toUpperCase().padStart(4, '0'));
@@ -1340,12 +1404,43 @@
     return { title: (protocol === 'ta200' ? 'TA200 · ' : protocol === 'jt1078' ? '1078 · ' : '') + title,
       note: '校验 ' + (f.ckOk ? '通过' : '失败') + ' · 消息体 ' + f.len + ' B', fields };
   }
-  function seedEvents(count, base, ip, mode, protocol) {
+  function buildParseDetail(e, protocol) {
+    const p = parseMessage(e, protocol);
+    if (!p) return null;
+    const bytes = hexToBytes(e.hex);
+    const frameRows = [
+      ['原始长度', bytes.length + ' B'],
+      ['方向', e.dir === 'RR' ? '平台 → 终端（RR）' : '终端 → 平台（LR）'],
+      ['时间', fmtTime(e.t, true)],
+      ['原始报文', hexOf(bytes)]
+    ];
+    if (protocol === 'bsj2929') {
+      const b = bytes;
+      frameRows.push(['报文头', '0x' + pad(b[0], 2).toUpperCase() + ' ' + pad(b[1], 2).toUpperCase()],
+        ['主信令', '0x' + pad(b[2], 2).toUpperCase()], ['包长', u16(b, 3) + ' B'],
+        ['伪 IP', b.slice(5, 9).join('.')], ['校验', '0x' + pad(b[b.length - 2], 2).toUpperCase()]);
+    } else {
+      const f = parse808Frames(e.hex, protocol);
+      if (f) {
+        frameRows.push(['起始 / 结束符', '0x7E / 0x7E'], ['消息 ID', '0x' + f.msgId.toString(16).toUpperCase().padStart(4, '0')],
+          ['终端手机号', f.phone], ['流水号', String(f.seq)], ['消息体长度', f.len + ' B'],
+          ['属性位', '0x' + f.attrs.toString(16).toUpperCase().padStart(4, '0')],
+          ['分包', (f.attrs & 0x8000) ? '是' : '否'], ['加密', ((f.attrs >> 10) & 0x7) ? '是' : '无'],
+          ['校验码', '0x' + pad(f.ck, 2).toUpperCase()], ['校验结果', f.ckOk ? '通过' : '失败'],
+          ['消息体 HEX', hexOf(f.body)]);
+      }
+    }
+    return { title: p.title, meta: p.note, sections: [
+      { label: '帧信息', rows: frameRows },
+      { label: '业务字段', rows: p.fields }
+    ] };
+  }
+  function seedEvents(count, base, ip, mode, protocol, withSys) {
     const arr = [];
     for (let i = 0; i < count; i++) {
       const t = base - (count - i) * 4200 + Math.floor(rnd(-200, 200));
-      // 参考图中数据区同时记录连接/断开事件，这类事件用 sys 字段区分，不参与报文字节统计
-      if (i === 1 || i === 5 || (i > 8 && i % 7 === 0)) {
+      // 参考图中数据区同时记录连接/断开事件；大数据量任务关闭此项，保证条数精确
+      if (withSys !== false && (i === 1 || i === 5 || (i > 8 && i % 7 === 0))) {
         arr.push(i % 2
           ? { t: t, sys: mode === 'UDP' ? 'UDP开启' : '与平台连接', addr: ip, action: mode === 'UDP' ? '开启' : '连接' }
           : { t: t, sys: mode === 'UDP' ? 'UDP关闭' : '与终端连接', addr: '本地 :' + (9100 + i), action: mode === 'UDP' ? '关闭' : '连接' });
@@ -1358,8 +1453,18 @@
     }
     return arr;
   }
+  // 报文缓冲区：无条数上限，历史报文全部保留（快照文件 128MiB 为最终磁盘兜底）。
+  const MAX_EVENTS_PER_TASK = 0; // 0 = 无上限
+  function pushEvent(t, e) {
+    t.events.push(e);
+    if (!e.sys) {
+      if (e.dir === 'RR') t.msgRR = (t.msgRR || 0) + 1;
+      else t.msgLR = (t.msgLR || 0) + 1;
+      if (e.hex) t.msgBytes = (t.msgBytes || 0) + hexToBytes(e.hex).length;
+    }
+  }
   function pushSystem(t, sys, addr, action) {
-    t.events.push({ t: now(), sys: sys, addr: addr, action: action });
+    pushEvent(t, { t: now(), sys: sys, addr: addr, action: action });
   }
   function seedSeries(n, base, amp, min, max) {
     const out = [];
@@ -1369,6 +1474,18 @@
       out.push(v);
     }
     return out;
+  }
+  // 概览「收发报文」独立累计计数：环形缓冲裁剪只影响 events 数组，不影响这两个计数。
+  function countDataMessages(events) {
+    let rr = 0;
+    let lr = 0;
+    let bytes = 0;
+    for (const e of events) {
+      if (e.sys) continue;
+      if (e.dir === 'RR') rr += 1; else lr += 1;
+      bytes += e.hex ? hexToBytes(e.hex).length : 0;
+    }
+    return { rr: rr, lr: lr, bytes: bytes };
   }
   function demoCharts(run) {
     return {
@@ -1383,7 +1500,9 @@
   function applyDemo(t, on) {
     const run = on && !!t.demoRunning;
     t.running = run; t.platformUp = run; t.terminalListening = run; t.terminalUp = run;
-    t.events = run ? seedEvents(t.demoEvents, now(), t.platformIp, t.mode, t.protocol) : [];
+    t.events = run ? seedEvents(t.demoEvents, now(), t.platformIp, t.mode, t.protocol, t.withSys) : [];
+    const counts = countDataMessages(t.events);
+    t.msgRR = counts.rr; t.msgLR = counts.lr; t.msgBytes = counts.bytes;
     t.charts = demoCharts(run);
   }
   function makeTask(id, name, mode, running, opts) {
@@ -1391,15 +1510,18 @@
     const base = now();
     const demoEvents = opts.events || 16;
     const run = simDataOn && !!running;
+    const seeded = run ? seedEvents(demoEvents, base, opts.platformIp || '10.0.12.30', mode, opts.protocol || 'none', opts.withSys) : [];
+    const seedCounts = countDataMessages(seeded);
     return {
-      id: id, name: name, mode: mode, demoRunning: !!running, demoEvents: demoEvents,
+      id: id, name: name, mode: mode, demoRunning: !!running, demoEvents: demoEvents, withSys: opts.withSys !== false,
       running: run, platformUp: run, terminalListening: run, terminalUp: run,
       platformIp: opts.platformIp || '10.0.12.30', platformPort: opts.platformPort || 9000,
       localPort: opts.localPort || 9100, terminalIp: opts.terminalIp || '127.0.0.1', terminalPort: opts.terminalPort || 9200,
       platformUrl: '', forward: true, hex: false, timeout: 3, limit: 0,
-      protocol: opts.protocol || 'none', parseEnabled: true,
+      protocol: opts.protocol || 'none',
       startedAt: base - (opts.uptime || 86400000), stoppedMs: 0,
-      events: run ? seedEvents(demoEvents, base, opts.platformIp || '10.0.12.30', mode, opts.protocol || 'none') : [], history: [],
+      msgRR: seedCounts.rr, msgLR: seedCounts.lr, msgBytes: seedCounts.bytes,
+      events: seeded, history: [],
       sendContents: { platform: opts.sendPlatform || '', terminal: opts.sendTerminal || '' },
       sendChecked: { platform: !!opts.sendChecked, terminal: !!opts.sendChecked },
       charts: demoCharts(run)
@@ -1416,15 +1538,23 @@
     makeTask('t3', '设备上报模拟', 'UDP', true, { platformIp: '10.0.8.12', platformPort: 5000, localPort: 5050, terminalIp: '192.168.4.22', terminalPort: 6000, uptime: 7200000, events: 18 }),
     makeTask('t4', '本地回环测试', 'TCP', false, { platformIp: '127.0.0.1', platformPort: 8080, localPort: 9090, uptime: 1800000, events: 4 }),
     makeTask('t5', '协议联调 · RTU', 'UDP', false, { platformIp: '172.16.0.8', platformPort: 5020, localPort: 5021, terminalIp: '172.16.0.30', terminalPort: 5022, uptime: 600000, events: 6 }),
-    makeTask('t6', '夜间压测通道', 'TCP', false, { platformIp: '10.0.12.77', platformPort: 9100, localPort: 9101, uptime: 300000, events: 3 })
+    makeTask('t6', '夜间压测通道', 'TCP', false, { platformIp: '10.0.12.77', platformPort: 9100, localPort: 9101, uptime: 300000, events: 3 }),
+    makeTask('t7', '大数据量 · 3000 条', 'TCP', true, {
+      platformIp: '10.0.12.31', platformPort: 9001, localPort: 9111, uptime: 12600000,
+      events: 3000, withSys: false, protocol: 'jt808_2013'
+    }),
+    makeTask('t8', '大数据量 · 5000 条', 'TCP', true, {
+      platformIp: '10.0.12.32', platformPort: 9002, localPort: 9102, uptime: 21000000,
+      events: 5000, withSys: false, protocol: 'jt808_2013'
+    })
   ];
   tasks.forEach((t) => { t.isDemo = true; }); // 预置任务属于模拟数据，生产环境默认不显示
   const visibleTasks = () => simDataOn ? tasks : tasks.filter((t) => !t.isDemo);
   const blankTask = () => ({
     id: '', name: '', mode: 'TCP', running: false, platformUp: false, terminalListening: false, terminalUp: false, isDemo: false,
     platformIp: '', platformPort: 0, localPort: 0, terminalIp: '', terminalPort: 0, platformUrl: '',
-    forward: true, hex: false, timeout: 3, limit: 0, protocol: 'none', parseEnabled: true,
-    startedAt: now(), stoppedMs: 0, events: [], history: [], charts: demoCharts(false),
+    forward: true, hex: false, timeout: 3, limit: 0, protocol: 'none',
+    startedAt: now(), stoppedMs: 0, msgRR: 0, msgLR: 0, msgBytes: 0, events: [], history: [], charts: demoCharts(false),
     sendContents: { platform: '', terminal: '' }, sendChecked: { platform: false, terminal: false }
   });
   let activeId = 't1';
@@ -1512,20 +1642,20 @@
     $('#toggleRun').disabled = !t.id;
     $('#ovSub').textContent = t.mode + ' · 平台 ' + t.platformIp + ':' + t.platformPort + (t.mode === 'TCP' ? ' → 本地 :' + t.localPort : ' · 本地 :' + t.localPort + ' → ' + t.terminalIp + ':' + t.terminalPort);
     $('#ovBadges').innerHTML =
-      '<span class="badge blue">' + t.mode + ' v0.1.0</span>' +
+      '<span class="badge blue">' + t.mode + '</span>' +
       '<span class="badge ' + (t.running ? 'green' : 'gray') + '"><i class="dot"></i>' + (t.running ? '转发中' : '已停止') + '</span>' +
-      '<span class="badge">' + (t.forward ? '双向透传' : '仅显示不转发') + '</span>' +
-      '<span class="badge">超时阈值 ' + t.timeout + ' s</span>';
+      '<span class="badge">' + (t.forward ? '双向透传' : '仅显示不转发') + '</span>';
     $('#toggleRun').innerHTML = icon(t.running ? 'stop' : 'play', 'sm') + (t.running ? '暂停转发' : '启动转发');
 
     const dataEvents = t.events.filter((e) => !e.sys);
     const rr = dataEvents.filter((e) => e.dir === 'RR').length;
     const lr = dataEvents.length - rr;
+    const totalBytes = typeof t.msgBytes === 'number' ? t.msgBytes : bytesOf(t);
     const up = t.running ? now() - t.startedAt : (t.stoppedMs || 0);
     $('#statRow').innerHTML = [
       ['运行时间', fmtUptime(up), t.running ? '自 ' + fmtTime(t.startedAt).slice(11) + ' 起' : '当前未运行'],
-      ['收发报文', String(dataEvents.length), 'RR ' + rr + ' · LR ' + lr + ' · 连接事件 ' + (t.events.length - dataEvents.length)],
-      ['转发流量', fmtBytes(bytesOf(t)), '本任务累计，未截断'],
+      ['收发报文', String(rr + lr), 'RR ' + rr + ' · LR ' + lr],
+      ['转发流量', fmtBytes(totalBytes), '本任务累计，未截断'],
       ['连接状态', connCount(t) + ' / 2', connCount(t) === 2 ? '平台与终端均已连接' : (connCount(t) === 1 ? '仅一端连接' : '两端均未连接')]
     ].map((s, i) => '<div class="stat"><div class="label">' + s[0] + '</div><div class="value">' + s[1] + '</div><div class="hint">' + s[2] + '</div></div>').join('');
 
@@ -1551,7 +1681,7 @@
   }
 
   const chartDefs = [
-    { key: 'rate', title: '报文速率', series: [['rr', 'RR 平台→终端', '#2563eb'], ['lr', 'LR 终端→平台', '#ea580c']], unit: ' 条/s', max: 8 },
+    { key: 'rate', title: '报文速率', series: [['rr', 'RR 平台→终端', '#2563eb'], ['lr', 'LR 终端→平台', '#ea580c']], unit: ' 条/s', max: 8, expand: true },
     { key: 'conn', title: '连接数', series: [['conn', '活动连接', '#2563eb']], unit: ' 个', max: 2 },
     { key: 'mem', title: '内存占用', series: [['mem', 'Memory', '#7c3aed']], unit: ' MB', max: 4 },
     { key: 'net', title: '网络吞吐', series: [['inb', 'Network Input', '#0d9488'], ['outb', 'Network Output', '#64748b']], unit: ' MB/s', max: 2 }
@@ -1559,15 +1689,20 @@
   function chartSVG(def, t) {
     const W = 400, H = 128, L = 36, R = 6, T = 8, B = 20;
     const pw = W - L - R, ph = H - T - B;
+    // 速率图以 8 为下限、数据超限时按 ceil(dataMax * 1.2) 扩展；其余图量程不变。
+    const dataMax = Math.max(0, ...def.series.flatMap((s) => t.charts[s[0]] || []));
+    const autoMax = Math.max(1, Math.ceil(dataMax * 1.2));
+    const axisMax = def.expand ? (dataMax > (def.max || 1) ? autoMax : (def.max || 1)) : def.max;
     const parts = ['<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + def.title + '">'];
     [0, .5, 1].forEach((f) => {
       const y = T + ph * f;
       parts.push('<line class="' + (f === 1 ? 'axis' : 'grid') + '" x1="' + L + '" y1="' + y + '" x2="' + (W - R) + '" y2="' + y + '"/>');
-      parts.push('<text x="' + (L - 6) + '" y="' + (y + 3) + '" text-anchor="end">' + (def.max * (1 - f)).toFixed(def.max <= 2 ? 0 : 1) + '</text>');
+      parts.push('<text x="' + (L - 6) + '" y="' + (y + 3) + '" text-anchor="end">' + (axisMax * (1 - f)).toFixed(def.max <= 2 ? 0 : 1) + '</text>');
     });
     def.series.forEach((s) => {
       const data = t.charts[s[0]];
-      const pts = data.map((v, i) => [L + (i / (data.length - 1)) * pw, T + ph - Math.min(1, v / def.max) * ph]);
+      // 扩展量程已覆盖数据，速率图不再截顶。
+      const pts = data.map((v, i) => [L + (i / (data.length - 1)) * pw, T + ph - (def.expand ? Math.max(0, v / axisMax) : Math.min(1, v / def.max)) * ph]);
       const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
       parts.push('<path d="' + d + ' L ' + (L + pw) + ' ' + (T + ph) + ' L ' + L + ' ' + (T + ph) + ' Z" fill="' + s[2] + '" opacity=".10"/>');
       parts.push('<path d="' + d + '" fill="none" stroke="' + s[2] + '" stroke-width="1.8" stroke-linejoin="round"/>');
@@ -1583,7 +1718,11 @@
   function renderCharts() {
     const t = active();
     $('#charts').innerHTML = chartDefs.map((def) => {
-      const last = t.charts[def.series[0][0]].slice(-1)[0];
+      // 多序列图的当前值摘要须汇总所有方向（RR+LR、Input+Output），不能只取第一条。
+      const last = def.series.reduce((sum, s) => {
+        const values = t.charts[s[0]];
+        return sum + (Array.isArray(values) && values.length ? (values.slice(-1)[0] || 0) : 0);
+      }, 0);
       return '<div class="chart-card"><div class="chart-head"><div class="legend">' +
         def.series.map((s) => '<span><i style="background:' + s[2] + '"></i>' + s[1] + '</span>').join('') +
         '</div><span class="chart-value">' + last.toFixed(1) + def.unit + '</span></div>' + chartSVG(def, t) + '</div>';
@@ -1601,37 +1740,67 @@
     return t.events.filter((e) => (appSettings.showSystemEvents || !e.sys) && (!kw || eventText(e, t.hex).toLowerCase().includes(kw)));
   }
   let lastAutoScrollAt = 0;
+  // 大数据量渲染窗口：只把最近一页报文写进 DOM，上滚时逐页扩展，避免 5000 行一次性渲染卡顿。
+  const CONSOLE_PAGE = 400;
+  let consoleWindow = { key: '', limit: CONSOLE_PAGE };
+  const eventKey = (e) => e.sys
+    ? e.t + '|sys|' + e.sys + '|' + e.addr + '|' + e.action
+    : e.t + '|' + e.dir + '|' + e.hex;
+  function captureConsoleAnchor() {
+    const el = $('#console');
+    const lines = el.querySelectorAll('.console-line');
+    if (!lines.length) return null;
+    const top = el.getBoundingClientRect().top;
+    for (const line of lines) {
+      const d = line.getBoundingClientRect().top - top;
+      if (d >= -1) return { key: line.dataset.ek, offset: d };
+    }
+    return null;
+  }
+  function restoreConsoleAnchor(anchor) {
+    if (!anchor) return;
+    const el = $('#console');
+    const line = Array.from(el.querySelectorAll('.console-line')).find((n) => n.dataset.ek === anchor.key);
+    if (!line) return;
+    lastAutoScrollAt = Date.now();
+    el.scrollTop += (line.getBoundingClientRect().top - el.getBoundingClientRect().top) - anchor.offset;
+  }
   function renderConsole() {
     const t = active();
     const evs = visibleEvents();
     const el = $('#console');
-    const prevScroll = el.scrollTop;
-    $('#parseToggle').checked = t.parseEnabled;
-    $('#dataCounter').textContent = evs.length + ' 条 · ' + fmtBytes(evs.reduce((s, e) => s + payloadBytes(e), 0));
-    el.innerHTML = evs.length
-      ? evs.map((e) => {
+    const key = t.id + '|' + $('#dataSearch').value + '|' + t.hex;
+    if (consoleWindow.key !== key) consoleWindow = { key: key, limit: CONSOLE_PAGE };
+    const total = evs.length;
+    const start = Math.max(0, total - consoleWindow.limit);
+    const shown = evs.slice(start);
+    const anchor = $('#autoScroll').checked ? null : captureConsoleAnchor();
+    const canParse = t.protocol !== 'none';
+    $('#dataCounter').textContent = total + ' 条 · ' + fmtBytes(evs.reduce((s, e) => s + payloadBytes(e), 0));
+    $('#renderHint').textContent = total > shown.length
+      ? '显示最近 ' + shown.length + ' / ' + total + ' 条 · 上滚加载更早'
+      : '共 ' + total + ' 条';
+    el.innerHTML = shown.length
+      ? shown.map((e, i) => {
+          const idx = start + i;
           const stamp = fmtTime(e.t, true);
+          const ek = ' data-ek="' + esc(eventKey(e)) + '"';
           if (e.sys) {
-            return '<div class="console-line"><span class="dir sys">[' + esc(e.sys) + '::' + stamp + ']</span>' +
+            return '<div class="console-line"' + ek + '><span class="dir sys">[' + esc(e.sys) + '::' + stamp + ']</span>' +
               '<span class="sys-addr">' + esc(e.addr) + '</span><span class="sys-act ' + (/断开|关闭/.test(e.action) ? 'off' : '') + '">' + esc(e.action) + '</span></div>';
           }
-          const raw = '<div class="console-line"><span class="dir ' + (e.dir === 'LR' ? 'lr' : '') + '">[' + e.dir + '::' + stamp + ']</span>' +
-            '<span class="payload ' + (t.hex ? 'hex' : '') + '">' + esc(t.hex ? e.hex : hexToText(e.hex)) + '</span>' +
+          const isLR = e.dir === 'LR';
+          return '<div class="console-line"' + ek + '><span class="dir ' + (isLR ? 'lr' : '') + '">[' + e.dir + '::' + stamp + ']</span>' +
+            '<span class="payload ' + (isLR ? 'lr' : 'rr') + (t.hex ? ' hex' : '') + '">' + esc(t.hex ? e.hex : hexToText(e.hex)) + '</span>' +
+            (canParse ? '<button class="line-parse" data-parse-index="' + idx + '" title="查看报文解析"><svg class="icon sm"><use href="#i-info"/></svg></button>' : '') +
             '<button class="line-copy" data-copy="' + esc(e.hex) + '" title="复制原始报文"><svg class="icon sm"><use href="#i-copy"/></svg></button></div>';
-          if (!t.parseEnabled || t.protocol === 'none') return raw;
-          const parsed = parseMessage(e, t.protocol);
-          if (!parsed) return raw;
-          return raw + '<div class="parsed-block"><div class="parsed-title">' + esc(parsed.title) +
-            '<span class="ok">' + esc(parsed.note) + '</span></div><div class="parsed-grid">' +
-            parsed.fields.map((f) => '<div><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>').join('') +
-            '</div></div>';
         }).join('')
       : '<div style="color:var(--console-muted);padding:18px 4px">暂无数据。启动转发后，收发报文与连接事件将实时显示在这里。</div>';
     if ($('#autoScroll').checked) {
       lastAutoScrollAt = Date.now(); // 标记程序滚动，避免 scroll 事件误判为用户上滚
       el.scrollTop = el.scrollHeight;
     } else {
-      el.scrollTop = prevScroll; // 关闭自动滚动后保留用户当前浏览位置
+      restoreConsoleAnchor(anchor); // 保留用户当前浏览位置，不因新报文插入而跳动
     }
   }
 
@@ -1666,7 +1835,7 @@
           ? '<button class="btn sm" data-action="stoplisten">' + icon('stop', 'sm') + '停止监听</button>'
           : '<button class="btn sm primary" data-action="listen">' + icon('play', 'sm') + '开始监听</button>') +
         '<span class="status-line"><i class="status-dot ' + (!t.terminalListening ? '' : (t.terminalUp ? 'on' : 'warn')) + '"></i>' +
-        (!t.terminalListening ? '未开启监听' : (t.terminalUp ? '已连接' : '等待终端接入')) + '</span>' +
+        (!t.terminalListening ? '未开启监听' : (t.terminalUp ? '已连接' : '等待连接')) + '</span>' +
         '</div></div></div>';
     } else {
       html += '<div class="card">' + head('平台', '远端 UDP 地址与本地监听端口', 'plug') +
@@ -1689,7 +1858,6 @@
       '</select></div>' +
       '<div class="field protocol-note"><label>解析说明</label><div style="font-size:12px;color:var(--muted);line-height:1.7">' + protocolHint + '</div></div>' +
       '</div><div class="options-fields">' +
-      '<div class="field compact"><label>接收超时（秒）</label><input class="input mono" type="number" data-cfg="timeout" value="' + t.timeout + '"></div>' +
       (!isTcp ? '<div class="field compact"><label>接收字符（字节）</label><input class="input mono" type="number" data-cfg="limit" value="' + t.limit + '"></div>' : '') +
       '</div></div></div>';
     $('#configGrid').innerHTML = html;
@@ -1734,7 +1902,7 @@
       : (t.running ? '双向透传中 · 平台与终端均已连接' : '已停止 · 未建立转发链路');
     $('#barPlatform').textContent = t.platformUp ? '已连接' : '未连接';
     $('#barPlatform').className = t.platformUp ? 'ok' : 'off';
-    const termState = !t.terminalListening ? ['未开启监听', 'off'] : (t.terminalUp ? ['已连接', 'ok'] : ['等待终端接入', 'warn']);
+    const termState = !t.terminalListening ? ['未开启监听', 'off'] : (t.terminalUp ? ['已连接', 'ok'] : ['等待连接', 'warn']);
     $('#barTerminal').textContent = termState[0];
     $('#barTerminal').className = termState[1];
   }
@@ -1753,6 +1921,7 @@
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
     $$('.rail-btn[data-rail-view]').forEach((b) => b.classList.toggle('active', b.dataset.railView === name));
     if (name === 'data') { $('#unreadDot').style.display = 'none'; renderConsole(); }
+    else { $('#parsePopover').classList.remove('open'); }
     if (name === 'config') renderConfig();
     if (name === 'send') renderSend();
     if (name === 'history') renderHistory();
@@ -1939,7 +2108,6 @@
     $('#sub-detail').style.display = subView === 'detail' ? '' : 'none';
     if (subView === 'activity') renderCharts(); else renderDetail();
   });
-  $('#refreshBtn').addEventListener('click', () => { renderAll(); toast('已刷新当前任务状态与统计'); });
   $('#saveParams').addEventListener('click', () => toast('已保存为 JSON 文件（演示）'));
   $('#toggleRun').addEventListener('click', () => toggleRun());
   // 平台与终端各自独立连接；两端都在线才算「转发中」
@@ -1984,12 +2152,33 @@
       finally { ta.remove(); }
     });
   }
+  function openParsePanel(index) {
+    const e = visibleEvents()[index];
+    const t = active();
+    if (!e || e.sys) return;
+    const detail = buildParseDetail(e, t.protocol);
+    if (!detail) { toast('该报文暂无可解析内容', true); return; }
+    $('#parsePopTitle').textContent = detail.title;
+    $('#parsePopMeta').textContent = detail.meta + ' · ' + fmtTime(e.t, true);
+    $('#parsePopBody').innerHTML = detail.sections.map((s) =>
+      '<div class="parse-section"><h4>' + esc(s.label) + '</h4>' +
+      s.rows.map((r) => '<div class="parse-row"><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>').join('') +
+      '</div>').join('');
+    $('#parsePopover').classList.add('open');
+    $$('.line-parse').forEach((b) => b.classList.toggle('active', Number(b.dataset.parseIndex) === index));
+  }
   $('#console').addEventListener('click', (e) => {
+    const parseBtn = e.target.closest('[data-parse-index]');
+    if (parseBtn) { e.stopPropagation(); openParsePanel(Number(parseBtn.dataset.parseIndex)); return; }
     const btn = e.target.closest('[data-copy]');
     if (!btn) return;
     e.stopPropagation();
     copyText(btn.dataset.copy).then(() => toast('已复制原始报文（' + btn.dataset.copy.split(' ').length + ' 字节）'))
       .catch(() => toast('复制失败，请手动选择报文', true));
+  });
+  $('#closeParse').addEventListener('click', () => $('#parsePopover').classList.remove('open'));
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#parsePopover') && !e.target.closest('[data-parse-index]')) $('#parsePopover').classList.remove('open');
   });
   // 用户向上滚动报文区时自动关闭自动滚动；程序自身的滚动不触发此逻辑
   $('#console').addEventListener('scroll', () => {
@@ -2001,13 +2190,14 @@
       appSettings.autoScroll = false;
       toast('已关闭自动滚动（检测到向上滚动）');
     }
+    // 到达顶部时加载更早的一页；renderConsole 会按锚点恢复视口，不会跳位。
+    const total = visibleEvents().length;
+    if (!$('#autoScroll').checked && el.scrollTop < 40 && consoleWindow.limit < total) {
+      consoleWindow.limit = Math.min(total, consoleWindow.limit + CONSOLE_PAGE);
+      renderConsole();
+    }
   });
   $('#hexToggle').addEventListener('change', (e) => { const t = active(); const usopp = window.__usopp; t.hex = e.target.checked; if (usopp && usopp.isWired(t.id)) usopp.updateConfig(t, 'hex', e.target.checked); renderConsole(); renderConfig(); toast('展示模式已切换为' + (e.target.checked ? '十六进制' : '文本')); });
-  $('#parseToggle').addEventListener('change', (e) => {
-    active().parseEnabled = e.target.checked;
-    renderConsole();
-    toast(e.target.checked ? '已开启协议解析显示' : '已关闭协议解析显示');
-  });
   $('#clearData').addEventListener('click', () => { active().events = []; renderConsole(); renderOverview(); renderConfig(); toast('当前任务显示区已清空，不影响连接'); });
   $('#exportData').addEventListener('click', () => {
     const t = active();
@@ -2015,7 +2205,7 @@
       ? '[' + e.sys + '::' + fmtTime(e.t, true) + '] ' + e.addr + ' ' + e.action
       : '[' + e.dir + '::' + fmtTime(e.t, true) + '] ' + (t.hex ? e.hex : hexToText(e.hex))).join('\n');
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
-    const a = document.createElement('a'); a.href = url; a.download = t.name + '-报文日志.txt'; a.click();
+    const a = document.createElement('a'); a.href = url; a.download = t.name + '-报文日志.log'; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast('已导出 ' + t.events.length + ' 条报文');
   });
@@ -2030,7 +2220,7 @@
     if (key === 'protocol') {
       t.events = seedEvents(18, now(), t.platformIp, t.mode, val);
       renderConsole(); renderOverview(); renderConfig();
-      toast(val === 'none' ? '已关闭协议解析，显示原始报文' : '已切换协议为 ' + PROTOCOLS[val] + '，数据区将实时解析');
+      toast(val === 'none' ? '已关闭协议解析，显示原始报文' : '已切换协议为 ' + PROTOCOLS[val] + '，点击报文解析图标查看详情');
     }
     if (key === 'platformIp' || key === 'platformPort' || key === 'localPort') { renderOverview(); renderTree(); }
   });
@@ -2164,6 +2354,7 @@
     if (e.key === 'Escape') {
       ['notesModal', 'helpModal', 'settingsModal', 'renameModal', 'deleteModal'].forEach((id) => $('#' + id).classList.remove('open'));
       $('#updatePopover').classList.remove('open');
+      $('#parsePopover').classList.remove('open');
     }
   });
 
@@ -2242,6 +2433,8 @@
 
   // 右上角模拟数据开关：生产构建隐藏且始终不开启
   if (IS_PROD) $('#simToggle').style.display = 'none';
+  $('#simToggle').classList.toggle('on', simDataOn);
+  $('#simToggle').setAttribute('aria-pressed', String(simDataOn));
   $('#simToggle').addEventListener('click', () => {
     simDataOn = !simDataOn;
     $('#simToggle').classList.toggle('on', simDataOn);

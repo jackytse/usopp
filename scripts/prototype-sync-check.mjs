@@ -1,5 +1,14 @@
 #!/usr/bin/env node
 /**
+ * @deprecated 已归档停用（Vue 上线 / T02 双轨检查退役）。
+ *
+ * 本脚本曾用于双轨一致性检查：比对 index.html 与冻结原型的非 WIRED 区域逐字节一致。
+ * 用户决策 4「双轨检查立即退役」：package.json 中 check:prototype /
+ * check:prototype:wired 两条 script 已删除，CI 从未调用本脚本，现仅作归档保留。
+ * 不再维护、不再接线；原型与 bridge 也不再要求与任何文件保持同步。
+ * 冻结参考：docs/prototype/usopp-layout-prototype.html（只读，勿改）。
+ */
+/**
  * 原型源码一致性守护。
  *
  * 默认 strict：index.html 必须与冻结原型逐字节一致（T01/P0 验收）。
@@ -28,6 +37,15 @@ const BRIDGE_TAG = '<script type="module" src="/src/prototypeBridge.ts"></script
  * 且 begin/endMarker 各出现一次——防止未登记的改写混入。
  */
 const WIRED_REGIONS = [
+  {
+    name: "toggleRunStaticLabel",
+    // 刷新按钮已移除，start 锚点前移到它上一条稳定的「删除」按钮；两份 HTML 均唯一。
+    start:
+      '                <button class="btn sm" id="deleteFromOverview" title="删除当前任务"><svg class="icon sm"><use href="#i-trash"/></svg>删除</button>\n',
+    end: '\n              </div>\n            </div>\n\n            <div class="stats" id="statRow"></div>',
+    begin: "<!-- __USOPP_WIRED_BEGIN__ toggleRunStaticLabel -->",
+    endMarker: "<!-- __USOPP_WIRED_END__ toggleRunStaticLabel -->",
+  },
   {
     name: "helpMultiTaskText",
     start: "      <h3>⑤ 多任务与参数</h3>\n",
@@ -90,6 +108,20 @@ const WIRED_REGIONS = [
     end: "\n  $('#toggleRun').addEventListener('click', () => toggleRun());",
     begin: "/* __USOPP_WIRED_BEGIN__ saveParams */ ",
     endMarker: "/* __USOPP_WIRED_END__ saveParams */ ",
+  },
+  {
+    name: "autoScrollChange",
+    start: "  $('#autoScroll').addEventListener('change', (e) => {\n",
+    end: "\n  function copyText(text) {",
+    begin: "  /* __USOPP_WIRED_BEGIN__ autoScrollChange */\n",
+    endMarker: "  /* __USOPP_WIRED_END__ autoScrollChange */\n",
+  },
+  {
+    name: "consoleAutoScroll",
+    start: "  // 用户向上滚动报文区时自动关闭自动滚动；程序自身的滚动不触发此逻辑\n",
+    end: "\n  $('#hexToggle').addEventListener",
+    begin: "  /* __USOPP_WIRED_BEGIN__ consoleAutoScroll */\n",
+    endMarker: "  /* __USOPP_WIRED_END__ consoleAutoScroll */\n",
   },
   {
     name: "clearData",
@@ -190,6 +222,14 @@ const WIRED_REGIONS = [
     end: "\n  }, 1600);",
     begin: "  /* __USOPP_WIRED_BEGIN__ randomStream */\n",
     endMarker: "  /* __USOPP_WIRED_END__ randomStream */",
+  },
+  {
+    name: "chartsResize",
+    start:
+      "  setView(VIEWS.includes(initialHash) ? initialHash : 'overview', true);\n  syncSidebarToggle();\n",
+    end: "\n})();",
+    begin: "  /* __USOPP_WIRED_BEGIN__ chartsResize */\n",
+    endMarker: "  /* __USOPP_WIRED_END__ chartsResize */\n",
   },
 ];
 

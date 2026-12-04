@@ -1,254 +1,244 @@
-%% USOPP 增量设计类图：运行时快照记录/恢复 + 既有事件模型
+%% USOPP Vue 真正上线：类/模块关系图（数据模型 + 服务类）
 %% 架构师：高见远（software-architect）
 %% 对应 docs/system_design.md 第 3 节。
 
 classDiagram
     direction LR
 
-    %% ============ 常量 ============
-    class RuntimeConstants {
-        <<constants: relay/recorder.rs>>
-        +usize MAX_DATA_PER_INSTANCE = 500
-        +usize MAX_SYSTEM_EVENTS_PER_INSTANCE = 200
-        +usize MAX_BUCKETS = 30
-        +u64 FLUSH_INTERVAL_MS = 1000
-        +u64 RECORD_TICK_MS = 32
-        +usize MAX_RUNTIME_FILE_BYTES = 16MiB
-        +u32 SNAPSHOT_VERSION = 1
-        +str RUNTIME_FILE = "usopp-runtime.txt"
+    %% ============ 入口与根组件 ============
+    class EntryIndexHtml {
+        <<HTML: 根入口>>
+        +div#app
+        +script type=module src=/src/main.ts
+        +note: 原型 IIFE 已归档到 index.html.bak / docs/prototype
     }
 
-    %% ============ Rust 快照数据模型（serde snake_case）============
-    class RuntimeSnapshot {
-        +u32 version
-        +HashMapString_InstanceRuntimeSnapshot instances
-        +default() RuntimeSnapshot
-        +from_json(json: str) RuntimeSnapshot$
-        +to_json(self) Result~String~
+    class MainTS {
+        <<module: src/main.ts>>
+        +createApp(App) App
+        +createPinia() Pinia
+        +createRouter(hash history, routes) Router
+        +app.use(ui)  Nuxt UI Vue 插件
+        +app.mount("#app") void
     }
 
-    class InstanceRuntimeSnapshot {
-        +Vec~RecordedDataEvent~ data_events
-        +Vec~RecordedSystemEvent~ system_events
-        +Option~InstanceStatus~ last_status
-        +Option~i64~ started_at_ms
-        +i64 accumulated_ms
-        +Vec~RecordedBucket~ chart_buckets
-        +i64 last_connection_sample_ms
+    class AppVue {
+        <<SFC: src/App.vue>>
+        +appState: AppState
+        +activeView: ComputedRef~MainView~
+        +onMounted(): Promise~void~  loadPersistedConfig / 空则 addTab / demo 引导 / 自动更新检查
     }
 
-    class RecordedDataEvent {
-        +Direction direction
-        +i64 timestamp_ms
-        +String payload_hex
+    class RelayPanelVue {
+        <<SFC: src/components/RelayPanel.vue>>
+        +activeView: MainView
+        +v-show 常驻挂载 OverviewView / DataViewer / TcpConfig / UdpConfig / SendPanel / HistoryView
     }
 
-    class RecordedSystemEvent {
-        +String instance_id
-        +i64 timestamp_ms
-        +String kind
-        +String label
-        +String address
-        +String result
-        +String tone
+    class ViewComponents {
+        <<SFC x20+: AppTopBar / ViewRail / TabBar / TaskSidebar / StatusBar / ErrorToast / SettingsModal / HelpModal / ActivityCharts / ChartCard / ConnectionDetailTable / ParsePopover / RenameTaskDialog ...>>
+        +props / emits / store 读写
+        +note: 组件不引用 window.__usopp，摘除 bridge 不受影响
     }
 
-    class RecordedBucket {
-        +i64 bucket_start_ms
-        +u32 rr
-        +u32 lr
-        +u64 rr_bytes
-        +u64 lr_bytes
-        +u8 connections
-        +bool has_connection_sample
+    %% ============ Composables ============
+    class UseRelayEvents {
+        <<composable: src/composables/useRelayEvents.ts>>
+        +register(): Promise~void~  listen DATA/STATUS/ERROR
+        +clock1s(): void  sampleConnections / tickCharts / sampleMemory / refreshInstanceStatuses
+        +dedupe(key, windowMs): boolean
+        +appendDerivedEvent(tabId, kind, message, state): void
+        +onUnmounted(): void  unlisten + clearInterval
     }
 
-    class AddressBookEntry {
-        +String platform_addr
-        +String terminal_addr
+    class UseExitConfirmation {
+        <<composable: 新增 src/composables/useExitConfirmation.ts>>
+        +isTauri: boolean
+        +onCloseRequested(handler): void
+        +openDialog(): void
+        +confirm(): Promise~void~  getCurrentWindow().close()
+        +cancel(): void
+        +note: bridge setupExitConfirmation 的 Vue 等价实现
     }
 
-    %% ============ 既有事件模型（不改）============
-    class RelayDataEvent {
-        <<existing: models/events.rs>>
-        +String instance_id
-        +Direction direction
-        +i64 timestamp_ms
-        +Vec~u8~ payload
-        +String text_preview
+    class UseSettingsShortcuts {
+        <<composable: 新增 src/composables/useSettingsShortcuts.ts>>
+        +onKeydown(e): void  Ctrl/⌘+W 且 settingsOpen → preventDefault + 关闭弹窗
+        +note: bridge setupSettingsModalShortcut 的 Vue 等价实现
     }
 
-    class InstanceStatus {
-        <<existing: models/events.rs>>
-        +String instance_id
-        +ConnState state
-        +bool platform_connected
-        +bool terminal_connected
-        +bool terminal_listening
-        +String message
+    class UseUpdater {
+        <<composable: src/composables/useUpdater.ts>>
+        +phase / channel / progress
+        +checkForUpdate(): Promise~void~
+        +useStartupUpdateCheck(): void
     }
 
-    class RelayError {
-        <<existing: error.rs>>
-        +i32 code
-        +String message
-        +String instance_id
-    }
-
-    %% ============ Recorder + Store ============
-    class RuntimeRecorder {
-        -Mutex~RecorderState~ state
-        -RuntimeSnapshotStore store
-        -AtomicBool dirty
-        -AtomicU64 last_flush_ms
-        +new(path: PathBuf) RuntimeRecorder
-        +disabled() RuntimeRecorder
-        +update_address_book(cfg: PersistedConfig) void
-        +record_data(event: RelayDataEvent) void
-        +record_status(status: InstanceStatus) void
-        +record_error(error: RelayError) void
-        +tick_flush() void
-        -flush_now() void
-        -snapshot() RuntimeSnapshot
-        -load_snapshot() RuntimeSnapshot
-        -bounded_json(snapshot: RuntimeSnapshot) String
-    }
-
-    class RecorderState {
-        -HashMapString_InstanceRuntimeState instances
-        -HashMapString_AddressBookEntry address_book
-    }
-
-    class InstanceRuntimeState {
-        -VecDeque~RecordedDataEvent~ data_events
-        -VecDeque~RecordedSystemEvent~ system_events
-        -Option~InstanceStatus~ last_status
-        -Option~i64~ started_at_ms
-        -i64 accumulated_ms
-        -VecDeque~ConnectionSample~ connection_samples
-        -HashSetString seen_status_keys
-        -OptionTuple last_error_dedupe
-    }
-
-    class RuntimeSnapshotStore {
-        -PathBuf path
-        +new(base_dir: PathBuf) RuntimeSnapshotStore
-        +with_path(path: PathBuf) RuntimeSnapshotStore
-        +load() RuntimeSnapshot
-        +save(snapshot: RuntimeSnapshot) Result_VoidRelayError
-    }
-
-    class AtomicFileWriter {
-        <<module: store.rs>>
-        +atomic_write_text(path: Path, content: str) Result_VoidRelayError$
-    }
-
-    %% ============ EventSink / Manager / Commands ============
-    class EventSink {
-        <<modified: relay/mod.rs>>
-        -Option~AppHandle~ app
-        -ArcMutexVec_RelayDataEvent pending
-        +OptionArc_RuntimeRecorder recorder
-        +new(app: AppHandle) EventSink$
-        +null() EventSink$
-        +emit_data(event: RelayDataEvent) void
-        +flush_data() void
-        -emit_batch(batch: Vec~RelayDataEvent~) void
-        +emit_status(status: InstanceStatus) void
-        +emit_error(error: RelayErrorEvent) void
-        +tick_recorder_flush() void
-        +update_address_book(cfg: PersistedConfig) void
-    }
-
-    class RelayManager {
-        <<modified: relay/manager.rs>>
-        -EventSink sink
-        +new(store: ConfigStore, sink: EventSink) RelayManager
-        +load_config() PersistedConfig
-        +save_config(cfg: PersistedConfig) Result
-        +list_instances() Vec~InstanceStatus~
-    }
-
-    class Commands {
-        <<module: commands.rs>>
-        +get_runtime_snapshot(app: AppHandle) ApiResponse~RuntimeSnapshot~$
-    }
-
-    class ApiResponse {
-        <<existing: error.rs · generic T>>
-        +i32 code
-        +OptionT data
-        +String message
-    }
-
-    %% ============ 前端 ============
-    class RuntimeSnapshotPayload {
-        <<TS: types/runtime.ts>>
-        +number version
-        +RecordString_InstanceRuntimePayload instances
-    }
-
-    class InstanceRuntimePayload {
-        <<TS: types/runtime.ts>>
-        +RuntimeDataEventPayload[] data_events
-        +RuntimeSystemEventPayload[] system_events
-        +InstanceStatusPayload last_status
-        +number started_at_ms
-        +number accumulated_ms
-        +RuntimeBucketPayload[] chart_buckets
-        +number last_connection_sample_ms
-    }
-
+    %% ============ Pinia Stores ============
     class AppState {
-        <<modified: stores/appState.ts>>
-        +applyRuntimeSnapshot(payload: RuntimeSnapshotPayload) void
-        +appendData(event: RelayDataEvent) void
-        +appendSystemEvent(event: SystemEvent) void
-        +applyStatusForMetrics(tabId, status) void
+        <<store: src/stores/appState.ts>>
+        +tabs: TabMeta[]
+        +activeTabId: string
+        +instances: Record~string, InstanceStatus~
+        +dataByTab: Record~string, RelayDataEvent[]~
+        +systemEventsByTab: Record~string, SystemEvent[]~
+        +chartSeriesByTab: Record~string, ChartSeries~
+        +sendHistory: SendHistoryEntry[]
+        +startedAtByTab / frozenUptimeByTab: Record~string, number~
+        +demoMode: boolean
+        +setDemoMode(enabled): void
+        +demoGuard(action): boolean
+        +addTab(mode): string
+        +removeTab(tabId): void
+        +renameTab(tabId, name): void
+        +setTaskProtocol(tabId, protocol): void
+        +updateTcpConfig / updateUdpConfig(tabId, cfg): void
+        +startTcp / stopTcp / startListen / stopListen / toggleActiveRun(): Promise~boolean~
+        +sendToPlatform / sendToTerminal(tabId, text): Promise~boolean~
+        +clearData / clearAllData(tabId): void
+        +clearSendHistoryForTab / clearAllSendHistory(): Promise~boolean~
+        +exportTaskConfigFile / exportLog / savePersistedConfig(): Promise
+        +loadPersistedConfig(): Promise~void~
+        +hydrate(cfg): void
+        +snapshot(): PersistedConfig
+        +applyRuntimeSnapshot(payload): void
+        +refreshInstanceStatuses(): Promise~boolean~
+        +sampleMemory(): Promise~void~  「新增：写 chartSeries.memorySamples，不进快照」
+        +note: 全部既有 action 不变，命令名/payload 不变
     }
 
+    class SettingsStore {
+        <<store: src/stores/settings.ts>>
+        +hexDisplayDefault: boolean
+        +forwardDefault: boolean
+        +autoScroll: boolean
+        +sendAreaVisible: boolean
+        +autoCheckUpdate: boolean
+        +snapshot(): GlobalSettings
+        +hydrate(settings): void
+    }
+
+    %% ============ 数据类型（结构不变，红线）============
+    class PersistedConfig {
+        <<interface: types/relay.ts  结构不变>>
+        +number version
+        +TabMeta[] tabs
+        +string activeTabId
+        +GlobalSettings global
+        +SendHistoryEntry[] sendHistory
+    }
+
+    class GlobalSettings {
+        <<interface: types/relay.ts  结构不变>>
+        +boolean hexDisplayDefault
+        +boolean forwardDefault
+        +boolean autoScroll
+        +boolean sendAreaVisible
+        +boolean autoCheckUpdate
+    }
+
+    class TabMeta {
+        <<interface>>
+        +string tabId
+        +string title
+        +RelayMode mode
+        +TcpConfig tcpConfig
+        +UdpConfig udpConfig
+        +ParseProtocol protocol
+        +number createdAt
+    }
+
+    class ChartSeries {
+        <<interface: types/views.ts>>
+        +ChartBucket[] buckets
+        +number[] memorySamples  「字段已存在：真实模式由 sampleMemory 写入，此前仅 demo 写入」
+    }
+
+    class DemoFixture {
+        <<interface: utils/demoData.ts>>
+        +TabMeta[] tabs
+        +Record~string, InstanceStatus~ instances
+        +Record~string, RelayDataEvent[]~ dataByTab
+        +Record~string, ChartSeries~ chartSeriesByTab
+        +createDemoFixture(now): DemoFixture
+        +note: 仅 setDemoMode(true) 时载入，不写盘、不过 IPC
+    }
+
+    %% ============ IPC 层 ============
+    class IPC {
+        <<module: src/utils/ipc.ts>>
+        +invokeCommand~T~(command, args): Promise~ApiResponse~T~~
+        +unwrapCommand~T~(command, args): Promise~T~
+        +note: 命令名全不变；非 Tauri 返回 code=5001 可预期错误
+    }
+
+    class RustCommands {
+        <<Rust: src-tauri/src/commands.rs>>
+        +load_config() ApiResponse~PersistedConfig~
+        +save_config(cfg) ApiResponse~void~
+        +tcp_connect / tcp_disconnect(...)
+        +tcp_listen / tcp_stop_listen(...)
+        +udp_* (...)
+        +send_to_platform / send_to_terminal(...)
+        +get_runtime_snapshot() ApiResponse
+        +get_memory_usage() ApiResponse~f64~  「命令已存在，payload 不变」
+        +clear_instance_history(...)
+        +list_instances(...)
+    }
+
+    class RelayEvents {
+        <<Rust events>>
+        +relay://data
+        +relay://status
+        +relay://error
+    }
+
+    %% ============ 归档对象（不参与构建）============
     class PrototypeBridge {
-        <<modified: prototypeBridge.ts>>
-        -restoreRuntimeSnapshot() Promise~void~
-        -restoreWiredTaskIds() void
-        -refreshActivePrototypeStatuses(force: bool) Promise~void~
+        <<archived: src/prototypeBridge.ts  不打包>>
+        +window.__usopp: UsoppBridge
+        +perform(action): WireResult
+        +createTask / syncTask / updateConfig
+        +setAutoScroll(enabled)  「能力已由 settings.autoScroll + DataViewer 覆盖」
+        +checkUpdate()  「能力已由 useUpdater 覆盖」
+        +restoreWiredTaskIds() / restoreRuntimeSnapshot()  「能力已由 appState.loadPersistedConfig + applyRuntimeSnapshot 覆盖」
+        +sampleMemory / setupExitConfirmation / setupSettingsModalShortcut  「能力迁移到 T03 新增 composable」
+        +note: 保留源文件供历史测试引用；生产入口不再引用
     }
 
-    class hexToBytes {
-        <<utils: utils/format.ts>>
-        +hexToBytes(hex: string) number[]$
+    class ArchivedPrototypeHTML {
+        <<archived: index.html.bak-2026-12-04 / docs/prototype/usopp-layout-prototype.html>>
+        +classic IIFE 原型
+        +note: 回退 / 参考用途；不参与构建、不维护双轨一致性、不物理删除
     }
 
     %% ============ 关系 ============
-    RuntimeConstants ..> RuntimeRecorder : 上限/节流/版本
-    RuntimeSnapshot "1" *-- "0..*" InstanceRuntimeSnapshot : instances
-    InstanceRuntimeSnapshot "1" *-- "0..500" RecordedDataEvent
-    InstanceRuntimeSnapshot "1" *-- "0..200" RecordedSystemEvent
-    InstanceRuntimeSnapshot "1" *-- "0..30" RecordedBucket
-    InstanceRuntimeSnapshot "1" o-- "0..1" InstanceStatus : last_status
-    RecorderState "1" *-- "0..*" InstanceRuntimeState
-    RecorderState "1" o-- "0..*" AddressBookEntry
-    RuntimeRecorder --> RecorderState : 内存环形缓冲
-    RuntimeRecorder --> RuntimeSnapshotStore : 1s 节流 / 关键状态立即刷
-    RuntimeRecorder ..> RuntimeSnapshot : 产出
-    RuntimeSnapshotStore ..> AtomicFileWriter : 复用 tmp+rename
-    RuntimeRecorder ..> RelayDataEvent : record_data
-    RuntimeRecorder ..> InstanceStatus : record_status
-    RuntimeRecorder ..> RelayError : record_error
-    RuntimeRecorder ..> AddressBookEntry : 派生 address
-    EventSink "1" o-- "0..1" RuntimeRecorder : new(app) 注入 / null() 为空
-    EventSink ..> RelayDataEvent : 批量 emit + 记录
-    EventSink ..> InstanceStatus : emit_status + 记录
-    EventSink ..> RelayError : emit_error + 记录
-    EventSink ..> AtomicFileWriter : 32ms flusher 复用(不新增 ticker)
-    RelayManager --> EventSink : send_* 经 sink 发数据
-    RelayManager ..> AddressBookEntry : new/save_config 更新地址簿
-    Commands --> RuntimeRecorder : app.state 取 recorder
-    Commands --> RuntimeSnapshot : 返回 ApiResponse~RuntimeSnapshot~
-    ApiResponse <.. Commands
-    RuntimeSnapshotPayload ..> RuntimeSnapshot : IPC snake_case 对齐
-    RuntimeSnapshotPayload "1" *-- "0..*" InstanceRuntimePayload
-    AppState ..> RuntimeSnapshotPayload : applyRuntimeSnapshot 替换语义
-    PrototypeBridge --> AppState : 实例 settle 后写入快照
-    PrototypeBridge ..> Commands : get_runtime_snapshot → list_instances(true)
-    AppState ..> hexToBytes : payload_hex → number[]
+    EntryIndexHtml --> MainTS : module script 挂载点
+    MainTS --> AppVue : createApp + mount
+    AppVue --> RelayPanelVue : 渲染
+    AppVue --> ViewComponents : 渲染
+    AppVue --> UseRelayEvents : useRelayEvents()
+    AppVue --> UseExitConfirmation : useExitConfirmation()
+    AppVue --> UseSettingsShortcuts : useSettingsShortcuts()
+    AppVue --> UseUpdater : useStartupUpdateCheck()
+    AppVue --> AppState : 读写 / onMounted loadConfig
+    UseRelayEvents --> AppState : appendData / updateStatus / pushError / sampleMemory
+    UseRelayEvents --> IPC : listen DATA/STATUS/ERROR
+    UseExitConfirmation --> RustCommands : getCurrentWindow().close()
+    UseSettingsShortcuts --> AppState : settingsOpen
+    ViewComponents --> AppState : 读写（demoMode / activeView / 配置）
+    ViewComponents --> SettingsStore : USwitch autoScroll 等
+    AppState --> SettingsStore : hydrate / defaults
+    AppState --> IPC : invokeCommand（所有命令）
+    AppState --> PersistedConfig : snapshot / hydrate
+    AppState --> ChartSeries : sampleMemory / tickCharts
+    AppState --> DemoFixture : setDemoMode(true)
+    SettingsStore --> GlobalSettings : snapshot / hydrate
+    PersistedConfig o-- TabMeta
+    PersistedConfig o-- GlobalSettings
+    TabMeta o-- ChartSeries : chartSeriesByTab[tabId]
+    IPC --> RustCommands : invoke（camelCase 参数）
+    IPC --> RelayEvents : listen（snake_case payload）
+    RelayEvents ..> UseRelayEvents : push
+    PrototypeBridge ..> AppState : 仅历史测试引用（藕断丝连已切断）
+    ArchivedPrototypeHTML ..> PrototypeBridge : 归档组合（不参与构建）

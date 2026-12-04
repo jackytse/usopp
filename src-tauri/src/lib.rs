@@ -2,6 +2,7 @@
 
 pub mod commands;
 pub mod error;
+pub mod memory;
 pub mod models;
 pub mod relay;
 pub mod store;
@@ -198,6 +199,8 @@ pub fn run() {
             commands::dispose_instance,
             commands::list_instances,
             commands::get_runtime_snapshot,
+            commands::clear_instance_history,
+            commands::get_memory_usage,
             commands::tcp_connect,
             commands::tcp_disconnect,
             commands::tcp_listen,

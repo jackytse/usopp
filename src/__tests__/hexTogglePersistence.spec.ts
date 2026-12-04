@@ -351,4 +351,29 @@ describe("十六进制勾选在实时 DATA 事件后保持稳定", () => {
     expect(renderAll).not.toHaveBeenCalled();
     expect(harness.checkbox.checked).toBe(true);
   });
+
+  it("真实报文到达后同步图表 1 秒桶但不在事件上重绘", async () => {
+    const bridge = await loadBridge();
+    const id = bridge.appState.addTab("TCP");
+    bridge.markWired(id);
+    const task = stubTask(id);
+    const win = window as unknown as Record<string, unknown>;
+    win.__usoppTasks = [task];
+    const renderCharts = vi.fn();
+    win.__usoppRenderCharts = renderCharts;
+    win.__usoppRenderAll = vi.fn();
+
+    // 同源 4 条 RR 报文 → 同一秒桶应累计到 4。
+    for (let i = 0; i < 4; i++) fire("relay://data", dataEvent(id, i));
+
+    expect(task.charts).toBeDefined();
+    expect(task.charts!.rr).toHaveLength(14);
+    expect(task.charts!.rr!.slice(-1)[0]).toBe(4);
+    expect(task.charts!.lr!.slice(-1)[0]).toBe(0);
+    // 网络吞吐保持字节数，由原型 fmtBytes 自适应显示（B/s、KB/s、MB/s），
+    // 不能在 bridge 里换算成 MB 再被 toFixed(1) 误显示成几十 MB/s。
+    expect(task.charts!.inb!.slice(-1)[0]).toBe(4);
+    // 图表重绘统一由原型 1s 时钟驱动，高频 DATA 事件不触发重绘。
+    expect(renderCharts).not.toHaveBeenCalled();
+  });
 });

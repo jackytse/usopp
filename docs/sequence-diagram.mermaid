@@ -1,98 +1,113 @@
-%% USOPP 增量设计时序图：运行时数据记录 + 1s 落盘 / 前端刷新恢复顺序
+%% USOPP Vue 真正上线：应用启动 → Vue 挂载 → 读配置/快照 → 用户操作 → IPC → 状态更新 → UI 刷新
 %% 架构师：高见远（software-architect）
-%% 对应 docs/system_design.md 第 4 节。Mermaid 只允许一个图类型，故用 Note 分段。
+%% 对应 docs/system_design.md 第 4 节。Mermaid 单图内用 Note 分段。
 
 sequenceDiagram
     autonumber
 
-    %% 参与者集中声明，避免 rect 块内声明导致部分渲染器解析异常
-    participant F as TCP/UDP forward / Manager::send_*
-    participant S as EventSink
-    participant R as RuntimeRecorder (Arc)
-    participant T as EventSink 32ms flusher (tauri::async_runtime)
-    participant FS as usopp-runtime.txt
-    participant UI as prototypeBridge.ts (index.html 真实桌面路径)
-    participant AS as appState (Pinia)
-    participant IPC as invokeCommand
-    participant CMD as commands::get_runtime_snapshot
-    participant REC as RuntimeRecorder
-    participant LM as commands::list_instances
+    participant B as Browser / Tauri WebView
+    participant H as index.html (Vue 入口)
+    participant M as src/main.ts
+    participant A as App.vue
+    participant E as useRelayEvents
+    participant X as useExitConfirmation / useSettingsShortcuts
+    participant S as appState (Pinia)
+    participant G as settings (Pinia)
+    participant I as utils/ipc.ts
+    participant R as Tauri Rust Commands
 
-    %% ============================================================
     rect rgb(232, 245, 255)
-    Note over F,FS: 场景一：数据事件记录 + 32ms 批量出口 + 1s 节流落盘
+    Note over B,M: 场景一：入口切换后的启动链（原型 IIFE / prototypeBridge 不再参与）
 
-    Note over S,R: EventSink 是唯一事件出口；测试模式 EventSink::null() 无 recorder，全链路空操作
+    B->>H: GET / (dev 127.0.0.1:1420 或 frontendDist=../dist)
+    H->>M: <script type="module" src="/src/main.ts">
+    M->>M: createApp(App) + createPinia() + createRouter(hash) + use(ui)
+    M->>A: mount("#app") → App.vue 渲染组件树（UApp 包裹）
+    Note over H,M: dist 产物含 createApp；无 __usopp / prototypeBridge / #__usopp 桥接
+    end
 
-    F->>S: emit_data(RelayDataEvent{instance_id,direction,timestamp_ms,payload,text_preview})
-    S->>R: record_data(&event)
-    R->>R: payload → 大写 hex（无分隔）；push VecDeque(cap 500，超则 pop_front)；dirty=true
-    S->>S: pending.push(event)；满 200 条立即 drain
+    rect rgb(240, 248, 240)
+    Note over A,G: 场景二：读配置 / 快照 / 浏览器预览引导
 
-    T->>S: flush_data()（每 32ms）
-    S-->>F: app.emit(EVENT_DATA, batch) → WebView（既有链路不变）
-    T->>R: tick_flush()
-    alt dirty && now - last_flush_ms >= 1000ms
-        R->>R: snapshot() 克隆内存态 → 生成 30 桶图表 → 序列化
-        R->>R: >16MB 时按 500→250→100→50→0 逐级裁剪 data_events/system_events
-        R->>FS: atomic_write_text(path, json)（复用 store.rs 原子写）
-        FS-->>R: Ok
-        R->>R: dirty=false；last_flush_ms=now
-    else 未到 1s 或无脏数据
-        R-->>R: 跳过（零磁盘写入）
+    A->>E: setup → useRelayEvents()
+    E->>I: listen(relay://data / status / error)
+    I-->>E: UnlistenFn[] (onUnmounted 清理)
+    A->>A: onMounted
+    A->>S: loadPersistedConfig()
+    S->>I: invokeCommand("load_config")
+    I->>R: invoke("load_config")
+    R-->>I: ApiResponse~PersistedConfig~
+    I-->>S: code=0 → hydrate(cfg) → settings.hydrate(cfg.global)
+    A->>S: if tabs.length===0 → addTab("TCP") → createInstance
+    A->>X: useExitConfirmation() / useSettingsShortcuts() 注册（仅桌面）
+    alt 非 Tauri 浏览器预览
+        A->>S: setDemoMode(true) → applyDemoFixture(createDemoFixture())
+        S-->>A: 6 任务 / 2 运行中 / 图表 / 历史 / 草稿（不碰 IPC、不写盘）
+    else Tauri 桌面
+        Note over A,S: 保持真实模式，命令名/payload/PersistedConfig 字段不变
     end
     end
 
-    %% ============================================================
-    rect rgb(255, 245, 230)
-    Note over F,FS: 场景二：关键状态（停止/断开/异常）立即刷
-    F->>S: emit_status(InstanceStatus) / emit_error(RelayError)
-    S-->>F: app.emit(EVENT_STATUS / EVENT_ERROR)（既有链路不变）
-    S->>R: record_status / record_error
-    R->>R: last_status 覆盖；started_at_ms / accumulated_ms 迁移<br/>label/result/tone/address 派生；system_events push(cap 200)；dirty=true
-    alt state ∈ {IDLE, ERROR} 或连接位 true→false 或 error 事件
-        R->>FS: flush_now() 立即原子写（写完清 dirty，更新 last_flush_ms）
-    else 普通状态变更
-        R-->>R: 仅置脏，交 32ms flusher 的 1s 节流统一落盘
+    rect rgb(255, 248, 232)
+    Note over E,S: 场景三：全应用唯一 1s 时钟（useRelayEvents.onMounted）
+
+    loop 每秒一次（不新增第二个定时器）
+        E->>S: sampleConnections()
+        E->>S: tickCharts()（桶裁剪 + 序列派生）
+        E->>S: sampleMemory() 「新增，bridge 能力迁移」
+        S->>I: invokeCommand("get_memory_usage", {})
+        I->>R: invoke（后端命令名不变，commands.rs:221）
+        R-->>I: ApiResponse~f64 MB~
+        I-->>S: code=0 且有限值 → chartSeriesByTab[active].memorySamples（MAX_BUCKETS 裁剪）
+        alt 真实模式 且 runningTaskCount>0
+            E->>S: refreshInstanceStatuses()（in-flight 防重入）
+            S->>I: invokeCommand("list_instances" 等)
+            I-->>S: 状态校正
+        end
+        Note over S: demo 模式跳过所有 IPC 采样，不编造数据
     end
-    Note over R,FS: 冷启动 RuntimeRecorder::new(path) 先 load_snapshot() 入内存；坏 JSON/缺字段/超限 → 空快照 instances={}
-    end
-
-    %% ============================================================
-    rect rgb(240, 255, 240)
-    Note over UI,LM: 场景三：前端刷新恢复顺序（实例 settle → 快照 → 强制 list_instances → 一次性呈现）
-
-    UI->>UI: restoreWiredTaskIds()：readPrototypeSnapshot()
-    UI->>AS: hydrate(config)：恢复 tabs / activeTabId / 会话状态
-    loop 每个 wiredId
-        UI->>AS: createInstance(id, mode) → pendingInstanceRestores
-        AS->>IPC: create_instance {tabId, mode}
-        IPC-->>AS: 实例就绪
-    end
-    Note over UI: Promise.allSettled(pendingRestores) —— 实例 settle 后
-
-    UI->>IPC: get_runtime_snapshot {}（demo / 非 Tauri 不发此请求）
-    IPC->>CMD: invoke → app.state::<Arc<RuntimeRecorder>>()
-    CMD->>REC: snapshot()（返回已含启动期文件恢复的内存态）
-    REC-->>CMD: RuntimeSnapshot{version, instances:{…}}
-    CMD-->>IPC: ApiResponse{code:0,data:snapshot,message:""}
-    IPC-->>UI: response
-
-    alt code === 0 && data 存在
-        UI->>AS: applyRuntimeSnapshot(payload)（替换语义）
-        AS->>AS: dataByTab / systemEventsByTab[(instanceId,kind,timestamp_ms,label) 去重]<br/>chartSeriesByTab（30 桶直接写入；缺失走 data_events 重放）<br/>startedAtByTab / frozenUptimeByTab / instances(last_status)
-        AS->>AS: dataRevision += 1
-    else 命令失败 / code≠0 / 空数据
-        UI-->>UI: 静默降级（console.warn），不改 appState，继续后续同步
     end
 
-    UI->>AS: refreshActivePrototypeStatuses(true)（force 跳过本地 running 门槛）
-    AS->>IPC: list_instances {}
-    IPC->>LM: command
-    LM-->>AS: InstanceStatus[]（以后端实际状态为准）
-    AS->>AS: updateStatus + applyStatusForMetrics（沿用已恢复 startedAt，不重置运行起点）
-    loop 每个 wired task
-        UI->>UI: syncTask(task)：四布尔状态回写
+    rect rgb(245, 240, 255)
+    Note over R,E: 场景四：后端推送事件 → store 状态派生 → UI 刷新
+
+    R-->>E: relay://data (批量 payload)
+    E->>S: for each → appendData(mapDataEvent(payload))
+    R-->>E: relay://status
+    E->>S: updateStatus + applyStatusForMetrics + dedupe → appendDerivedEvent
+    R-->>E: relay://error
+    E->>S: pushError (+ 4007 markLimitExceeded) → appendDerivedEvent
+    S-->>A: reactive 更新 → RelayPanel 五视图 v-show 内容刷新（滚动/序列不丢）
     end
-    UI->>UI: window.__usoppRenderAll?.() —— 概览四卡 / 图表 / 连接详情 / 数据列表一次性呈现
+
+    rect rgb(255, 240, 240)
+    Note over A,R: 场景五：用户操作主链路（以 TCP 连接为例，命令名/payload 不变）
+
+    A->>S: startTcp(tabId, cfg)
+    S->>I: invokeCommand("tcp_connect", {instanceId, cfg})
+    I->>R: invoke("tcp_connect")
+    R-->>I: ApiResponse
+    I-->>S: code=0 → updateTcpConfig
+    S->>I: invokeCommand("save_config", {cfg: snapshot()})
+    I->>R: invoke("save_config") → 写 usopp-config.txt
+    R-->>E: status 事件（CONNECTED/RUNNING）
+    E->>S: updateStatus → 派生状态/事件/图表
+    S-->>A: UI 刷新（StatusBar / 连接表 / 图表）
+    Note over S: snapshot() 恒为五字段，不含 demoMode/memory 等派生状态
+    end
+
+    rect rgb(240, 240, 240)
+    Note over B,X: 场景六：关闭窗口（bridge 退出确认能力迁移，功能零回退）
+
+    B->>A: close-requested（窗口按钮 / 系统关闭 / ⌘Q）
+    A->>X: onCloseRequested handler → event.preventDefault()
+    X->>X: openDialog()：默认聚焦「取消」，Esc/遮罩/取消均关闭弹窗
+    alt 用户确认退出
+        X->>X: exitConfirmed=true → dialog.close()
+        X->>R: getCurrentWindow().close()
+        R-->>X: 二次 close-requested → 直接放行（防递归）
+    else 用户取消
+        Note over X: 不调用 close()，恢复原焦点
+    end
+    Note over A,X: 设置弹窗打开时 ⌘W/Ctrl+W：捕获阶段拦截，只置 settingsOpen=false
     end

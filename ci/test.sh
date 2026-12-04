@@ -6,6 +6,8 @@
 #     且没有 npm-run-all2、没有 zoro 那种 build-only + type-check 拆分，
 #     所以这里分别调用 pnpm build、pnpm check、pnpm test 三条命令；
 #   - 缓存目录改为 /root/usopp-target（zoro 为 /root/zoro-target）。
+#   - 原型双轨检查（prototype-sync-check.mjs / check:prototype*）已于 Vue 上线时退役：
+#     CI 从未调用它，四步门禁保持不变；不要再把原型一致性检查接回此脚本。
 #
 # 顺序不能反：`tauri::generate_context!` 在编译期就会读 frontendDist（../dist），
 # 所以必须先生成前端产物，cargo 才能编译 lib/main；vp check 也依赖 build

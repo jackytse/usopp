@@ -30,6 +30,9 @@ export interface InstanceStatusPayload {
   /** 后端独立上报的本地监听位；旧后端缺字段时由消费方按 state 回退。 */
   terminal_listening: boolean;
   message: string;
+  /** 后端运行计时（旧后端缺字段时为 undefined）。 */
+  started_at_ms?: number | null;
+  accumulated_ms?: number;
 }
 
 export interface RelayErrorPayload {
@@ -61,5 +64,7 @@ export function mapInstanceStatus(payload: InstanceStatusPayload): InstanceStatu
     terminalConnected: payload.terminal_connected,
     terminalListening: payload.terminal_listening,
     message: payload.message,
+    startedAtMs: payload.started_at_ms ?? null,
+    accumulatedMs: payload.accumulated_ms ?? 0,
   };
 }

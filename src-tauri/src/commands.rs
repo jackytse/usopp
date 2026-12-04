@@ -43,7 +43,17 @@ pub async fn dispose_instance(app: AppHandle, instance_id: String) -> ApiRespons
 
 #[tauri::command]
 pub async fn list_instances(app: AppHandle) -> ApiResponse<Vec<InstanceStatus>> {
-    ApiResponse::success(manager(&app).list_instances().await)
+    let mut statuses = manager(&app).list_instances().await;
+    // 计时由 recorder 维护：合并到实例状态，让前端每秒刷新也能拿到后端真实运行时间。
+    let recorder = app.state::<Arc<RuntimeRecorder>>();
+    let timings = recorder.timings();
+    for status in &mut statuses {
+        if let Some((started_at_ms, accumulated_ms)) = timings.get(&status.instance_id) {
+            status.started_at_ms = *started_at_ms;
+            status.accumulated_ms = *accumulated_ms;
+        }
+    }
+    ApiResponse::success(statuses)
 }
 
 /// 前端刷新后恢复运行时数据：返回记录器内存快照（启动期已加载文件）。
@@ -52,6 +62,19 @@ pub async fn list_instances(app: AppHandle) -> ApiResponse<Vec<InstanceStatus>> 
 pub async fn get_runtime_snapshot(app: AppHandle) -> ApiResponse<RuntimeSnapshot> {
     let recorder = app.state::<Arc<RuntimeRecorder>>();
     ApiResponse::success(recorder.snapshot())
+}
+
+/// 清空单个实例的运行时历史（报文/系统事件/计数/计时）。前端重启转发或清空显示区时调用，
+/// 避免刷新后从持久化快照恢复出已清掉的历史数据。
+#[tauri::command]
+pub async fn clear_instance_history(
+    app: AppHandle,
+    instance_id: String,
+    keep_timing: bool,
+) -> ApiResponse<()> {
+    let recorder = app.state::<Arc<RuntimeRecorder>>();
+    recorder.clear_instance(&instance_id, keep_timing);
+    ApiResponse::success(())
 }
 
 #[tauri::command]
@@ -189,4 +212,21 @@ pub async fn export_task_config(
         .write_export_file(&content, path)
         .map(|path| path.to_string_lossy().to_string());
     ApiResponse::from_result(result)
+}
+
+/// 估算当前所有中转实例的业务内存，单位 MB。供概览页「转发内存」图表使用。
+/// IPC 契约不变：命令名 get_memory_usage、无前端可见入参、返回 ApiResponse<f64>（MB）；
+/// AppHandle 由 Tauri 注入，不构成 JS 入参。估算不可用时返回错误码，前端静默保持空态。
+#[tauri::command]
+pub async fn get_memory_usage(app: AppHandle) -> ApiResponse<f64> {
+    let Some(recorder) = app.try_state::<Arc<RuntimeRecorder>>() else {
+        return ApiResponse::from_error(RelayError::io_error("memory", "运行时记录器不可用"));
+    };
+    let Some(instance_manager) = app.try_state::<Arc<RelayManager>>() else {
+        return ApiResponse::from_error(RelayError::io_error("memory", "中转实例管理器不可用"));
+    };
+    let instance_count = instance_manager.list_instances().await.len();
+    let counts = recorder.collect_memory_counts(instance_count);
+    let bytes = crate::memory::estimate_relay_memory_bytes(&counts);
+    ApiResponse::success(crate::memory::bytes_to_mb(bytes))
 }

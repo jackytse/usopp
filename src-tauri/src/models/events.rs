@@ -89,6 +89,16 @@ pub struct InstanceStatus {
     /// 本地端口监听位，与平台连接、终端接入彼此独立。
     pub terminal_listening: bool,
     pub message: String,
+    /// 本轮运行起点（毫秒时间戳）；运行中由后端记录，前端刷新后据此还原运行时间。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<i64>,
+    /// 已停止任务累计运行时长（毫秒）。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub accumulated_ms: i64,
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
 }
 
 impl InstanceStatus {
@@ -100,6 +110,8 @@ impl InstanceStatus {
             terminal_connected: false,
             terminal_listening: false,
             message: "未启动".to_string(),
+            started_at_ms: None,
+            accumulated_ms: 0,
         }
     }
 }

@@ -95,6 +95,7 @@ interface TestTask {
   terminalUp: boolean;
   events: unknown[];
   history: unknown[];
+  charts?: Record<string, number[]>;
 }
 
 /** 每个用例独立模块实例 / Pinia / 时钟 / DOM 桩。 */
@@ -357,7 +358,12 @@ describe("桥接层复用落盘时钟主动刷新", () => {
 
     // 用真实后端响应完成首次拉取：syncTask 据此保持 task.running=true，
     // 下一次 tick 才应继续拉取（空数据会让任务合理地停转）。
-    resolveInvoke?.({ code: 0, data: [backendStatus(tabId)], message: "" });
+    // TS 流分析看不到 mock 回调里的赋值，显式保留联合类型再调用。
+    (resolveInvoke as ((value: unknown) => void) | null)?.({
+      code: 0,
+      data: [backendStatus(tabId)],
+      message: "",
+    });
     await flush();
     tick();
     await flush();
@@ -427,5 +433,33 @@ describe("桥接层复用落盘时钟主动刷新", () => {
     tick();
     await flush();
     expect(H.invoke.mock.calls.filter((call) => call[0] === "list_instances")).toHaveLength(2);
+  });
+
+  it("每秒采集进程内存写入 mem 序列（重绘交给 1s 时钟）", async () => {
+    const bridge = await setupBridge();
+    const id = bridge.appState.addTab("TCP");
+    bridge.markWired(id);
+    const task = makeTask(id, { charts: { mem: Array(14).fill(0) } });
+    const win = globalThis.window as unknown as Record<string, unknown>;
+    win.__usoppTasks = [task];
+    const renderCharts = vi.fn();
+    win.__usoppRenderCharts = renderCharts;
+    H.invoke.mockReset();
+    H.invoke.mockImplementation(async (command: string) => {
+      if (command === "get_memory_usage") return { code: 0, data: 128.5, message: "" };
+      return { code: 0, data: null, message: "" };
+    });
+
+    // 内存采样由原型时钟调用独立钩子，不占用 bridge 的 status-refresh IPC 通道。
+    const sample = win.__usoppSampleMemory as () => void;
+    expect(typeof sample).toBe("function");
+    sample();
+    await flush();
+
+    expect(H.invoke.mock.calls.filter((call) => call[0] === "get_memory_usage")).toHaveLength(1);
+    expect(task.charts!.mem).toHaveLength(14);
+    expect(task.charts!.mem!.slice(-1)[0]).toBe(128.5);
+    // 采样只写数据，重绘由原型唯一的 1s 时钟统一触发。
+    expect(renderCharts).not.toHaveBeenCalled();
   });
 });

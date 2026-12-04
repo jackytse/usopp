@@ -28,11 +28,20 @@
     --chart-lr: #ea580c;
     --chart-mem: #7c3aed;
     --chart-net: #0d9488;
+    --chart-conn: #2563eb;
+    --chart-net-out: #64748b;
+    --chart-grid: #eef2f7;
     --console-bg: #0c1424;
+    --console-border: #263657;
     --console-fg: #e8eef8;
     --console-muted: #93a5c4;
-    --console-dir: #ffadad;
+    --console-direction: #8ec5ff;
+    --console-direction-rr: #8ec5ff;
+    --console-direction-lr: #ffadad;
+    --console-dir: #8ec5ff; /* 旧别名：等同 --console-direction，RR 蓝 */
     --console-hex: #8ec5ff;
+    --console-system: #93a5c4;
+    --console-hover: rgba(255,255,255,.045);
     --radius: 10px;
     --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     --mono: "JetBrains Mono", "Cascadia Code", SFMono-Regular, Consolas, monospace;
@@ -252,8 +261,8 @@
   .chart-value { font-size: 11.5px; color: var(--subtle); font-variant-numeric: tabular-nums; }
   .chart-svg { display: block; width: 100%; height: 128px; overflow: visible; }
   .chart-svg text { font-family: var(--font); font-size: 9.5px; fill: var(--subtle); }
-  .chart-svg .grid { stroke: #eef2f7; stroke-width: 1; }
-  .chart-svg .axis { stroke: #e2e8f0; stroke-width: 1; }
+  .chart-svg .grid { stroke: var(--chart-grid); stroke-width: 1; }
+  .chart-svg .axis { stroke: var(--border); stroke-width: 1; }
   .empty-note { color: var(--subtle); font-size: 12.5px; padding: 12px 0; }
 
   .detail-table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -277,30 +286,52 @@
     flex: 1; min-height: 160px; margin: 14px 20px 8px; padding: 12px 14px; overflow: auto;
     background: var(--console-bg); color: var(--console-fg); border-radius: 9px;
     font-family: var(--mono); font-size: 12.5px; line-height: 1.9;
+    position: relative; /* 锚点还原以本容器为 offsetParent：line.offsetTop 直接可用，无需逐行 getBoundingClientRect */
   }
-  .console::-webkit-scrollbar { width: 9px; }
-  .console::-webkit-scrollbar-thumb { background: #263657; border-radius: 9px; border: 2px solid var(--console-bg); }
-  .console-line { display: flex; gap: 12px; padding: 1px 30px 1px 4px; border-radius: 4px; white-space: pre-wrap; word-break: break-all; position: relative; }
-  .console-line:hover { background: rgba(255,255,255,.045); }
-  .line-copy { position: absolute; right: 4px; top: 0; width: 22px; height: 18px; border: 0; border-radius: 4px;
+  .console { scrollbar-color: #64748b rgba(148,163,184,.08); scrollbar-width: thin; }
+  .console::-webkit-scrollbar { width: 12px; height: 12px; }
+  .console::-webkit-scrollbar-thumb { background: #64748b; border-radius: 9999px; border: 3px solid var(--console-bg); }
+  .console::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  .console::-webkit-scrollbar-track { background: rgba(148,163,184,.08); border-radius: 9999px; }
+  /* 固定行高是虚拟滚动的前提：单行显示、超长省略（完整报文用复制/解析按钮查看）。 */
+  .console-line { display: flex; gap: 12px; padding: 1px 58px 1px 4px; border-radius: 4px; white-space: nowrap; overflow: hidden; position: relative; height: 26px; box-sizing: border-box; }
+  .console-line .payload { overflow: hidden; text-overflow: ellipsis; }
+  .console-line:hover { background: var(--console-hover); }
+  .line-copy, .line-parse { position: absolute; top: 0; width: 22px; height: 18px; border: 0; border-radius: 4px;
     background: rgba(148,163,184,.12); color: #94a3b8; display: grid; place-items: center; opacity: 0; cursor: pointer; }
-  .console-line:hover .line-copy, .line-copy:focus { opacity: 1; }
-  .line-copy:hover { background: rgba(96,165,250,.22); color: #bfdbfe; }
+  .line-copy { right: 4px; }
+  .line-parse { right: 30px; }
+  .console-line:hover .line-copy, .line-copy:focus, .console-line:hover .line-parse, .line-parse:focus { opacity: 1; }
+  .line-copy:hover, .line-parse:hover { background: rgba(96,165,250,.22); color: #bfdbfe; }
+  .line-parse.active { background: rgba(96,165,250,.26); color:#bfdbfe; }
   /* 方向配色对齐功能参考图：RR 蓝、LR 红；连接事件用中性灰，避免与报文混淆 */
   .console-line .dir { color: #8ec5ff; flex: none; }
   .console-line .dir.lr { color: #ffadad; }
   .console-line .dir.sys { color: var(--console-muted); flex: 0 1 auto; min-width: 0; }
   .console-line .payload { color: var(--console-fg); flex: 1 1 auto; min-width: 0; }
   .console-line .payload.hex { color: var(--console-hex); }
+  /* 报文正文按方向着色：RR 蓝、LR 红，与方向标签一致；方向规则置于 hex 之后，hex 模式同样可区分方向 */
+  .console-line .payload.rr { color: #8ec5ff; }
+  .console-line .payload.lr { color: #ffadad; }
   .console-line .sys-addr { color: #cbd5e1; flex: 0 0 auto; white-space: nowrap; }
   .console-line .sys-act { color: #86efac; flex: 0 0 auto; white-space: nowrap; margin-left: auto; }
   .console-line .sys-act.off { color: #fca5a5; }
-  .parsed-block { background: rgba(37,99,235,.10); border-left: 2px solid #60a5fa; border-radius: 0 6px 6px 0; padding: 7px 10px; margin: 0 0 6px 2px; }
-  .parsed-title { font-size: 11.5px; color: #bfdbfe; font-weight: 600; margin-bottom: 5px; }
-  .parsed-title .ok { color: #86efac; font-weight: 400; margin-left: 8px; }
-  .parsed-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 3px 14px; font-size: 11.5px; }
-  .parsed-grid span { color: #94a3b8; margin-right: 6px; }
-  .parsed-grid b { color: #e2e8f0; font-weight: 500; font-family: var(--mono); }
+  /* 报文解析浮动面板（点击行尾图标打开） */
+  .parse-popover { position: fixed; right: 28px; top: 152px; width: 352px; max-height: min(62vh, 560px); z-index: 40; display: none;
+    flex-direction: column; background: #fff; border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+    box-shadow: 0 18px 46px rgba(15,23,42,.2); }
+  .parse-popover.open { display: flex; }
+  .parse-head { flex: none; display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px 12px; border-bottom: 1px solid var(--border); }
+  .parse-head b { font-size: 13px; font-weight: 650; display: block; }
+  .parse-head span { display: block; margin-top: 3px; font-size: 11.5px; color: var(--subtle); font-family: var(--mono); }
+  .parse-head .grow { flex: 1; }
+  .parse-body { overflow: auto; padding: 4px 16px 16px; }
+  .parse-section { margin-top: 14px; }
+  .parse-section > h4 { font-size: 11px; font-weight: 650; letter-spacing: .06em; color: var(--subtle); margin: 0 0 8px; }
+  .parse-row { display: grid; grid-template-columns: 88px 1fr; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--surface-muted); font-size: 12px; line-height: 1.6; }
+  .parse-row:last-child { border-bottom: 0; }
+  .parse-row span { color: var(--muted); }
+  .parse-row b { font-weight: 500; color: var(--text); font-family: var(--mono); word-break: break-all; }
   .console-foot { flex: none; display: flex; align-items: center; gap: 16px; padding: 4px 20px 14px; font-size: 11.5px; color: var(--subtle); }
   .console-foot .grow { flex: 1; }
 
@@ -361,6 +392,8 @@
   #barText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
   .pill { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 2px 9px; font-size: 11px; }
   .pill b { font-weight: 550; }
+  /* 时钟固定宽度 + 等宽字体：避免不同数字宽度让状态栏右侧长度跳动。 */
+  #barClock { flex: none; width: 76px; text-align: center; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   /* 浮层 */
   #toast { position: fixed; right: 20px; bottom: 48px; z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
@@ -602,8 +635,9 @@
               <span class="grow"></span>
               <div class="page-actions">
                 <button class="btn sm" id="deleteFromOverview" title="删除当前任务"><svg class="icon sm"><use href="#i-trash"/></svg>删除</button>
-                <button class="btn sm" id="refreshBtn"><svg class="icon sm"><use href="#i-refresh"/></svg>刷新</button>
-                <button class="btn sm primary" id="toggleRun"><svg class="icon sm"><use href="#i-stop"/></svg>暂停转发</button>
+<!-- __USOPP_WIRED_BEGIN__ toggleRunStaticLabel -->
+                <button class="btn sm primary" id="toggleRun"><svg class="icon sm"><use href="#i-stop"/></svg>停止转发</button>
+<!-- __USOPP_WIRED_END__ toggleRunStaticLabel -->
               </div>
             </div>
 
@@ -630,7 +664,6 @@
             <div class="toolbar-controls">
               <label class="check" title="默认开启；向上滚动报文区会自动关闭"><input type="checkbox" id="autoScroll" checked><span class="label-full">自动滚动</span><span class="label-short">滚动</span></label>
               <label class="check"><input type="checkbox" id="hexToggle"><span class="label-full">十六进制显示</span><span class="label-short">十六进制</span></label>
-              <label class="check" title="关闭后只显示原始报文"><input type="checkbox" id="parseToggle" checked><span class="label-full">解析显示</span><span class="label-short">解析</span></label>
               <button class="btn sm ghost" id="clearData" title="清空显示区"><svg class="icon sm"><use href="#i-trash"/></svg><span class="label-full">清空</span></button>
               <button class="btn sm" id="exportData" title="导出报文日志"><svg class="icon sm"><use href="#i-download"/></svg><span class="label-full">导出</span></button>
             </div>
@@ -639,7 +672,16 @@
           <div class="console-foot">
             <span><b style="color:#8ec5ff;font-weight:600">RR</b> 平台 → 终端 · <b style="color:#ffadad;font-weight:600">LR</b> 终端 → 平台 · 灰色为连接事件</span>
             <span class="grow"></span>
+            <span class="foot-hint" id="renderHint"></span>
             <span class="badge gray" id="dataCounter">0 条 · 0 B</span>
+          </div>
+          <div class="parse-popover" id="parsePopover">
+            <div class="parse-head">
+              <div><b id="parsePopTitle">报文解析</b><span id="parsePopMeta"></span></div>
+              <span class="grow"></span>
+              <button class="icon-btn" id="closeParse" title="关闭"><svg class="icon sm"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="parse-body" id="parsePopBody"></div>
           </div>
         </section>
 
@@ -833,16 +875,17 @@
       <div class="help-steps" style="list-style:none;padding-left:0">
         <div><span class="help-color" style="background:#8ec5ff"></span><b>RR</b> 平台 → 终端；<span class="help-color" style="background:#ffadad"></span><b>LR</b> 终端 → 平台。时间戳精确到毫秒。</div>
         <div><span class="help-color" style="background:#93a5c4"></span>灰色的<b>连接事件</b>记录连接、断开、监听等动作，带地址和结果，不计入报文字节。</div>
-        <div>鼠标移入报文行，末尾会出现<b>复制图标</b>，点击即可复制该条原始报文。</div>
+        <div>鼠标移入报文行，末尾会出现<b>解析图标</b>与<b>复制图标</b>：点击解析图标打开浮动面板查看详细解析，点击复制图标复制该条原始报文。</div>
         <div>勾选<b>十六进制显示</b>可切换为 <code style="font-family:var(--mono);font-size:11.5px;background:var(--surface-muted);padding:1px 5px;border-radius:4px">5F 8D 52 B6</code> 格式；搜索框支持按内容或 RR / LR 过滤。</div>
-        <div><b>清空</b>只清显示区不影响连接；<b>导出</b>会把当前任务全部事件（含连接事件）保存为 txt。</div>
+        <div>大数据量任务只渲染最近 400 条，向上滚动可逐页加载更早报文；计数器始终显示全量条数。</div>
+        <div><b>清空</b>只清显示区不影响连接；<b>导出</b>会把当前任务全部事件（含连接事件）保存为 log。</div>
       </div>
 
       <h3>协议实时解析</h3>
       <ol class="help-steps">
         <li>在<b>转发配置 → 转发与解析</b>中选择协议：TCP 任务可选 JT/T 808-2011 / 2013 / 2019、JT/T 1078-2016、移文 TA200 扩展；UDP 任务可选博实结 2929；两者均可选择不解析。</li>
-        <li>切换后数据区会按所选协议即时重放样例报文，并在每条原始报文下方给出<b>消息名称、校验结果与关键字段</b>。</li>
-        <li>工具栏的<b>解析显示</b>开关可临时隐藏解析块，只保留原始报文；任务级开启状态互相独立。</li>
+        <li>切换后数据区会按所选协议即时重放样例报文，报文行尾默认显示解析图标；选择「不解析」时不显示。</li>
+        <li>点击解析图标打开浮动面板，分「帧信息 / 业务字段」两段展示消息名称、校验结果、原始报文与关键字段。</li>
         <li>808 系列解析消息头、转义还原、校验与 0x0200 位置信息；1078 解析 0x9101 / 0x9102 音视频信令；TA200 解析录音相关指令；2929 按 UDP 包头与 BCD 位置数据解析。</li>
       </ol>
 
@@ -871,7 +914,7 @@
 
       <div class="help-callout">
         这是一份可交互原型：上面的按钮、输入框与任务树均可点击，操作会即时反馈在界面上。
-        右上角「模拟数据」默认关闭，开启后才显示演示报文与图表；生产构建不显示该开关。
+        右上角「模拟数据」默认开启，关闭后演示任务与报文会隐藏；生产构建不显示该开关。
       </div>
     </div>
   </div>
@@ -1128,7 +1171,7 @@
 
   // 生产构建可在脚本加载前设置 window.USOPP_PROD = true；原型预览也可用 ?prod=1 模拟
   const IS_PROD = window.USOPP_PROD === true || /[?&]prod=1/.test(location.search);
-  let simDataOn = false;
+  let simDataOn = !IS_PROD;
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -1172,18 +1215,30 @@
     none: '不解析（原始报文）', jt808_2011: 'JT/T 808-2011', jt808_2013: 'JT/T 808-2013',
     jt808_2019: 'JT/T 808-2019', jt1078: 'JT/T 1078-2016', ta200: '移文 TA200 扩展协议', bsj2929: '博实结 2929（UDP）'
   };
-  const hexOf = (bytes) => bytes.map((b) => pad(b.toString(16).toUpperCase(), 2)).join(' ');
+  // Uint8Array.map 会把回调返回的字符串强制转回数字（"7E" → NaN → 0），
+  // 导致前导零与高位字节丢失；所有格式化函数统一先 Array.from 转普通数组。
+  const hexOf = (bytes) => Array.from(bytes).map((b) => pad(b.toString(16).toUpperCase(), 2)).join(' ');
   const bcdBytes = (s) => String(s).padStart(Math.ceil(String(s).length / 2) * 2, '0').match(/../g).map((x) => parseInt(x, 16));
-  const bcdStr = (bytes) => bytes.map((b) => pad(b.toString(16), 2)).join('');
+  const bcdStr = (bytes) => Array.from(bytes).map((b) => pad(b.toString(16), 2)).join('');
   const u32 = (b, p) => ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0;
   const u16 = (b, p) => (b[p] << 8) | b[p + 1];
 
   // ---- 样例报文生成：均按对应协议文档组包，便于真实演示解析结果 ----
-  function build808(msgId, body, phone, seq) {
-    phone = phone || '013050108144'; seq = seq || 1;
-    const attrs = body.length;
-    const head = [msgId >> 8, msgId & 255, attrs >> 8, attrs & 255]
-      .concat(bcdBytes(phone), [seq >> 8, seq & 255]);
+  // opts: { version, packaged, pkgTotal, pkgIndex, encrypt }
+  // attrs bit13=0x2000 分包；bit14=0x4000 版本号标识（2019 头多 1 字节版本号 + 10 字节手机）。
+  function build808(msgId, body, phone, seq, opts) {
+    phone = phone || '013050108144'; seq = seq || 1; opts = opts || {};
+    const is19 = phone.length === 20 || opts.version === 1;
+    const packaged = !!opts.packaged;
+    let attrs = body.length & 0x3FF;
+    if (packaged) attrs |= 0x2000;
+    if (is19) attrs |= 0x4000;
+    if (opts.encrypt) attrs |= (opts.encrypt & 0x7) << 10;
+    const head = [msgId >> 8, msgId & 255, attrs >> 8, attrs & 255];
+    if (is19) head.push(opts.version === 0 ? 0 : 1);
+    head.push(...bcdBytes(phone), seq >> 8, seq & 255);
+    if (packaged) head.push((opts.pkgTotal || 1) >> 8, (opts.pkgTotal || 1) & 255,
+      (opts.pkgIndex || 1) >> 8, (opts.pkgIndex || 1) & 255);
     const all = head.concat(body);
     let ck = 0; all.forEach((b) => { ck ^= b; });
     const raw = all.concat(ck), out = [0x7E];
@@ -1195,10 +1250,15 @@
     out.push(0x7E);
     return hexOf(out);
   }
+  // 808/2929 文档均规定时间为 GMT+8；样例统一按 UTC+8 生成，避免本地时区偏差。
+  const bcdClockGMT8 = () => {
+    const d = new Date(Date.now() + 8 * 3600 * 1000);
+    return bcdBytes(String(d.getUTCFullYear()).slice(2) + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) +
+      pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds()));
+  };
   function locBody(lat, lon, speed, direction, alarm, status) {
     const latV = Math.round(lat * 1e6), lonV = Math.round(lon * 1e6);
-    const d = new Date();
-    const time = bcdBytes(String(d.getFullYear()).slice(2) + pad(d.getMonth() + 1) + pad(d.getDate()) + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()));
+    const time = bcdClockGMT8();
     return [alarm >> 24, (alarm >> 16) & 255, (alarm >> 8) & 255, alarm & 255,
       status >> 24, (status >> 16) & 255, (status >> 8) & 255, status & 255,
       latV >> 24, (latV >> 16) & 255, (latV >> 8) & 255, latV & 255,
@@ -1213,8 +1273,7 @@
     return hexOf(all.concat(ck, 0x0D));
   }
   function pos2929(latDigits, lonDigits, speed, direction) {
-    const d = new Date();
-    const time = bcdBytes(String(d.getFullYear()).slice(2) + pad(d.getMonth() + 1) + pad(d.getDate()) + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()));
+    const time = bcdClockGMT8();
     const lat = bcdBytes(latDigits), lon = bcdBytes(lonDigits);
     return time.concat(lat, lon, bcdBytes(pad(speed, 4)), bcdBytes(pad(direction, 4)), [0x81])
       .concat(Array(15).fill(0x00));
@@ -1227,19 +1286,42 @@
       return build2929(pos2929(lat, lon, 45 + i, 120 + i));
     }
     if (protocol === 'jt1078') {
-      if (i % 3 === 0) return build808(0x9101, [9].concat(Array.from('10.0.12.30').map((c) => c.charCodeAt(0))), 0x23, 0x1F, 0x00, 0x01, 0x02);
-      if (i % 3 === 1) return build808(0x9102, [0x01, 0x01, 0x00, 0x01]);
-      return build808(0x0200, locBody(31.230416, 121.473701, 452 + i, 90, 0, 0x00000002));
+      // 0x9101 表17：IP长度 BYTE@0 + IP STRING@1(n) + TCP WORD + UDP WORD + 通道 + 类型 + 码流 = 8+n。
+      if (i % 3 === 0) {
+        const ip = Array.from('10.0.12.30').map((c) => c.charCodeAt(0));
+        return build808(0x9101, [ip.length].concat(ip, [0x1F, 0x90, 0x1F, 0x91, 1, 0, 0]), '013050108144', 31);
+      }
+      if (i % 3 === 1) return build808(0x9102, [0x01, 0x01, 0x00, 0x01], '013050108144', 32);
+      return build808(0x0200, locBody(31.230416, 121.473701, 452 + i, 90, 0, 0x00000002), '013050108144', 33);
     }
     if (protocol === 'ta200') {
-      if (i % 4 === 0) return build808(0x8116, [0x00].concat(Array.from('00000001').map((c) => c.charCodeAt(0))));
-      if (i % 4 === 1) return build808(0x0120, [0x00, 0x00, 0x00, 0x02].concat(bcdBytes('260312103611')));
+      const sid = Array.from('00000001').map((c) => c.charCodeAt(0));
+      if (i % 5 === 0) return build808(0x8116, [0x1E].concat(sid));            // 30 秒 + SessionId
+      if (i % 5 === 1) return build808(0x0116, [0x00].concat(sid));            // 空闲 + SessionId
+      if (i % 5 === 2) return build808(0x0120, [0x00, 0x00, 0x00, 0x02].concat(bcdBytes('211025132349')));
+      if (i % 5 === 3) return build808(0x0002, [i % 4]);                       // TA200 心跳 1B 录音状态
       return build808(0x0200, locBody(31.230416, 121.473701, 380 + i, 75, 0, 0x00000002));
     }
-    // JT/T 808 各版本共用消息头；2019 增加心跳 0x0002 扩展的演示
-    if (protocol === 'jt808_2019' && i % 5 === 0) return build808(0x0002, [0x00, 0x01]);
-    if (i % 3 === 0) return build808(0x0001, [0x00, 0x2D, 0x00]);
-    if (i % 3 === 1) return build808(0x0102, [0x01, 0x00]);
+    if (protocol === 'jt808_2019') {
+      const phone = '01305010814400012345';  // 20 位 BCD 手机 → 10 字节
+      if (i % 5 === 0) return build808(0x0002, [], phone, 1 + i);              // 808 心跳空消息体
+      if (i % 5 === 1) return build808(0x0001, [0x00, 0x2D, 0x81, 0x00, 0x00], phone, 2 + i);
+      if (i % 5 === 2) {
+        const auth = [0x04, 0x41, 0x42, 0x43, 0x44]
+          .concat(Array.from('013050108144000').map((c) => c.charCodeAt(0)))
+          .concat(Array.from('V1.0.0                   ').slice(0, 20).map((c) => c.charCodeAt(0)));
+        return build808(0x0102, auth, phone, 3 + i);                            // 表10 长度+内容+IMEI+版本
+      }
+      if (i % 5 === 3) {
+        return build808(0x0200, locBody(31.230416, 121.473701, 452 + i, 90, 0, 0x00000002),
+          phone, 4 + i, { packaged: true, pkgTotal: 2, pkgIndex: 1 });          // 21B 分包头
+      }
+      return build808(0x0200, locBody(31.230416, 121.473701, 452 + i, 90, 0, 0x00000002), phone, 5 + i);
+    }
+    // 2011/2013：12 字节头，鉴权码为 0 结尾 STRING，通用应答 5B。
+    if (protocol === 'jt808_2013' && i % 5 === 4) return build808(0x8001, [0x00, 0x2D, 0x02, 0x00, 0x04]);
+    if (i % 3 === 0) return build808(0x0001, [0x00, 0x2D, 0x81, 0x00, 0x00]);
+    if (i % 3 === 1) return build808(0x0102, [0x41, 0x42, 0x43, 0x31, 0x32, 0x33, 0x00]);
     return build808(0x0200, locBody(31.230416, 121.473701, 452 + i, 90, 0, 0x00000002));
   }
 
@@ -1248,108 +1330,350 @@
     0x0001: '终端通用应答', 0x0002: '心跳上报', 0x0100: '终端注册', 0x0102: '终端鉴权',
     0x0200: '位置信息汇报', 0x0800: '多媒体数据上传', 0x8001: '平台通用应答', 0x8100: '平台注册应答',
     0x9101: '实时音视频传输请求', 0x9102: '音视频实时传输控制', 0x9201: '远程录像回放请求',
+    0x9202: '远程录像回放控制', 0x9203: '查询资源列表', 0x9204: '查询资源列表应答',
+    0x9205: '开始远程录像回放', 0x9206: '回放控制', 0x9301: '抓拍图片指令', 0x9302: '抓拍图片上报',
     0x8116: 'TA200 手动录音指令', 0x0116: 'TA200 手动录音应答', 0x0120: 'TA200 声控录音文件编号',
-    0x0118: 'TA200 录音数据', 0x8118: 'TA200 录音数据应答', 0x0122: 'TA200 声控录音数据'
+    0x0118: 'TA200 录音数据', 0x8118: 'TA200 录音数据应答', 0x0122: 'TA200 声控录音数据', 0x8122: 'TA200 声控录音数据应答'
   };
-  function parse808Frames(hex) {
+  // 位定义均来自协议文档原表：808-2011 p16 表17/表18；808-2019 p25 表24 / p26 表25；TA200 P58–65。
+  // 表项格式 [起始位, 位宽, 名称, 取值标签数组]；位宽 2 的项按 2bit 枚举解释。
+  const STATUS_BITS_2011 = [
+    [0, 1, 'ACC', ['关', '开']], [1, 1, '定位', ['未定位', '定位']],
+    [2, 1, '纬度', ['北纬', '南纬']], [3, 1, '经度', ['东经', '西经']],
+    [4, 1, '运营', ['运营', '停运']], [5, 1, '保密插件', ['未加密', '已加密']],
+    [10, 1, '油路', ['正常', '断开']], [11, 1, '电路', ['正常', '断开']], [12, 1, '车门', ['解锁', '加锁']]
+  ];
+  const STATUS_BITS_2019 = [
+    [0, 1, 'ACC', ['关', '开']], [1, 1, '定位', ['未定位', '定位']],
+    [2, 1, '纬度', ['北纬', '南纬']], [3, 1, '经度', ['东经', '西经']],
+    [4, 1, '运营', ['运营', '停运']], [5, 1, '保密插件', ['未加密', '已加密']],
+    [6, 1, '前撞预警', ['无', '紧急刹车采集']], [7, 1, '车道偏移预警', ['无', '预警']],
+    [8, 2, '载客状态', ['空车', '半载', '满载', '满载']],
+    [10, 1, '油路', ['正常', '断开']], [11, 1, '电路', ['正常', '断开']], [12, 1, '车门', ['解锁', '加锁']],
+    [13, 1, '门1前门', ['关', '开']], [14, 1, '门2中门', ['关', '开']], [15, 1, '门3后门', ['关', '开']],
+    [16, 1, '门4驾驶席门', ['关', '开']], [17, 1, '门5自定义', ['关', '开']],
+    [18, 1, 'GPS定位', ['未使用', '使用']], [19, 1, '北斗定位', ['未使用', '使用']],
+    [20, 1, 'GLONASS定位', ['未使用', '使用']], [21, 1, 'Galileo定位', ['未使用', '使用']],
+    [22, 1, '车辆状态', ['停止', '行驶']]
+  ];
+  const STATUS_BITS_TA200 = STATUS_BITS_2011.concat([
+    [6, 1, '撤防设防', ['撤防', '设防']], [18, 1, 'GPS', ['未使用', '使用']], [19, 1, '北斗', ['未使用', '使用']]
+  ]);
+  const ALARM_BITS_2011 = [
+    'SOS紧急报警', '超速报警', '疲劳驾驶', '预警', 'GNSS模块故障', 'GNSS天线未接/剪断', 'GNSS天线短路',
+    '终端主电源欠压', '终端主电源掉电', '终端LCD/显示器故障', 'TTS模块故障', '摄像头故障',
+    '保留', '保留', '保留', '保留', '保留', '保留', '当天累计驾驶超时', '超时停车',
+    '进出区域', '进出路线', '路段行驶时间不足/过长', '路线偏离报警', '车辆VSS故障', '车辆油量异常',
+    '车辆被盗(车辆防盗器)', '车辆非法点火', '车辆非法位移', '保留', '保留', '保留'
+  ];
+  const ALARM_BITS_2019 = [
+    'SOS紧急报警', '超速报警', '疲劳驾驶报警', '危险驾驶行为报警', 'GNSS模块故障', 'GNSS天线未接/剪断',
+    'GNSS天线短路', '终端主电源欠压', '终端主电源掉电', '终端LCD/显示器故障', 'TTS模块故障', '摄像头故障',
+    '道路运输证IC卡模块故障', '超速预警', '疲劳驾驶预警', '违规行驶报警', '胎压预警', '右转盲区异常报警',
+    '当天累计驾驶超时', '超时停车报警', '进出区域报警', '进出路线报警', '路段行驶时间不足/过长',
+    '路线偏离报警', '车辆VSS故障', '车辆油量异常', '车辆被盗报警', '车辆非法点火', '车辆非法位移',
+    '碰撞侧翻报警', '侧翻预警', '保留'
+  ];
+  const ALARM_BITS_TA200 = { 0: 'SOS紧急报警', 1: '超速报警', 7: '低电报警', 15: '震动报警', 26: '光感报警', 28: '位移报警', 30: '侧翻预警' };
+  const ADD_INFO_NAMES = {
+    0x01: '里程', 0x02: '油量', 0x03: '行驶记录速度', 0x04: '充电+电量', 0x05: '模式',
+    0x11: '超速报警附加信息', 0x12: '进出区域/路线附加信息', 0x13: '路段行驶时间附加信息',
+    0x2B: '电压(mV)', 0x30: '信号', 0x31: '卫星数', 0x54: 'WiFi', 0x5D: '基站'
+  };
+  const bitDesc = (value, table) => table.map(([bit, width, name, labels]) => {
+    const v = (value >>> bit) & ((1 << width) - 1);
+    return name + ':' + (labels[v] || ('值' + v));
+  }).join(' · ');
+  const alarmDesc = (value, table) => {
+    const set = [];
+    for (let i = 0; i < table.length; i++) {
+      if ((value & (1 << i)) && table[i] !== '保留') set.push(i + ' ' + table[i]);
+    }
+    return set.length ? set.join(' · ') : '无';
+  };
+  const alarmDescSparse = (value, map) => {
+    const set = Object.keys(map).filter((k) => value & (1 << Number(k))).map((k) => Number(k) + ' ' + map[k]);
+    return set.length ? set.join(' · ') : '无';
+  };
+  function parse808Frames(hex, protocol) {
     let bytes = hexToBytes(hex);
-    if (bytes[0] !== 0x7E || bytes[bytes.length - 1] !== 0x7E) return null;
+    if (bytes.length < 2 || bytes[0] !== 0x7E || bytes[bytes.length - 1] !== 0x7E) return null;
     bytes = bytes.slice(1, -1);
     const un = [];
+    let malformed = false;
+    // 转义规则：7D 01 → 7D；7D 02 → 7E。7D 后非 01/02（含尾部孤立 7D）为非法转义。
     for (let i = 0; i < bytes.length; i++) {
-      if (bytes[i] === 0x7D && bytes[i + 1] === 0x01) { un.push(0x7D); i++; }
-      else if (bytes[i] === 0x7D && bytes[i + 1] === 0x02) { un.push(0x7E); i++; }
-      else un.push(bytes[i]);
+      if (bytes[i] === 0x7D) {
+        if (bytes[i + 1] === 0x01) { un.push(0x7D); i++; }
+        else if (bytes[i + 1] === 0x02) { un.push(0x7E); i++; }
+        else { malformed = true; un.push(bytes[i]); }
+      } else un.push(bytes[i]);
     }
-    if (un.length < 13) return null;
+    if (un.length < 4) return null;
+    const attrs = u16(un, 2);
+    // 版本字节数由 attrs bit14 决定（2019 §4.4.3.5）：bit14=1 → 17B 头；bit14=0 → 12B 头。
+    // 不再依赖 UI 协议选择，避免选错协议时整帧错位；UI 选择仅用于交叉提示与业务字段语义。
+    const versionBytes = (attrs & 0x4000) ? 1 : 0;
+    const is19 = versionBytes === 1;
+    const minLen = is19 ? 18 : 13;   // 头(17/12) + 空body(0) + 校验(1)
+    if (un.length < minLen) return null;
     const ck = un[un.length - 1];
     let x = 0; for (let i = 0; i < un.length - 1; i++) x ^= un[i];
-    const attrs = u16(un, 2), len = attrs & 0x3FF;
+    const len = attrs & 0x3FF;
     const msgId = u16(un, 0);
-    const phone = bcdStr(un.slice(4, 10));
-    const seq = u16(un, 10);
-    let p = 12;
-    if (attrs & 0x2000) p += 4;
+    const packaged = !!(attrs & 0x2000);              // bit13 分包，不是 bit15
+    const phoneLen = is19 ? 10 : 6;
+    const phoneAt = 4 + versionBytes;
+    const seqAt = phoneAt + phoneLen;
+    const p = seqAt + 2 + (packaged ? 4 : 0);
+    if (un.length < p + len + 1) return null;         // body 长度校验：必须含尾部校验字节
+    const phone = bcdStr(un.slice(phoneAt, seqAt));
+    const seq = u16(un, seqAt);
     const body = un.slice(p, p + len);
-    return { msgId, phone, seq, body, attrs, ckOk: x === ck, ck, len };
+    const protocolMismatch = (protocol === 'jt808_2019') !== is19;
+    return { msgId, phone, seq, body, attrs, ckOk: x === ck, ck, len,
+      headerLen: p, versionBytes, is19, packaged, malformed, protocolMismatch };
   }
   function bcdTimeStr(bytes) {
     const s = bcdStr(bytes);
+    if (s.length < 12 || !/^\d{12}$/.test(s)) return '无效时间';
     return '20' + s.slice(0, 2) + '-' + s.slice(2, 4) + '-' + s.slice(4, 6) + ' ' + s.slice(6, 8) + ':' + s.slice(8, 10) + ':' + s.slice(10, 12);
   }
   function parseMessage(e, protocol) {
     if (!protocol || protocol === 'none' || !e.hex || e.sys) return null;
     if (protocol === 'bsj2929') {
       const b = hexToBytes(e.hex);
-      if (b.length < 12 || b[0] !== 0x29 || b[1] !== 0x29) return null;
+      // 帧结构：29 29 + 主信令 + 包长 WORD + 伪IP(4) + 内容(n) + 校验(1) + 0D(1)
+      if (b.length < 10 || b[0] !== 0x29 || b[1] !== 0x29 || b[b.length - 1] !== 0x0D) return null;
       const cmd = b[2], len = u16(b, 3);
-      const fields = [['主信令', '0x' + pad(cmd.toString(16).toUpperCase(), 2)], ['包长', len + ' 字节'], ['伪 IP', b.slice(5, 9).join('.')]];
-      if (cmd === 0x80 && b.length >= 43) {
-        const pos = b.slice(9, 43);
-        const latRaw = u32(pos, 6) & 0x7FFFFFFF, lonRaw = u32(pos, 10) & 0x7FFFFFFF;
-        const latS = latRaw.toString(16).toUpperCase().padStart(8, '0').replace(/^0/, '');
-        const lonS = lonRaw.toString(16).toUpperCase().padStart(8, '0');
-        const lm = latS.match(/^(\d{2})(\d{2})(\d{3})$/), om = lonS.match(/^(\d{3})(\d{2})(\d{3})$/);
-        const lat = lm ? lm[1] + '°' + lm[2] + '.' + lm[3] + "'" : latS;
-        const lon = om ? om[1] + '°' + om[2] + '.' + om[3] + "'" : lonS;
-        fields.push(['时间', bcdTimeStr(pos.slice(0, 6))], ['纬度', lat + ' ' + ((u32(pos, 6) & 0x80000000) ? '南纬' : '北纬')],
-          ['经度', lon + ' ' + ((u32(pos, 10) & 0x80000000) ? '西经' : '东经')],
-          ['速度', parseInt(bcdStr(pos.slice(14, 16)), 10) + ' km/h'], ['方向', parseInt(bcdStr(pos.slice(16, 18)), 10) + '°'],
-          ['定位状态', (pos[18] & 0x80) ? 'GPS 已定位' : '未定位']);
+      // 校验：从主信令（包头 29 29 之后）到校验前一字节逐字节异或，文档 p2 + 4 个样例已验证。
+      let ck = 0; for (let i = 2; i < b.length - 2; i++) ck ^= b[i];
+      const ckOk = ck === b[b.length - 2], lenOk = b.length === 5 + len;
+      const notes = [];
+      if (!lenOk) notes.push('帧长不符（包长 ' + len + '，实际 ' + (b.length - 5) + ' B）');
+      if (!ckOk) notes.push('校验失败');
+      const fields = [
+        ['主信令', '0x' + pad(cmd.toString(16).toUpperCase(), 2)],
+        ['包长', len + ' 字节' + (lenOk ? '' : '（与实际不符）')],
+        ['伪 IP', Array.from(b.slice(5, 9)).join('.')]
+      ];
+      if (cmd === 0x80 || cmd === 0x85) {
+        const pos = Array.from(b.slice(9, 43));
+        if (pos.length >= 19) {
+          const latRaw = u32(pos, 6) & 0x7FFFFFFF, lonRaw = u32(pos, 10) & 0x7FFFFFFF;
+          const latS = latRaw.toString(16).toUpperCase().padStart(8, '0').replace(/^0/, '');
+          const lonS = lonRaw.toString(16).toUpperCase().padStart(8, '0');
+          const lm = latS.match(/^(\d{2})(\d{2})(\d{3})$/), om = lonS.match(/^(\d{3})(\d{2})(\d{3})$/);
+          const lat = lm ? lm[1] + '°' + lm[2] + '.' + lm[3] + "'" : latS;
+          const lon = om ? om[1] + '°' + om[2] + '.' + om[3] + "'" : lonS;
+          const fixed = !!(pos[18] & 0x80);
+          fields.push(['时间', bcdTimeStr(pos.slice(0, 6)) + '（GMT+8）'],
+            ['纬度', lat + ' ' + ((u32(pos, 6) & 0x80000000) ? '南纬' : '北纬')],
+            ['经度', lon + ' ' + ((u32(pos, 10) & 0x80000000) ? '西经' : '东经')],
+            ['速度', parseInt(bcdStr(pos.slice(14, 16)), 10) + ' km/h'],
+            ['方向', parseInt(bcdStr(pos.slice(16, 18)), 10) + '°'],
+            ['定位状态', fixed ? 'GPS 已定位' : '未定位']);
+          // 扩展数据记录：名称长度 WORD（含指令 2B）+ 指令 WORD + 数据；0x00C5 见文档 p8/p19。
+          let q = 43;
+          while (q + 4 <= b.length - 2) {
+            const recLen = u16(b, q), extCmd = u16(b, q + 2);
+            if (recLen < 4 || q + 2 + recLen > b.length - 2) { notes.push('扩展数据截断'); break; }
+            const data = Array.from(b.slice(q + 4, q + 2 + recLen));
+            if (extCmd === 0x00C5 && data.length >= 4) {
+              // 文档 p8/p19 的「bit3/bit4」按 bit3 为高位书写：10=GPS、01=WiFi、00=不定位。
+              const v = u32(data, 0);
+              const mode = (((v >> 3) & 1) << 1) | ((v >> 4) & 1);
+              fields.push(['定位方式', mode === 2 ? 'GPS 定位' : mode === 1 ? 'WiFi 定位' : (fixed ? '默认 GPS 定位' : '不定位')]);
+            }
+            q += 2 + recLen;
+          }
+        }
+      } else if (cmd === 0x21) {
+        // 中心确认包：内容 3B = 收到包校验值 + 收到包主信令 + 收到包子信令（文档 p2）。
+        fields.push(['收到包校验值', '0x' + pad((b[5] || 0).toString(16).toUpperCase(), 2)],
+          ['收到包主信令', '0x' + pad((b[6] || 0).toString(16).toUpperCase(), 2)],
+          ['收到包子信令', '0x' + pad((b[7] || 0).toString(16).toUpperCase(), 2)]);
+      } else if (b.length > 9) {
+        fields.push(['内容', hexOf(b.slice(9, b.length - 2))]);
       }
-      return { title: '博实结 2929 · ' + (cmd === 0x80 ? '位置数据上报' : cmd === 0x21 ? '平台确认包' : '上行数据'), note: 'UDP · 校验 ' + pad(b[b.length - 2].toString(16), 2).toUpperCase(), fields };
+      return {
+        title: '博实结 2929 · ' + (cmd === 0x80 ? '位置数据上报' : cmd === 0x85 ? '终端确认包' : cmd === 0x21 ? '中心确认包' : '上行数据'),
+        note: 'UDP · 包长 ' + (lenOk ? '通过' : '不符') + ' · 校验 ' + (ckOk ? '通过' : '失败') + (notes.length ? ' · ' + notes.join(' · ') : ''),
+        fields
+      };
     }
-    const f = parse808Frames(e.hex);
+    const f = parse808Frames(e.hex, protocol);
     if (!f) return null;
     const b = f.body;
+    const is19 = f.is19;
     const title = MSG_NAMES[f.msgId] || ('消息 0x' + f.msgId.toString(16).toUpperCase().padStart(4, '0'));
-    const fields = [['消息 ID', '0x' + f.msgId.toString(16).toUpperCase().padStart(4, '0')], ['终端手机号', f.phone], ['流水号', String(f.seq)]];
+    const fields = [
+      ['消息 ID', '0x' + f.msgId.toString(16).toUpperCase().padStart(4, '0')],
+      ['终端手机号', f.phone], ['流水号', String(f.seq)]
+    ];
+    const notes = [];
+    if (f.malformed) notes.push('非法转义 0x7D');
+    if (f.protocolMismatch) notes.push('帧头按 bit14 识别为 ' + (is19 ? '2019(17B)' : '2011/2013(12B)') + '，与所选协议不同（已按帧头解析）');
+    if (!f.ckOk) notes.push('校验失败');
     if (f.msgId === 0x0200 && b.length >= 28) {
-      const status = u32(b, 4);
-      // 方向 WORD 占偏移 20~21，时间从 22 开始（消息体共 28 字节）
-      fields.push(['时间', bcdTimeStr(b.slice(22, 28))],
+      const alarm = u32(b, 0), status = u32(b, 4);
+      // 方向 WORD 占 20~21，时间从 22 开始。2013/2019 文档表写 21 与方向字段重叠，系勘误（核对报告 §5）。
+      fields.push(['时间', bcdTimeStr(b.slice(22, 28)) + '（GMT+8）'],
         ['纬度', (u32(b, 8) / 1e6).toFixed(6) + '° ' + ((status & 0x04) ? '南纬' : '北纬')],
         ['经度', (u32(b, 12) / 1e6).toFixed(6) + '° ' + ((status & 0x08) ? '西经' : '东经')],
-        ['速度', (u16(b, 18) / 10).toFixed(1) + ' km/h'], ['方向', u16(b, 20) + '°'],
-        ['状态', (status & 0x02) ? '已定位 · ' + ((status & 0x01) ? 'ACC 开' : 'ACC 关') : '未定位'],
-        ['报警标志', u32(b, 0) ? '0x' + u32(b, 0).toString(16).toUpperCase() : '无']);
-    } else if ((f.msgId === 0x0001 || f.msgId === 0x8001) && b.length >= 3) {
-      fields.push(['应答流水号', u16(b, 0)], ['应答结果', ['成功', '失败', '消息有误', '不支持'][b[2]] || ('错误 ' + b[2])]);
-    } else if (f.msgId === 0x0102 && b.length >= 2) {
-      fields.push(['鉴权结果', b[0] ? '失败' : '成功'], ['序列号', String(b[1])]);
+        ['高程', u16(b, 16) + ' m'],
+        ['速度', (u16(b, 18) / 10).toFixed(3) + ' km/h'], ['方向', u16(b, 20) + '°'],
+        ['定位状态', (status & 0x02) ? '已定位' : '未定位'],
+        ['报警标志', '0x' + alarm.toString(16).toUpperCase().padStart(8, '0')],
+        ['报警位', protocol === 'ta200' ? alarmDescSparse(alarm, ALARM_BITS_TA200)
+          : alarmDesc(alarm, is19 ? ALARM_BITS_2019 : ALARM_BITS_2011)],
+        ['状态位', bitDesc(status, protocol === 'ta200' ? STATUS_BITS_TA200 : is19 ? STATUS_BITS_2019 : STATUS_BITS_2011)]);
+      // 位置附加信息列表：ID BYTE + 长度 BYTE + 数据，重复至消息体末尾。
+      let q = 28;
+      while (q + 2 <= b.length) {
+        const id = b[q], n = b[q + 1];
+        if (q + 2 + n > b.length) { notes.push('附加信息 0x' + id.toString(16) + ' 数据截断'); break; }
+        const data = b.slice(q + 2, q + 2 + n);
+        const name = ADD_INFO_NAMES[id] || '未知';
+        let val = hexOf(data);
+        // 浮点乘法会产生 0.30000000000000004 这类长尾小数，统一保留 3 位。
+        if (id === 0x01 && data.length >= 4) val = (u32(data, 0) * (protocol === 'ta200' ? 0.1 : 1)).toFixed(3) + (protocol === 'ta200' ? ' m' : ' km');
+        else if (id === 0x02 && data.length >= 2) val = u16(data, 0) + ' L';
+        else if (id === 0x04 && data.length >= 2 && protocol === 'ta200') val = (data[0] ? '未接入充电' : '接入充电') + ' · 电量 ' + data[1] + '%';
+        else if (id === 0x05 && data.length >= 1 && protocol === 'ta200') val = ['保留', '定时模式', '智能模式', '省电模式'][data[0]] || '保留';
+        else if (id === 0x2B && data.length >= 2) val = u16(data, 0) + ' mV';
+        else if (id === 0x30 && data.length >= 1) val = String(data[0]);
+        else if (id === 0x31 && data.length >= 1) val = String(data[0]);
+        fields.push(['附加 0x' + pad(id.toString(16).toUpperCase(), 2) + ' ' + name, val]);
+        q += 2 + n;
+      }
+    } else if ((f.msgId === 0x0001 || f.msgId === 0x8001) && b.length >= 5) {
+      const result = b[4];
+      const labels = protocol === 'jt808_2011'
+        ? ['成功', '失败', '消息有误', '不支持']
+        : ['成功', '失败', '消息有误', '不支持', '报警处理确认'];  // 2013/2019
+      fields.push(['应答流水号', String(u16(b, 0))],
+        ['应答 ID', '0x' + u16(b, 2).toString(16).toUpperCase().padStart(4, '0')],
+        ['应答结果', labels[result] || ('错误 ' + result)]);
+    } else if (f.msgId === 0x0102 && b.length >= 1) {
+      if (is19) {
+        const n = b[0];
+        if (b.length >= 1 + n + 15 + 20) {
+          fields.push(['鉴权码长度', n + ' 字节'],
+            ['鉴权码', String.fromCharCode.apply(null, b.slice(1, 1 + n))],
+            ['终端 IMEI', String.fromCharCode.apply(null, b.slice(1 + n, 1 + n + 15))],
+            ['软件版本号', String.fromCharCode.apply(null, b.slice(1 + n + 15, 1 + n + 35))]);
+        } else fields.push(['鉴权码', '消息体长度不足（需 ' + (1 + n + 35) + ' B）']);
+      } else {
+        // 2011/2013：鉴权码为 GBK STRING，0 结尾；不是「鉴权结果/序列号」。
+        const end = b.indexOf(0);
+        fields.push(['鉴权码', String.fromCharCode.apply(null, b.slice(0, end < 0 ? b.length : end)) || '（空）']);
+      }
     } else if (f.msgId === 0x0002) {
-      fields.push(['心跳', b.length ? '扩展状态 ' + hexOf(b) : '空消息体']);
-    } else if (f.msgId === 0x9101 && b.length >= 9) {
-      const n = b[0];
-      const ip = String.fromCharCode.apply(null, b.slice(1, 1 + n));
-      let p = 1 + n;
-      fields.push(['服务器 IP', ip], ['TCP 端口', u16(b, p)], ['UDP 端口', u16(b, p + 2)],
-        ['逻辑通道', String(b[p + 4])], ['数据类型', ['音视频', '视频', '双向对讲', '监听', '中心广播', '透传'][b[p + 5]] || '保留'],
+      if (protocol === 'ta200') {
+        fields.push(['录音状态', ['无录音', '持续录音', '声控录音', '手动录音'][b[0]] || '保留']);
+      } else {
+        fields.push(['心跳', b.length ? '扩展数据 ' + hexOf(b) : '空消息体']);
+      }
+    } else if (f.msgId === 0x9101 && b.length >= 8 + b[0]) {
+      const n = b[0], p = 1 + n;
+      fields.push(['服务器 IP', String.fromCharCode.apply(null, b.slice(1, p))],
+        ['TCP 端口', String(u16(b, p))], ['UDP 端口', String(u16(b, p + 2))],
+        ['逻辑通道', String(b[p + 4])],
+        ['数据类型', ['音视频', '视频', '双向对讲', '监听', '中心广播', '透传'][b[p + 5]] || '保留'],
         ['码流类型', b[p + 6] ? '子码流' : '主码流']);
     } else if (f.msgId === 0x9102 && b.length >= 4) {
       fields.push(['逻辑通道', String(b[0])], ['控制指令', ['关闭传输', '切换码流', '暂停', '恢复', '关闭对讲'][b[1]] || '保留'],
         ['关闭类型', ['全部', '仅音频', '仅视频'][b[2]] || '保留'], ['切换码流', b[3] ? '子码流' : '主码流']);
+    } else if (f.msgId === 0x9201 && b.length >= 23 + b[0]) {
+      // 1078 表24：IP长度/IP/TCP/UDP/通道/音视频类型/码流/存储器/回放方式/倍数/开始与结束时间。
+      const n = b[0], p = 1 + n;
+      fields.push(['服务器 IP', String.fromCharCode.apply(null, b.slice(1, p))],
+        ['TCP 端口', String(u16(b, p))], ['UDP 端口', String(u16(b, p + 2))],
+        ['逻辑通道', String(b[p + 4])],
+        ['音视频类型', ['音视频', '音频', '视频', '视频或音视频'][b[p + 5]] || '保留'],
+        ['码流类型', ['主/子码流', '主码流', '子码流'][b[p + 6]] || '保留'],
+        ['回放方式', ['正常回放', '快进回放', '关键帧快退', '关键帧播放', '单帧上传'][b[p + 8]] || '保留'],
+        ['开始时间', bcdTimeStr(b.slice(p + 10, p + 16)) + '（GMT+8）'],
+        ['结束时间', u32(b, p + 16) === 0 ? '一直回放' : bcdTimeStr(b.slice(p + 16, p + 22)) + '（GMT+8）']);
+    } else if (f.msgId === 0x9202 && b.length >= 2) {
+      fields.push(['音视频通道', String(b[0])],
+        ['回放控制', ['关闭回放', '暂停回放', '恢复回放', '快进', '快退', '定位到指定时间'][b[1]] || '保留']);
     } else if (f.msgId === 0x8116 && b.length >= 9) {
-      fields.push(['指令', '手动录音'], ['设备编号', String.fromCharCode.apply(null, b.slice(1, 9))]);
+      fields.push(['指令', '手动录音'], ['录音时长', b[0] + ' 秒'],
+        ['SessionId', String.fromCharCode.apply(null, b.slice(1, 9))]);
+    } else if (f.msgId === 0x0116 && b.length >= 9) {
+      fields.push(['指令', '手动录音应答'],
+        ['终端响应', ['空闲（即将开始录音）', '设备繁忙'][b[0]] || '保留'],
+        ['SessionId', String.fromCharCode.apply(null, b.slice(1, 9))]);
     } else if (f.msgId === 0x0120 && b.length >= 10) {
-      fields.push(['文件编号', String(u32(b, 0))], ['录音时间', bcdTimeStr(b.slice(4, 10))]);
+      fields.push(['文件编号', String(u32(b, 0))], ['录音时间', bcdTimeStr(b.slice(4, 10)) + '（UTC）']);
+    } else if (f.msgId === 0x0118 && b.length >= 16) {
+      fields.push(['总包个数', String(b[0])], ['包序号', String(b[1])],
+        ['SessionId', String.fromCharCode.apply(null, b.slice(2, 10))],
+        ['录音时间', bcdTimeStr(b.slice(10, 16))],
+        ['录音数据长度', (b.length - 16) + ' B']);
+    } else if (f.msgId === 0x8118 && b.length >= 15) {
+      fields.push(['包序号', String(b[0])], ['SessionId', String.fromCharCode.apply(null, b.slice(1, 9))],
+        ['录音时间', bcdTimeStr(b.slice(9, 15))]);
+    } else if (f.msgId === 0x0122 && b.length >= 6) {
+      fields.push(['总包个数', String(b[0])], ['包序号', String(b[1])], ['录音文件 ID', String(u32(b, 2))],
+        ['录音数据长度', (b.length - 6) + ' B']);
+    } else if (f.msgId === 0x8122 && b.length >= 5) {
+      fields.push(['当前包序号', String(b[0])], ['录音文件 ID', String(u32(b, 1))]);
     } else if (b.length) {
       fields.push(['消息体', hexOf(b.slice(0, 16)) + (b.length > 16 ? ' …' : '')]);
     }
     return { title: (protocol === 'ta200' ? 'TA200 · ' : protocol === 'jt1078' ? '1078 · ' : '') + title,
-      note: '校验 ' + (f.ckOk ? '通过' : '失败') + ' · 消息体 ' + f.len + ' B', fields };
+      note: '校验 ' + (f.ckOk ? '通过' : '失败') + ' · 消息体 ' + f.len + ' B' + (notes.length ? ' · ' + notes.join(' · ') : ''),
+      fields };
   }
-  function seedEvents(count, base, ip, mode, protocol) {
+  function buildParseDetail(e, protocol) {
+    const p = parseMessage(e, protocol);
+    if (!p) return null;
+    const bytes = hexToBytes(e.hex);
+    const frameRows = [
+      ['原始长度', bytes.length + ' B'],
+      ['方向', e.dir === 'RR' ? '平台 → 终端（RR）' : '终端 → 平台（LR）'],
+      ['时间', fmtTime(e.t, true)],
+      ['原始报文', hexOf(bytes)]
+    ];
+    if (protocol === 'bsj2929') {
+      const b = bytes;
+        frameRows.push(['报文头', '0x' + pad(b[0], 2).toUpperCase() + ' ' + pad(b[1], 2).toUpperCase()],
+        ['主信令', '0x' + pad(b[2], 2).toUpperCase()], ['包长', u16(b, 3) + ' B'],
+        ['伪 IP', Array.from(b.slice(5, 9)).join('.')], ['校验', '0x' + pad(b[b.length - 2], 2).toUpperCase()]);
+    } else {
+      const f = parse808Frames(e.hex, protocol);
+      if (f) {
+        frameRows.push(['起始 / 结束符', '0x7E / 0x7E'], ['消息 ID', '0x' + f.msgId.toString(16).toUpperCase().padStart(4, '0')],
+          ['协议头', f.is19 ? 'JT/T 808-2019（17 B' + (f.packaged ? ' + 分包 4 B' : '') + '）' : 'JT/T 808-2011/2013（12 B' + (f.packaged ? ' + 分包 4 B' : '') + '）'],
+          ['终端手机号', f.phone], ['流水号', String(f.seq)], ['消息体长度', f.len + ' B'],
+          ['属性位', '0x' + f.attrs.toString(16).toUpperCase().padStart(4, '0')],
+          ['分包', f.packaged ? '是（bit13）' : '否'], ['加密', ((f.attrs >> 10) & 0x7) ? '是' : '无'],
+          ['版本标识 bit14', f.is19 ? '1（有版本字节）' : '0（无版本字节）'],
+          ['校验码', '0x' + pad(f.ck, 2).toUpperCase()], ['校验结果', f.ckOk ? '通过' : '失败'],
+          ['转义检查', f.malformed ? '非法 0x7D' : '正常'],
+          ['消息体 HEX', hexOf(f.body)]);
+      }
+    }
+    return { title: p.title, meta: p.note, sections: [
+      { label: '帧信息', rows: frameRows },
+      { label: '业务字段', rows: p.fields }
+    ] };
+  }
+  function seedEvents(count, base, ip, mode, protocol, withSys) {
     const arr = [];
     for (let i = 0; i < count; i++) {
       const t = base - (count - i) * 4200 + Math.floor(rnd(-200, 200));
-      // 参考图中数据区同时记录连接/断开事件，这类事件用 sys 字段区分，不参与报文字节统计
-      if (i === 1 || i === 5 || (i > 8 && i % 7 === 0)) {
+      // 参考图中数据区同时记录连接/断开事件；大数据量任务关闭此项，保证条数精确
+      if (withSys !== false && (i === 1 || i === 5 || (i > 8 && i % 7 === 0))) {
         arr.push(i % 2
-          ? { t: t, sys: mode === 'UDP' ? 'UDP开启' : '与平台连接', addr: ip, action: mode === 'UDP' ? '开启' : '连接' }
-          : { t: t, sys: mode === 'UDP' ? 'UDP关闭' : '与终端连接', addr: '本地 :' + (9100 + i), action: mode === 'UDP' ? '关闭' : '连接' });
+          ? { _uid: ++consoleUidSeq, t: t, sys: mode === 'UDP' ? 'UDP开启' : '与平台连接', addr: ip, action: mode === 'UDP' ? '开启' : '连接' }
+          : { _uid: ++consoleUidSeq, t: t, sys: mode === 'UDP' ? 'UDP关闭' : '与终端连接', addr: '本地 :' + (9100 + i), action: mode === 'UDP' ? '关闭' : '连接' });
       }
       arr.push({
+        _uid: ++consoleUidSeq,
         t: t,
         dir: i % 3 === 0 ? 'LR' : 'RR',
         hex: sampleForProtocol(protocol || 'none', i)
@@ -1357,8 +1681,24 @@
     }
     return arr;
   }
+  // 报文缓冲区：无条数上限，历史报文全部保留（快照文件 128MiB 为最终磁盘兜底）。
+  const MAX_EVENTS_PER_TASK = 0; // 0 = 无上限
+  // 全局事件 uid 计数器：解析面板按 uid 定位事件，避免环形 splice 后数组下标整体前移导致按钮错位。
+  // 定义在此处（pushEvent 之前）保证 messageCounters 的 new Function 提取片段可执行。
+  let consoleUidSeq = 0;
+  function pushEvent(t, e) {
+    e._uid = ++consoleUidSeq;
+    t.events.push(e);
+    if (!e.sys) {
+      if (e.dir === 'RR') t.msgRR = (t.msgRR || 0) + 1;
+      else t.msgLR = (t.msgLR || 0) + 1;
+      if (e.hex) t.msgBytes = (t.msgBytes || 0) + (e._bytes ??= hexToBytes(e.hex).length);
+    }
+    // 无条数上限：历史报文全部保留。msgRR/msgLR/msgBytes 为「本任务累计」口径，
+    // 始终随事件递增，不随任何裁剪回退。_bytes 缓存仅加速单条字节计算。
+  }
   function pushSystem(t, sys, addr, action) {
-    t.events.push({ t: now(), sys: sys, addr: addr, action: action });
+    pushEvent(t, { t: now(), sys: sys, addr: addr, action: action });
   }
   function seedSeries(n, base, amp, min, max) {
     const out = [];
@@ -1368,6 +1708,18 @@
       out.push(v);
     }
     return out;
+  }
+  // 概览「收发报文」独立累计计数：环形缓冲裁剪只影响 events 数组，不影响这两个计数。
+  function countDataMessages(events) {
+    let rr = 0;
+    let lr = 0;
+    let bytes = 0;
+    for (const e of events) {
+      if (e.sys) continue;
+      if (e.dir === 'RR') rr += 1; else lr += 1;
+      bytes += e.hex ? hexToBytes(e.hex).length : 0;
+    }
+    return { rr: rr, lr: lr, bytes: bytes };
   }
   function demoCharts(run) {
     return {
@@ -1382,7 +1734,9 @@
   function applyDemo(t, on) {
     const run = on && !!t.demoRunning;
     t.running = run; t.platformUp = run; t.terminalListening = run; t.terminalUp = run;
-    t.events = run ? seedEvents(t.demoEvents, now(), t.platformIp, t.mode, t.protocol) : [];
+    t.events = run ? seedEvents(t.demoEvents, now(), t.platformIp, t.mode, t.protocol, t.withSys) : [];
+    const counts = countDataMessages(t.events);
+    t.msgRR = counts.rr; t.msgLR = counts.lr; t.msgBytes = counts.bytes;
     t.charts = demoCharts(run);
   }
   function makeTask(id, name, mode, running, opts) {
@@ -1390,15 +1744,18 @@
     const base = now();
     const demoEvents = opts.events || 16;
     const run = simDataOn && !!running;
+    const seeded = run ? seedEvents(demoEvents, base, opts.platformIp || '10.0.12.30', mode, opts.protocol || 'none', opts.withSys) : [];
+    const seedCounts = countDataMessages(seeded);
     return {
-      id: id, name: name, mode: mode, demoRunning: !!running, demoEvents: demoEvents,
+      id: id, name: name, mode: mode, demoRunning: !!running, demoEvents: demoEvents, withSys: opts.withSys !== false,
       running: run, platformUp: run, terminalListening: run, terminalUp: run,
       platformIp: opts.platformIp || '10.0.12.30', platformPort: opts.platformPort || 9000,
       localPort: opts.localPort || 9100, terminalIp: opts.terminalIp || '127.0.0.1', terminalPort: opts.terminalPort || 9200,
       platformUrl: '', forward: true, hex: false, timeout: 3, limit: 0,
-      protocol: opts.protocol || 'none', parseEnabled: true,
+      protocol: opts.protocol || 'none',
       startedAt: base - (opts.uptime || 86400000), stoppedMs: 0,
-      events: run ? seedEvents(demoEvents, base, opts.platformIp || '10.0.12.30', mode, opts.protocol || 'none') : [], history: [],
+      msgRR: seedCounts.rr, msgLR: seedCounts.lr, msgBytes: seedCounts.bytes,
+      events: seeded, history: [],
       sendContents: { platform: opts.sendPlatform || '', terminal: opts.sendTerminal || '' },
       sendChecked: { platform: !!opts.sendChecked, terminal: !!opts.sendChecked },
       charts: demoCharts(run)
@@ -1415,15 +1772,23 @@
     makeTask('t3', '设备上报模拟', 'UDP', true, { platformIp: '10.0.8.12', platformPort: 5000, localPort: 5050, terminalIp: '192.168.4.22', terminalPort: 6000, uptime: 7200000, events: 18 }),
     makeTask('t4', '本地回环测试', 'TCP', false, { platformIp: '127.0.0.1', platformPort: 8080, localPort: 9090, uptime: 1800000, events: 4 }),
     makeTask('t5', '协议联调 · RTU', 'UDP', false, { platformIp: '172.16.0.8', platformPort: 5020, localPort: 5021, terminalIp: '172.16.0.30', terminalPort: 5022, uptime: 600000, events: 6 }),
-    makeTask('t6', '夜间压测通道', 'TCP', false, { platformIp: '10.0.12.77', platformPort: 9100, localPort: 9101, uptime: 300000, events: 3 })
+    makeTask('t6', '夜间压测通道', 'TCP', false, { platformIp: '10.0.12.77', platformPort: 9100, localPort: 9101, uptime: 300000, events: 3 }),
+    makeTask('t7', '大数据量 · 3000 条', 'TCP', true, {
+      platformIp: '10.0.12.31', platformPort: 9001, localPort: 9111, uptime: 12600000,
+      events: 3000, withSys: false, protocol: 'jt808_2013'
+    }),
+    makeTask('t8', '大数据量 · 5000 条', 'TCP', true, {
+      platformIp: '10.0.12.32', platformPort: 9002, localPort: 9102, uptime: 21000000,
+      events: 5000, withSys: false, protocol: 'jt808_2013'
+    })
   ];
   tasks.forEach((t) => { t.isDemo = true; }); // 预置任务属于模拟数据，生产环境默认不显示
   const visibleTasks = () => simDataOn ? tasks : tasks.filter((t) => !t.isDemo);
   const blankTask = () => ({
     id: '', name: '', mode: 'TCP', running: false, platformUp: false, terminalListening: false, terminalUp: false, isDemo: false,
     platformIp: '', platformPort: 0, localPort: 0, terminalIp: '', terminalPort: 0, platformUrl: '',
-    forward: true, hex: false, timeout: 3, limit: 0, protocol: 'none', parseEnabled: true,
-    startedAt: now(), stoppedMs: 0, events: [], history: [], charts: demoCharts(false),
+    forward: true, hex: false, timeout: 3, limit: 0, protocol: 'none',
+    startedAt: now(), stoppedMs: 0, msgRR: 0, msgLR: 0, msgBytes: 0, events: [], history: [], charts: demoCharts(false),
     sendContents: { platform: '', terminal: '' }, sendChecked: { platform: false, terminal: false }
   });
   let activeId = 't1';
@@ -1445,6 +1810,9 @@
         __t.hex = !!s.hex;
         __t.timeout = Number(s.timeout) || 3;
         __t.limit = Number(s.limit) || 0;
+        __t.msgRR = Number(s.msgRR) || 0;
+        __t.msgLR = Number(s.msgLR) || 0;
+        __t.msgBytes = Number(s.msgBytes) || 0;
         __t.sendContents = { platform: (s.sendContents && s.sendContents.platform) || '', terminal: (s.sendContents && s.sendContents.terminal) || '' };
         __t.sendChecked = { platform: !!(s.sendChecked && s.sendChecked.platform), terminal: !!(s.sendChecked && s.sendChecked.terminal) };
         return __t;
@@ -1458,7 +1826,14 @@
   window.__usoppTasks = tasks;
   window.__usoppGetActiveId = function () { return activeId; };
   // 后端异步状态事件由 bridge 调用：函数声明已提升，此处可安全引用后面的 renderAll。
-  window.__usoppRenderAll = function () { renderAll(); };
+  window.__usoppRenderAll = function () { renderAll({ deferConsole: true }); };
+  // 高频数据事件专用：只置数据区脏（由 1s 合帧时钟渲染）并更新状态栏，
+  // 不触发概览重绘——收发报文/转发流量等概览指标统一由 1s 时钟刷新，避免逐条报文重建 DOM。
+  window.__usoppRenderData = function () { markConsoleDirty(); renderStatusbar(); };
+  // 图表重绘单独暴露：renderAll 不含图表，真实报文/连接采样需要单独触发。
+  window.__usoppRenderCharts = function () { if (viewName === 'overview' && subView === 'activity') renderCharts(); };
+  // 启动时同步持久化的自动滚动偏好到原型状态与勾选框。
+  window.__usoppApplyAutoScroll = function (enabled) { appSettings.autoScroll = !!enabled; $('#autoScroll').checked = !!enabled; };
   let subView = 'activity';
   /* __USOPP_WIRED_END__ taskPersistenceBootstrap */
   let viewName = 'overview';
@@ -1491,7 +1866,9 @@
     if (list.length) { activeId = list[0].id; return list[0]; }
     return blankTask(); // 无可见任务时返回空对象，避免渲染函数在空状态下报错
   };
-  const payloadBytes = (e) => e.hex ? hexToBytes(e.hex).length : 0;
+  // 派生字段缓存：解析/字节数/文本只在事件首次用到时计算一次，随后直接读缓存。
+  // bridge 重建的事件对象没有这些字段，??= 会按需补齐；pushEvent 已预置 _bytes。
+  const payloadBytes = (e) => e.hex ? (e._bytes ??= hexToBytes(e.hex).length) : 0;
   const bytesOf = (t) => t.events.reduce((s, e) => s + payloadBytes(e), 0);
   const connCount = (t) => (t.platformUp ? 1 : 0) + (t.terminalUp ? 1 : 0);
   const toast = (msg, warn) => {
@@ -1547,24 +1924,26 @@
     $('#toggleRun').disabled = !t.id;
     $('#ovSub').textContent = t.mode + ' · 平台 ' + t.platformIp + ':' + t.platformPort + (t.mode === 'TCP' ? ' → 本地 :' + t.localPort : ' · 本地 :' + t.localPort + ' → ' + t.terminalIp + ':' + t.terminalPort);
     $('#ovBadges').innerHTML =
-      '<span class="badge blue">' + t.mode + ' v0.1.0</span>' +
+      '<span class="badge blue">' + t.mode + '</span>' +
       '<span class="badge ' + (t.running ? 'green' : 'gray') + '"><i class="dot"></i>' + (t.running ? '转发中' : '已停止') + '</span>' +
       '<span class="badge">' + (t.forward ? '双向透传' : '仅显示不转发') + '</span>';
-    $('#toggleRun').innerHTML = icon(t.running ? 'stop' : 'play', 'sm') + (t.running ? '暂停转发' : '启动转发');
+    $('#toggleRun').innerHTML = icon(t.running ? 'stop' : 'play', 'sm') + (t.running ? '停止转发' : '启动转发');
 
     const dataEvents = t.events.filter((e) => !e.sys);
-    const rr = dataEvents.filter((e) => e.dir === 'RR').length;
-    const lr = dataEvents.length - rr;
+    // 独立累计计数优先；旧任务无该字段时回退按当前事件计算。
+    const rr = typeof t.msgRR === 'number' ? t.msgRR : dataEvents.filter((e) => e.dir === 'RR').length;
+    const lr = typeof t.msgLR === 'number' ? t.msgLR : dataEvents.length - rr;
+    const totalBytes = typeof t.msgBytes === 'number' ? t.msgBytes : bytesOf(t);
     const up = t.running ? now() - t.startedAt : (t.stoppedMs || 0);
     $('#statRow').innerHTML = [
       ['运行时间', fmtUptime(up), t.running ? '自 ' + fmtTime(t.startedAt).slice(11) + ' 起' : '当前未运行'],
-      ['收发报文', String(dataEvents.length), 'RR ' + rr + ' · LR ' + lr + ' · 连接事件 ' + (t.events.length - dataEvents.length)],
-      ['转发流量', fmtBytes(bytesOf(t)), '本任务累计，未截断'],
+      ['收发报文', String(rr + lr), 'RR ' + rr + ' · LR ' + lr],
+      ['转发流量', fmtBytes(totalBytes), '本任务累计，未截断'],
       ['连接状态', connCount(t) + ' / 2', connCount(t) === 2 ? '平台与终端均已连接' : (connCount(t) === 1 ? '仅一端连接' : '两端均未连接')]
     ].map((s, i) => '<div class="stat"><div class="label">' + s[0] + '</div><div class="value">' + s[1] + '</div><div class="hint">' + s[2] + '</div></div>').join('');
 
     renderDetail();
-    if (subView === 'activity') renderCharts();
+    // 图表不随 overview 重绘：由唯一的 1s 时钟统一刷新，避免每秒被多处触发多次。
   }
 
   function renderDetail() {
@@ -1576,6 +1955,7 @@
       ['终端地址', t.mode === 'UDP' ? t.terminalIp + ':' + t.terminalPort : '动态接入', t.mode === 'UDP' && connected ? '转发目标' : (connected ? '已接入' : '等待接入')],
       ['URL（可选）', t.platformUrl || '—', '未配置'],
       ['转发模式', t.forward ? '双向透传' : '仅本地显示', t.forward ? '生效中' : '已关闭'],
+      ['接收超时提示', t.timeout + ' 秒', '基于连接态判定'],
       ['接收字符限制', t.limit ? t.limit + ' 字节' : '不限', '超限仅提示，不截断']
     ];
     $('#sub-detail').innerHTML = '<table class="detail-table"><thead><tr><th style="width:24%">项目</th><th style="width:48%">当前值</th><th>状态</th></tr></thead><tbody>' +
@@ -1584,23 +1964,33 @@
   }
 
   const chartDefs = [
-    { key: 'rate', title: '报文速率', series: [['rr', 'RR 平台→终端', '#2563eb'], ['lr', 'LR 终端→平台', '#ea580c']], unit: ' 条/s', max: 8 },
+    { key: 'rate', title: '报文速率', series: [['rr', 'RR 平台→终端', '#2563eb'], ['lr', 'LR 终端→平台', '#ea580c']], unit: ' 条/s', max: 8, expand: true },
     { key: 'conn', title: '连接数', series: [['conn', '活动连接', '#2563eb']], unit: ' 个', max: 2 },
-    { key: 'mem', title: '内存占用', series: [['mem', 'Memory', '#7c3aed']], unit: ' MB', max: 4 },
-    { key: 'net', title: '网络吞吐', series: [['inb', 'Network Input', '#0d9488'], ['outb', 'Network Output', '#64748b']], unit: ' MB/s', max: 2 }
+    { key: 'mem', title: '转发内存', series: [['mem', 'Relay', '#7c3aed']], unit: ' MB', max: 4, dynamic: true, empty: '暂无数据源 / 未采集' },
+    { key: 'net', title: '网络吞吐', series: [['inb', 'Network Input', '#0d9488'], ['outb', 'Network Output', '#64748b']], unit: '', max: 2, fmt: 'bytes' }
   ];
-  function chartSVG(def, t) {
-    const W = 400, H = 128, L = 36, R = 6, T = 8, B = 20;
+  function chartSVG(def, t, width) {
+    // 按容器实际宽度绘制，避免固定 viewBox 被 CSS 横向拉伸导致文字/线条变形。
+    const W = Math.max(200, Math.round(width || 400)), H = 128, L = 36, R = 6, T = 8, B = 20;
     const pw = W - L - R, ph = H - T - B;
-    const parts = ['<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + def.title + '">'];
+    // bytes / 显式 dynamic 走纯动态量程；rate 以 max=8 为下限、超限自动扩展；
+    // conn/mem/net 保持既有固定量程语义，不改单位与显示格式。
+    const dataMax = Math.max(0, ...def.series.flatMap((s) => t.charts[s[0]] || []));
+    const autoMax = Math.max(1, Math.ceil(dataMax * 1.2));
+    let axisMax = def.max;
+    if (def.fmt === 'bytes' || def.dynamic) axisMax = autoMax;
+    else if (def.expand) axisMax = dataMax > (def.max || 1) ? autoMax : (def.max || 1);
+    const axisLabel = (v) => def.fmt === 'bytes' ? fmtBytes(v) : v.toFixed(def.max <= 2 ? 0 : 1);
+    const parts = ['<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + def.title + '">'];
     [0, .5, 1].forEach((f) => {
       const y = T + ph * f;
       parts.push('<line class="' + (f === 1 ? 'axis' : 'grid') + '" x1="' + L + '" y1="' + y + '" x2="' + (W - R) + '" y2="' + y + '"/>');
-      parts.push('<text x="' + (L - 6) + '" y="' + (y + 3) + '" text-anchor="end">' + (def.max * (1 - f)).toFixed(def.max <= 2 ? 0 : 1) + '</text>');
+      parts.push('<text x="' + (L - 6) + '" y="' + (y + 3) + '" text-anchor="end">' + axisLabel(axisMax * (1 - f)) + '</text>');
     });
     def.series.forEach((s) => {
       const data = t.charts[s[0]];
-      const pts = data.map((v, i) => [L + (i / (data.length - 1)) * pw, T + ph - Math.min(1, v / def.max) * ph]);
+      // 自动扩展量程已覆盖数据，不再对 rate 截顶；其他图沿用原截顶行为。
+      const pts = data.map((v, i) => [L + (i / (data.length - 1)) * pw, T + ph - (def.expand ? Math.max(0, v / axisMax) : Math.min(1, v / axisMax)) * ph]);
       const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
       parts.push('<path d="' + d + ' L ' + (L + pw) + ' ' + (T + ph) + ' L ' + L + ' ' + (T + ph) + ' Z" fill="' + s[2] + '" opacity=".10"/>');
       parts.push('<path d="' + d + '" fill="none" stroke="' + s[2] + '" stroke-width="1.8" stroke-linejoin="round"/>');
@@ -1613,60 +2003,240 @@
     parts.push('</svg>');
     return parts.join('');
   }
-  function renderCharts() {
+  function renderCharts(measuredWidth) {
     const t = active();
-    $('#charts').innerHTML = chartDefs.map((def) => {
-      const last = t.charts[def.series[0][0]].slice(-1)[0];
+    const box = $('#charts');
+    // 优先用实测宽度；否则若已有卡片，直接量它的内容宽（不猜断点，CSS 单双列由媒体查询决定）。
+    let cardW = measuredWidth;
+    if (!cardW) {
+      const existingCard = box.querySelector('.chart-card');
+      if (existingCard) {
+        const cs = getComputedStyle(existingCard);
+        cardW = existingCard.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0);
+      } else {
+        // 首次渲染还没有卡片：用容器列数推算（列数取 CSS grid 实际值）。
+        const cols = (getComputedStyle(box).gridTemplateColumns || '').split(' ').filter(Boolean).length || 1;
+        const gap = 16, cardPad = 32;
+        const containerW = box.clientWidth || 0;
+        cardW = (containerW - gap * (cols - 1)) / cols - cardPad;
+      }
+    }
+    cardW = Math.max(200, Math.round(cardW));
+    box.innerHTML = chartDefs.map((def) => {
+      const data = t.charts[def.series[0][0]];
+      // 卡片右上角是当前速率摘要：多序列图（报文速率 RR/LR、网络吞吐 Input/Output）
+      // 必须汇总该秒所有方向，只取第一条会显示 1.0 条/s 而实际双向有 20+ 条/s。
+      const last = def.series.reduce((sum, s) => {
+        const values = t.charts[s[0]];
+        return sum + (Array.isArray(values) && values.length ? (values.slice(-1)[0] || 0) : 0);
+      }, 0);
+      // 转发内存无真实数据源（全 0）时显示空态，避免 0.0 MB 误导为「转发内存为零」。
+      const noData = def.empty && data.every((v) => !v);
+      const body = noData
+        ? '<p class="empty-note">' + def.empty + '</p><p style="font-size:11px;color:var(--subtle);margin:-8px 0 0">事件流不含内存字段，后端也无系统指标命令。</p>'
+        : chartSVG(def, t, cardW);
       return '<div class="chart-card"><div class="chart-head"><div class="legend">' +
         def.series.map((s) => '<span><i style="background:' + s[2] + '"></i>' + s[1] + '</span>').join('') +
-        '</div><span class="chart-value">' + last.toFixed(1) + def.unit + '</span></div>' + chartSVG(def, t) + '</div>';
+        '</div><span class="chart-value">' + (noData ? '—' : def.fmt === 'bytes' ? fmtBytes(last) + '/s' : (def.key === 'conn' ? connCount(t) : last).toFixed(1) + def.unit) + '</span></div>' + body + '</div>';
     }).join('');
   }
 
   // ---------- 实时数据 ----------
   function eventText(e, hexMode) {
     if (e.sys) return e.sys + ' ' + e.addr + ' ' + e.action;
-    return e.dir + ' ' + (hexMode ? e.hex : hexToText(e.hex));
+    return e.dir + ' ' + (hexMode ? e.hex : (e._text ??= hexToText(e.hex)));
   }
   function visibleEvents() {
     const t = active();
     const kw = $('#dataSearch').value.trim().toLowerCase();
     return t.events.filter((e) => (appSettings.showSystemEvents || !e.sys) && (!kw || eventText(e, t.hex).toLowerCase().includes(kw)));
   }
-  let lastAutoScrollAt = 0;
-  function renderConsole() {
+  // ---------- 虚拟滚动：DOM 只保留视口附近固定行数，2 万条也不卡顿 ----------
+  const ROW_H = 26;                 // 与 .console-line 固定高度一致
+  const VIEW_ROWS = 60;             // 视口容量上限（容器高度/ROW_H 向下取整再留余量）
+  const OVERSCAN = 12;              // 视口上下缓冲行
+  const WINDOW_ROWS = VIEW_ROWS + OVERSCAN * 2;
+  let consoleEvents = [];           // 当前过滤后的完整事件数组（数据源，不进 DOM）
+  let consoleRenderTaskId = null;
+  let consoleWindowStart = -1;      // 当前窗口在 consoleEvents 中的起始索引
+  let consoleDirty = false;
+  let consoleScrollRaf = 0;
+  let consoleAnchorIndex = -1;      // 关闭自动滚动时的锚点：事件数组索引 + 容器内偏移
+  let consoleAnchorOffset = 0;
+  let consoleAnchorKey = null;
+  let consoleFillToken = 0;         // 保留：兼容外部钩子对分片状态的引用（虚拟滚动下不再分片）
+  let consoleFilling = false;
+  let consoleUserScrolling = false;
+  let consoleFillIncomplete = false;
+
+  const eventKey = (e) => e._key ??= (e.sys
+    ? e.t + '|sys|' + e.sys + '|' + e.addr + '|' + e.action
+    : e.t + '|' + e.dir + '|' + e.hex);
+
+  function visibleEvents() {
     const t = active();
-    const evs = visibleEvents();
+    const kw = $('#dataSearch').value.trim().toLowerCase();
+    return t.events.filter((e) => (appSettings.showSystemEvents || !e.sys) && (!kw || eventText(e, t.hex).toLowerCase().includes(kw)));
+  }
+
+  function eventText(e, hexMode) {
+    if (e.sys) return e.sys + ' ' + e.addr + ' ' + e.action;
+    return e.dir + ' ' + (hexMode ? e.hex : (e._text ??= hexToText(e.hex)));
+  }
+
+  function consoleLineHTML(e, t, index, canParse) {
+    if (e._uid == null) e._uid = ++consoleUidSeq;
+    const stamp = fmtTime(e.t, true);
+    const ek = ' data-ek="' + esc(eventKey(e)) + '"';
+    if (e.sys) {
+      return '<div class="console-line"' + ek + '><span class="dir sys">[' + esc(e.sys) + '::' + stamp + ']</span>' +
+        '<span class="sys-addr">' + esc(e.addr) + '</span><span class="sys-act ' + (/断开|关闭/.test(e.action) ? 'off' : '') + '">' + esc(e.action) + '</span></div>';
+    }
+    const isLR = e.dir === 'LR';
+    return '<div class="console-line"' + ek + '><span class="dir ' + (isLR ? 'lr' : '') + '">[' + e.dir + '::' + stamp + ']</span>' +
+      '<span class="payload ' + (isLR ? 'lr' : 'rr') + (t.hex ? ' hex' : '') + '">' + esc(t.hex ? e.hex : (e._text ??= hexToText(e.hex))) + '</span>' +
+      (canParse ? '<button class="line-parse" data-parse-index="' + e._uid + '" title="查看报文解析"><svg class="icon sm"><use href="#i-info"/></svg></button>' : '') +
+      '<button class="line-copy" data-copy="' + esc(e.hex) + '" title="复制原始报文"><svg class="icon sm"><use href="#i-copy"/></svg></button></div>';
+  }
+  const CONSOLE_EMPTY_HTML = '<div style="color:var(--console-muted);padding:18px 4px">暂无数据。启动转发后，收发报文与连接事件将实时显示在这里。</div>';
+
+  /** 更新统计条：dataCounter 为当前过滤后窗口的字节总数，_bytes 缓存加速。 */
+  function updateConsoleStats() {
+    const byteLabel = consoleEvents.reduce((sum, e) => sum + payloadBytes(e), 0);
+    $('#dataCounter').textContent = consoleEvents.length + ' 条 · ' + fmtBytes(byteLabel);
+    $('#renderHint').textContent = '共 ' + consoleEvents.length + ' 条';
+  }
+
+  /** 虚拟滚动核心：只渲染 [start, end) 这一段到 DOM，其余用上下撑高元素占位。 */
+  function renderConsoleWindow(startIndex) {
     const el = $('#console');
-    const prevScroll = el.scrollTop;
-    $('#parseToggle').checked = t.parseEnabled;
-    $('#dataCounter').textContent = evs.length + ' 条 · ' + fmtBytes(evs.reduce((s, e) => s + payloadBytes(e), 0));
-    el.innerHTML = evs.length
-      ? evs.map((e) => {
-          const stamp = fmtTime(e.t, true);
-          if (e.sys) {
-            return '<div class="console-line"><span class="dir sys">[' + esc(e.sys) + '::' + stamp + ']</span>' +
-              '<span class="sys-addr">' + esc(e.addr) + '</span><span class="sys-act ' + (/断开|关闭/.test(e.action) ? 'off' : '') + '">' + esc(e.action) + '</span></div>';
-          }
-          const raw = '<div class="console-line"><span class="dir ' + (e.dir === 'LR' ? 'lr' : '') + '">[' + e.dir + '::' + stamp + ']</span>' +
-            '<span class="payload ' + (t.hex ? 'hex' : '') + '">' + esc(t.hex ? e.hex : hexToText(e.hex)) + '</span>' +
-            '<button class="line-copy" data-copy="' + esc(e.hex) + '" title="复制原始报文"><svg class="icon sm"><use href="#i-copy"/></svg></button></div>';
-          if (!t.parseEnabled || t.protocol === 'none') return raw;
-          const parsed = parseMessage(e, t.protocol);
-          if (!parsed) return raw;
-          return raw + '<div class="parsed-block"><div class="parsed-title">' + esc(parsed.title) +
-            '<span class="ok">' + esc(parsed.note) + '</span></div><div class="parsed-grid">' +
-            parsed.fields.map((f) => '<div><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>').join('') +
-            '</div></div>';
-        }).join('')
-      : '<div style="color:var(--console-muted);padding:18px 4px">暂无数据。启动转发后，收发报文与连接事件将实时显示在这里。</div>';
-    if ($('#autoScroll').checked) {
-      lastAutoScrollAt = Date.now(); // 标记程序滚动，避免 scroll 事件误判为用户上滚
+    const t = active();
+    const total = consoleEvents.length;
+    if (!total) {
+      el.innerHTML = CONSOLE_EMPTY_HTML;
+      consoleWindowStart = -1;
+      return;
+    }
+    const viewportRows = Math.max(10, Math.floor(el.clientHeight / ROW_H));
+    const contentRows = Math.min(total, viewportRows + OVERSCAN * 2);
+    const maxStart = Math.max(0, total - contentRows);
+    const start = Math.max(0, Math.min(startIndex, maxStart));
+    const end = Math.min(total, start + contentRows);
+    const canParse = t.protocol !== 'none';
+    let html = '<div class="v-spacer" style="height:' + (start * ROW_H) + 'px"></div>';
+    for (let i = start; i < end; i += 1) html += consoleLineHTML(consoleEvents[i], t, i, canParse);
+    html += '<div class="v-spacer" style="height:' + ((total - end) * ROW_H) + 'px"></div>';
+    el.innerHTML = html;
+    consoleWindowStart = start;
+  }
+
+  /** 由 scrollTop 反推应渲染的窗口起点，并重绘（只在跨窗时更新 DOM）。 */
+  function syncWindowToScroll() {
+    const el = $('#console');
+    if (!consoleEvents.length) return;
+    const first = Math.max(0, Math.floor(el.scrollTop / ROW_H) - OVERSCAN);
+    if (first !== consoleWindowStart) renderConsoleWindow(first);
+  }
+
+  /** 保留锚点：按事件 key 在当前列表中的索引记录，避免依赖 DOM 行。 */
+  function captureConsoleAnchor() {
+    const el = $('#console');
+    const firstIdx = Math.max(0, Math.floor(el.scrollTop / ROW_H));
+    const e = consoleEvents[firstIdx];
+    if (!e) return;
+    consoleAnchorIndex = firstIdx;
+    consoleAnchorOffset = el.scrollTop - firstIdx * ROW_H;
+    consoleAnchorKey = eventKey(e);
+  }
+  function clearConsoleAnchor() {
+    consoleAnchorIndex = -1;
+    consoleAnchorOffset = 0;
+    consoleAnchorKey = null;
+  }
+  function restoreConsoleAnchor() {
+    const el = $('#console');
+    if (consoleAnchorIndex < 0) return;
+    // 优先按 key 重新定位（新报文只追加在尾部，锚点索引不会前移）。
+    let idx = consoleAnchorIndex;
+    if (consoleAnchorKey && consoleEvents[idx] && eventKey(consoleEvents[idx]) !== consoleAnchorKey) {
+      idx = consoleEvents.findIndex((e) => eventKey(e) === consoleAnchorKey);
+      if (idx < 0) idx = consoleAnchorIndex;
+    }
+    el.scrollTop = idx * ROW_H + consoleAnchorOffset;
+  }
+
+  /** 全量刷新入口：重取过滤后事件列表并重建当前窗口（DOM 行数恒定，不随总量增长）。 */
+  function renderConsoleFull() {
+    const el = $('#console');
+    const autoScrollOn = $('#autoScroll').checked;
+    const keepAnchor = !autoScrollOn && consoleAnchorIndex >= 0;
+    consoleEvents = visibleEvents();
+    consoleRenderTaskId = active().id;
+    if (keepAnchor) restoreConsoleAnchor();
+    const start = autoScrollOn
+      ? Math.max(0, consoleEvents.length - Math.floor(el.clientHeight / ROW_H))
+      : Math.max(0, Math.floor(el.scrollTop / ROW_H) - OVERSCAN);
+    renderConsoleWindow(start);
+    updateConsoleStats();
+    if (autoScrollOn) el.scrollTop = el.scrollHeight;
+  }
+  /** 用户主动操作入口：立即全量重建窗口。 */
+  function renderConsole() {
+    consoleDirty = false;
+    renderConsoleFull();
+  }
+  /** 数据到达入口：只置脏，由 1s 定时器合帧渲染，不逐条刷新。 */
+  function markConsoleDirty() {
+    consoleDirty = true;
+  }
+
+  /** 1s 定时渲染入口：重取事件列表并同步窗口（O(1) DOM 重建，约 80 行）。 */
+  function flushConsoleRender() {
+    if (!consoleDirty) return;
+    if (viewName !== 'data') return;
+    consoleDirty = false;
+    const t = active();
+    if (t.id !== consoleRenderTaskId) {
+      consoleAnchorIndex = -1;
+      renderConsoleFull();
+      return;
+    }
+    const autoScrollOn = $('#autoScroll').checked;
+    const wasBottom = el_isAtBottom();
+    consoleEvents = visibleEvents();
+    const el = $('#console');
+    if (autoScrollOn || wasBottom) {
+      renderConsoleWindow(Math.max(0, consoleEvents.length - Math.floor(el.clientHeight / ROW_H)));
       el.scrollTop = el.scrollHeight;
     } else {
-      el.scrollTop = prevScroll; // 关闭自动滚动后保留用户当前浏览位置
+      syncWindowToScroll();
     }
+    updateConsoleStats();
   }
+  function el_isAtBottom() {
+    const el = $('#console');
+    return el.scrollHeight - el.scrollTop - el.clientHeight <= ROW_H * 2;
+  }
+
+  /** 现有状态是否可复用（虚拟滚动下始终可复用，除非切任务/过滤变化）。 */
+  function consoleRenderKeysReusable() {
+    return consoleRenderTaskId === active().id;
+  }
+  function followLatestFast() {
+    if (!consoleRenderKeysReusable()) return false;
+    $('#console').scrollTop = $('#console').scrollHeight;
+    syncWindowToScroll();
+    return true;
+  }
+
+  // scroll 事件节流到 RAF：拖动滚动条/滚轮时只更新约 80 行 DOM。
+  $('#console').addEventListener('scroll', () => {
+    if (consoleScrollRaf) return;
+    consoleScrollRaf = requestAnimationFrame(() => {
+      consoleScrollRaf = 0;
+      if (viewName === 'data') syncWindowToScroll();
+    });
+  }, { passive: true });
 
   // ---------- 配置 / 发送 / 历史 ----------
   function renderConfig() {
@@ -1674,7 +2244,7 @@
     const isTcp = t.mode === 'TCP';
     const head = (title, sub, ic, alt) => '<div class="card-head"><span class="ic' + (alt ? ' alt' : '') + '">' + icon(ic) + '</span><div><h3>' + title + '</h3><p>' + sub + '</p></div></div>';
     const protocolHint = t.protocol === 'none'
-      ? '选择一种协议后，数据区会在原始报文下方显示解析结果。'
+      ? '选择一种协议后，数据区每行右侧会出现解析图标，点击可查看详细解析。'
       : t.protocol === 'bsj2929' ? 'UDP 协议：解析 29 29 包头、主信令、伪 IP 与 BCD 编码的位置数据。'
       : t.protocol === 'ta200' ? '基于 JT/T 808-2013 的扩展协议，支持录音指令与扩展 0x0200 字段。'
       : t.protocol === 'jt1078' ? '支持 0x9101 / 0x9102 / 0x9201 音视频信令解析。'
@@ -1699,7 +2269,7 @@
           ? '<button class="btn sm" data-action="stoplisten">' + icon('stop', 'sm') + '停止监听</button>'
           : '<button class="btn sm primary" data-action="listen">' + icon('play', 'sm') + '开始监听</button>') +
         '<span class="status-line"><i class="status-dot ' + (!t.terminalListening ? '' : (t.terminalUp ? 'on' : 'warn')) + '"></i>' +
-        (!t.terminalListening ? '未开启监听' : (t.terminalUp ? '已连接' : '等待终端接入')) + '</span>' +
+        (!t.terminalListening ? '未开启监听' : (t.terminalUp ? '已连接' : '等待连接')) + '</span>' +
         '</div></div></div>';
     } else {
       html += '<div class="card">' + head('平台', '远端 UDP 地址与本地监听端口', 'plug') +
@@ -1722,8 +2292,9 @@
       '</select></div>' +
       '<div class="field protocol-note"><label>解析说明</label><div style="font-size:12px;color:var(--muted);line-height:1.7">' + protocolHint + '</div></div>' +
       '</div>' +
-      (isTcp ? '' : '<div class="options-fields"><div class="field compact"><label>接收字符（字节）</label><input class="input mono" type="number" data-cfg="limit" value="' + t.limit + '"></div></div>') +
-      '</div></div>';
+      '</div><div class="options-fields">' +
+      (isTcp ? '' : '<div class="field compact"><label>接收字符（字节）</label><input class="input mono" type="number" data-cfg="limit" value="' + t.limit + '"></div>') +
+      '</div></div></div>';
     $('#configGrid').innerHTML = html;
     $('#cfgSub').textContent = t.name + ' · ' + t.mode + ' · 每个任务独立承载一个中转实例，配置互不影响';
   }
@@ -1766,14 +2337,18 @@
       : (t.running ? '双向透传中 · 平台与终端均已连接' : '已停止 · 未建立转发链路');
     $('#barPlatform').textContent = t.platformUp ? '已连接' : '未连接';
     $('#barPlatform').className = t.platformUp ? 'ok' : 'off';
-    const termState = !t.terminalListening ? ['未开启监听', 'off'] : (t.terminalUp ? ['已连接', 'ok'] : ['等待终端接入', 'warn']);
+    const termState = !t.terminalListening ? ['未开启监听', 'off'] : (t.terminalUp ? ['已连接', 'ok'] : ['等待连接', 'warn']);
     $('#barTerminal').textContent = termState[0];
     $('#barTerminal').className = termState[1];
   }
   /* __USOPP_WIRED_END__ terminalStatusLabel */
 
-  function renderAll() {
-    renderTree(); renderOverview(); renderConsole(); renderConfig(); renderSend(); renderHistory(); renderStatusbar();
+  function renderAll(opts) {
+    const deferConsole = !!(opts && opts.deferConsole);
+    // deferConsole 只 defer 数据区：其它视图（树/概览/配置/发送/历史/状态栏）保持立即渲染。
+    renderTree(); renderOverview();
+    if (deferConsole) consoleDirty = true; else renderConsole();
+    renderConfig(); renderSend(); renderHistory(); renderStatusbar();
     $('#hexToggle').checked = active().hex;
     $('#noTaskHint').style.display = visibleTasks().length ? 'none' : 'flex';
   }
@@ -1785,7 +2360,15 @@
     $$('.view-tab').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
     $$('.rail-btn[data-rail-view]').forEach((b) => b.classList.toggle('active', b.dataset.railView === name));
-    if (name === 'data') { $('#unreadDot').style.display = 'none'; renderConsole(); }
+    if (name === 'data') {
+      $('#unreadDot').style.display = 'none';
+      // 切页时 DOM 仍在（渲染状态不清空）。若现有行仍是当前事件列表的前缀，
+      // 说明只是离开期间到了新报文，直接置脏让 1s 时钟增量补即可——
+      // 全量重建会触发分片补齐上万条历史，阻塞新报文数秒。
+      if (!consoleRenderKeysReusable()) renderConsole();
+      else markConsoleDirty();
+    }
+    else { $('#parsePopover').classList.remove('open'); }
     if (name === 'config') renderConfig();
     if (name === 'send') renderSend();
     if (name === 'history') renderHistory();
@@ -2006,11 +2589,10 @@
     $('#sub-detail').style.display = subView === 'detail' ? '' : 'none';
     if (subView === 'activity') renderCharts(); else renderDetail();
   });
-  $('#refreshBtn').addEventListener('click', () => { renderAll(); toast('已刷新当前任务状态与统计'); });
   $('#saveParams').addEventListener('click', () => /* __USOPP_WIRED_BEGIN__ saveParams */ { const t = active(); const usopp = window.__usopp; if (usopp && usopp.isWired(t.id)) { void usopp.perform(t, 'saveParams').then((r) => toast(r.message || (r.ok ? '已保存为 JSON 文件' : '保存失败'), !r.ok)); return; } toast('已保存为 JSON 文件（演示）'); } ); /* __USOPP_WIRED_END__ saveParams */
   $('#toggleRun').addEventListener('click', () => toggleRun());
   /* __USOPP_WIRED_BEGIN__ syncRelay */
-  // 平台已连接 + 已开启监听即视为「转发中」；终端是否接入只影响终端状态展示（等待终端接入）
+  // 平台已连接 + 已开启监听即视为「转发中」；终端是否接入只影响终端状态展示（等待接入）
   function syncRelay(t, wasRunning) {
     t.running = t.platformUp && t.terminalListening;
     if (t.running && !wasRunning) t.startedAt = now();
@@ -2034,6 +2616,10 @@
     t.terminalUp = !wasRunning;
     t.running = !wasRunning;
     if (t.running) {
+      // 重新开启转发：重置本轮运行时间、收发报文、流量、图表与实时数据。
+      t.msgRR = 0; t.msgLR = 0; t.msgBytes = 0;
+      t.events = []; t.stoppedMs = 0;
+      if (t.charts) for (const k of Object.keys(t.charts)) if (k !== 'mem') t.charts[k] = Array(14).fill(0);
       t.startedAt = now();
       pushSystem(t, t.mode === 'UDP' ? 'UDP开启' : '与平台连接', t.platformIp + ':' + t.platformPort, t.mode === 'UDP' ? '开启' : '连接');
       pushSystem(t, t.mode === 'UDP' ? 'UDP开启' : '与终端连接', ':' + t.localPort, t.mode === 'UDP' ? '开启' : '连接');
@@ -2048,9 +2634,21 @@
   /* __USOPP_WIRED_END__ toggleRun */
   $('#dataSearch').addEventListener('input', renderConsole);
   $('#autoScroll').addEventListener('change', (e) => {
+    /* __USOPP_WIRED_BEGIN__ autoScrollChange */
     appSettings.autoScroll = e.target.checked;
-    if (e.target.checked) renderConsole();
+    // 同步 bridge settings 并落盘：与其他设置一样被记录，刷新后仍保持勾选状态。
+    const usoppForScroll = window.__usopp;
+    if (usoppForScroll) usoppForScroll.setAutoScroll(e.target.checked);
+    if (e.target.checked) {
+      clearConsoleAnchor(); // 重新勾选：清除锚点，跟随最新报文
+      // 已有全部历史行时直接滚到底，不重建 DOM（避免分片卡顿）；行数不一致才重建。
+      if (!followLatestFast()) renderConsole();
+    } else {
+      // 手动取消勾选同样记录锚点，避免新报文挤走正在看的历史。
+      captureConsoleAnchor();
+    }
   });
+  /* __USOPP_WIRED_END__ autoScrollChange */
   function copyText(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
     return new Promise((resolve, reject) => {
@@ -2062,30 +2660,131 @@
       finally { ta.remove(); }
     });
   }
+  function openParsePanel(uid) {
+    const evs = visibleEvents();
+    const t = active();
+    // 主路径：按 uid 定位（环形 splice 后数组下标会前移，不能用下标）。
+    let idx = evs.findIndex((e) => e._uid === uid);
+    // 兜底：1s 渲染窗口内 bridge 可能重建了 events（新对象 uid 尚未分配），
+    // 此时按被点击按钮所在行的 data-ek 比对 eventKey，避免弹出错误事件。
+    if (idx < 0) {
+      const btn = document.querySelector('.line-parse[data-parse-index="' + uid + '"]');
+      const ek = btn && btn.closest('.console-line') && btn.closest('.console-line').dataset.ek;
+      if (ek) idx = evs.findIndex((e) => eventKey(e) === ek);
+    }
+    const e = evs[idx];
+    if (!e || e.sys) return;
+    const detail = buildParseDetail(e, t.protocol);
+    if (!detail) { toast('该报文暂无可解析内容', true); return; }
+    $('#parsePopTitle').textContent = detail.title;
+    $('#parsePopMeta').textContent = detail.meta + ' · ' + fmtTime(e.t, true);
+    $('#parsePopBody').innerHTML = detail.sections.map((s) =>
+      '<div class="parse-section"><h4>' + esc(s.label) + '</h4>' +
+      s.rows.map((r) => '<div class="parse-row"><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>').join('') +
+      '</div>').join('');
+    $('#parsePopover').classList.add('open');
+    $$('.line-parse').forEach((b) => b.classList.toggle('active', Number(b.dataset.parseIndex) === uid));
+  }
   $('#console').addEventListener('click', (e) => {
+    const parseBtn = e.target.closest('[data-parse-index]');
+    if (parseBtn) { e.stopPropagation(); openParsePanel(Number(parseBtn.dataset.parseIndex)); return; }
     const btn = e.target.closest('[data-copy]');
     if (!btn) return;
     e.stopPropagation();
     copyText(btn.dataset.copy).then(() => toast('已复制原始报文（' + btn.dataset.copy.split(' ').length + ' 字节）'))
       .catch(() => toast('复制失败，请手动选择报文', true));
   });
+  $('#closeParse').addEventListener('click', () => $('#parsePopover').classList.remove('open'));
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#parsePopover') && !e.target.closest('[data-parse-index]')) $('#parsePopover').classList.remove('open');
+  });
   // 用户向上滚动报文区时自动关闭自动滚动；程序自身的滚动不触发此逻辑
-  $('#console').addEventListener('scroll', () => {
-    if (Date.now() - lastAutoScrollAt < 120) return;
-    const el = $('#console');
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-    if (!atBottom && $('#autoScroll').checked) {
-      $('#autoScroll').checked = false;
-      appSettings.autoScroll = false;
-      toast('已关闭自动滚动（检测到向上滚动）');
+  /* __USOPP_WIRED_BEGIN__ consoleAutoScroll */
+  // 只监听真实用户交互事件（滚轮/触摸/键盘），
+  // 不再依赖 scroll 事件 + 时间窗：高频报文下 renderConsole 反复刷新程序滚动标记，
+  // 用户上滚产生的 scroll 事件会被吞掉，导致自动滚动关不掉、一直滚回底部。
+  const disableAutoScrollOnUserUp = () => {
+    // 用户交互事件本身即明确意图，不再判断 atBottom：高频报文下 renderConsole
+    // 会在下一帧把位置拉回底部，导致 atBottom 判断失效、自动滚动关不掉。
+    if (!$('#autoScroll').checked) return;
+    $('#autoScroll').checked = false;
+    appSettings.autoScroll = false;
+    // 记录锚点：后续新报文渲染时按这条报文还原位置，看历史不被挤走。
+    captureConsoleAnchor();
+    // 同步 bridge settings 并落盘：与其他设置一样被记录，刷新后不再自动滚动。
+    const usopp = window.__usopp;
+    if (usopp) usopp.setAutoScroll(false);
+    toast('已关闭自动滚动（检测到向上滚动）');
+  };
+  /** 用户向下滚回最底部时自动重新开启跟随，与「上滚关闭」对称。 */
+  let autoScrollEnablePending = false; // 防止连续 wheel/触摸事件排队多个 RAF 重复开启
+  const enableAutoScrollOnUserBottom = () => {
+    if ($('#autoScroll').checked || autoScrollEnablePending) return;
+    autoScrollEnablePending = true;
+    // wheel / touch / 拖动滚动条之后，滚动位置在下一帧才更新，延后判断。
+    requestAnimationFrame(() => {
+      autoScrollEnablePending = false;
+      // 排队期间可能已被其它事件开启，或用户又上滚关闭，必须在帧内复查。
+      if ($('#autoScroll').checked) return;
+      const el = $('#console');
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
+      if (!atBottom) return;
+      $('#autoScroll').checked = true;
+      appSettings.autoScroll = true;
+      clearConsoleAnchor(); // 跟随最新报文，清掉历史锚点
+      const usopp = window.__usopp;
+      if (usopp) usopp.setAutoScroll(true);
+      // 滚动到底即可跟随最新报文；不重建 DOM，避免万条历史触发分片卡顿。
+      if (!followLatestFast()) renderConsole();
+      toast('已开启自动滚动（已滚动到最底部）');
+    });
+  };
+  // 用户主动滚动时更新锚点（wheel/touch/keydown/pointerdown 处理器里调用）。
+  // 不用 scroll 事件更新锚点：程序还原位置也会触发 scroll，会污染锚点导致视口漂移。
+  // 下方的 scroll 监听只负责分页加载与指示条同步，不改变锚点。
+  // 必须在所有 addEventListener 之前定义：pointerdown 直接传函数值，后定义会触发 TDZ 错误、
+  // 中断整个 IIFE 初始化（图表等后续初始化都不执行）。
+  const refreshConsoleAnchor = () => {
+    // wheel 默认滚动在事件之后发生，延到下一帧捕获才是用户滚动后的位置。
+    if (!$('#autoScroll').checked) requestAnimationFrame(() => captureConsoleAnchor());
+  };
+  // 只响应向上方向：滚轮向上 / 触摸向下滑（内容上移=看更早的报文）/ PageUp、箭头向上、Home。
+  $('#console').addEventListener('wheel', (e) => {
+    // 分片补齐期间用户主动滚轮：停止分片，避免顶部插入的补偿抵消滚动。
+    consoleUserScrolling = true;
+    if (e.deltaY < 0) disableAutoScrollOnUserUp(); // 向上滚：关闭自动滚动并锚定
+    else {
+      refreshConsoleAnchor(); // 向下滚：先更新锚点
+      enableAutoScrollOnUserBottom(); // 滚到最底部则重新开启自动滚动
+    }
+  }, { passive: true });
+  let touchStartY = 0;
+  $('#console').addEventListener('touchstart', (e) => {
+    touchStartY = e.touches[0]?.clientY ?? 0;
+  }, { passive: true });
+  $('#console').addEventListener('touchmove', (e) => {
+    consoleUserScrolling = true;
+    if ((e.touches[0]?.clientY ?? 0) > touchStartY) disableAutoScrollOnUserUp();
+    else {
+      refreshConsoleAnchor();
+      enableAutoScrollOnUserBottom();
+    }
+  }, { passive: true });
+  $('#console').addEventListener('keydown', (e) => {
+    if (['PageUp', 'ArrowUp', 'Home', 'PageDown', 'ArrowDown', 'End'].includes(e.key)) consoleUserScrolling = true;
+    if (['PageUp', 'ArrowUp', 'Home'].includes(e.key)) disableAutoScrollOnUserUp();
+    else if (['PageDown', 'ArrowDown', 'End'].includes(e.key)) {
+      refreshConsoleAnchor();
+      enableAutoScrollOnUserBottom();
     }
   });
+  // 拖动滚动条：pointerdown 后位置才变，延到下一帧捕获；松手时若在最底部则重开跟随。
+  $('#console').addEventListener('pointerdown', () => { consoleUserScrolling = true; refreshConsoleAnchor(); });
+  $('#console').addEventListener('pointerup', enableAutoScrollOnUserBottom);
+  // 分页加载已取消：DOM 承载全部历史行（MAX_EVENTS_PER_TASK=0 无上限），
+  // 不再监听 scroll 做上滚加载；指示条由原生滚动条承担。自动滚动的关闭仍只由真实用户交互事件触发。
+  /* __USOPP_WIRED_END__ consoleAutoScroll */
   $('#hexToggle').addEventListener('change', (e) => { const t = active(); const usopp = window.__usopp; t.hex = e.target.checked; if (usopp && usopp.isWired(t.id)) usopp.updateConfig(t, 'hex', e.target.checked); renderConsole(); renderConfig(); toast('展示模式已切换为' + (e.target.checked ? '十六进制' : '文本')); });
-  $('#parseToggle').addEventListener('change', (e) => {
-    active().parseEnabled = e.target.checked;
-    renderConsole();
-    toast(e.target.checked ? '已开启协议解析显示' : '已关闭协议解析显示');
-  });
   $('#clearData').addEventListener('click', () => /* __USOPP_WIRED_BEGIN__ clearData */ { const t = active(); const usopp = window.__usopp; if (usopp && usopp.isWired(t.id)) { void usopp.perform(t, 'clearData').then((r) => { renderConsole(); renderOverview(); renderConfig(); toast(r.ok ? '当前任务显示区已清空，不影响连接' : r.message, !r.ok); }); return; } t.events = []; renderConsole(); renderOverview(); renderConfig(); toast('当前任务显示区已清空，不影响连接'); } ); /* __USOPP_WIRED_END__ clearData */
   $('#exportData').addEventListener('click', () => {
 /* __USOPP_WIRED_BEGIN__ exportData */
@@ -2102,7 +2801,7 @@
       ? '[' + e.sys + '::' + fmtTime(e.t, true) + '] ' + e.addr + ' ' + e.action
       : '[' + e.dir + '::' + fmtTime(e.t, true) + '] ' + (t.hex ? e.hex : hexToText(e.hex))).join('\n');
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
-    const a = document.createElement('a'); a.href = url; a.download = t.name + '-报文日志.txt'; a.click();
+    const a = document.createElement('a'); a.href = url; a.download = t.name + '-报文日志.log'; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast('已导出 ' + t.events.length + ' 条报文');
   });
@@ -2122,13 +2821,15 @@
         void usopp.perform(t, 'setProtocol', val).then((r) => {
           if (!r.ok) t.protocol = previousProtocol;
           renderConsole(); renderOverview(); renderConfig();
-          toast(r.ok ? (val === 'none' ? '已关闭协议解析，显示原始报文' : '已切换协议为 ' + PROTOCOLS[val] + '，数据区将实时解析') : r.message, !r.ok);
+          toast(r.ok ? (val === 'none' ? '已关闭协议解析，显示原始报文' : '已切换协议为 ' + PROTOCOLS[val] + '，点击报文解析图标查看详情') : r.message, !r.ok);
         });
         return;
       }
       t.events = seedEvents(18, now(), t.platformIp, t.mode, val);
+      const counts = countDataMessages(t.events);
+      t.msgRR = counts.rr; t.msgLR = counts.lr; t.msgBytes = counts.bytes;
       renderConsole(); renderOverview(); renderConfig();
-      toast(val === 'none' ? '已关闭协议解析，显示原始报文' : '已切换协议为 ' + PROTOCOLS[val] + '，数据区将实时解析');
+      toast(val === 'none' ? '已关闭协议解析，显示原始报文' : '已切换协议为 ' + PROTOCOLS[val] + '，点击报文解析图标查看详情');
     }
     const usoppForCfg = window.__usopp;
     if (usoppForCfg && usoppForCfg.isWired(t.id) && key !== 'protocol') usoppForCfg.updateConfig(t, key, val);
@@ -2164,7 +2865,7 @@
             return;
           }
           renderAll();
-          toast(isPlatform ? '已连接平台 ' + t.platformIp + ':' + t.platformPort : '已开始监听，等待终端接入');
+          toast(isPlatform ? '已连接平台 ' + t.platformIp + ':' + t.platformPort : '已开始监听，等待接入');
         });
         return;
       }
@@ -2181,7 +2882,7 @@
         pushSystem(t, '开始监听', ':' + t.localPort, '监听');
         syncRelay(t, was);
         renderAll();
-        toast('已开始监听，等待终端接入');
+        toast('已开始监听，等待接入');
         setTimeout(() => {
           if (!simDataOn || !tasks.includes(t) || !t.terminalListening || t.terminalUp) return;
           const was2 = t.running;
@@ -2265,17 +2966,17 @@
       void usopp.perform(t, 'send', { target: target, text: text }).then((r) => {
         if (!r.ok) { toast(r.message, true); return; }
         t.sendContents[target] = '';
-        renderConsole(); renderOverview(); renderConfig(); renderSend(); renderHistory();
+        markConsoleDirty(); renderOverview(); renderConfig(); renderSend(); renderHistory();
         toast('已发送至' + (target === 'platform' ? '平台（LR）' : '终端（RR）') + ' · ' + bytes.length + ' 字节');
         if (viewName !== 'data') $('#unreadDot').style.display = 'block';
       });
       return;
     }
     const hex = Array.from(bytes).map((n) => pad(n.toString(16).toUpperCase(), 2)).join(' ');
-    t.events.push({ t: now(), dir: target === 'platform' ? 'LR' : 'RR', hex: hex });
+    pushEvent(t, { t: now(), dir: target === 'platform' ? 'LR' : 'RR', hex: hex });
     t.history.unshift({ target: target, content: text, t: now() });
     t.sendContents[target] = '';
-    renderConsole(); renderOverview(); renderConfig(); renderSend(); renderHistory();
+    markConsoleDirty(); renderOverview(); renderConfig(); renderSend(); renderHistory();
     toast('已发送至' + (target === 'platform' ? '平台（LR）' : '终端（RR）') + ' · ' + bytes.length + ' 字节');
     if (viewName !== 'data') $('#unreadDot').style.display = 'block';
   /* __USOPP_WIRED_END__ send */
@@ -2333,6 +3034,7 @@
     if (e.key === 'Escape') {
       ['notesModal', 'helpModal', 'settingsModal', 'renameModal', 'deleteModal'].forEach((id) => $('#' + id).classList.remove('open'));
       $('#updatePopover').classList.remove('open');
+      $('#parsePopover').classList.remove('open');
     }
   });
 
@@ -2443,6 +3145,8 @@
 
   // 右上角模拟数据开关：生产构建隐藏且始终不开启
   if (IS_PROD) $('#simToggle').style.display = 'none';
+  $('#simToggle').classList.toggle('on', simDataOn);
+  $('#simToggle').setAttribute('aria-pressed', String(simDataOn));
   $('#simToggle').addEventListener('click', () => {
     simDataOn = !simDataOn;
     $('#simToggle').classList.toggle('on', simDataOn);
@@ -2461,7 +3165,7 @@
     const changed = tasks.filter((t) => t.running && !(usopp && usopp.isWired(t.id)));
     changed.forEach((t) => {
       if (Math.random() < .72) {
-        t.events.push({ t: now(), dir: Math.random() < .66 ? 'RR' : 'LR', hex: sampleForProtocol(t.protocol, Math.floor(Math.random() * 12)) });
+        pushEvent(t, { t: now(), dir: Math.random() < .66 ? 'RR' : 'LR', hex: sampleForProtocol(t.protocol, Math.floor(Math.random() * 12)) });
         if (t.id === activeId && viewName !== 'data') $('#unreadDot').style.display = 'block';
       }
       const c = t.charts;
@@ -2474,7 +3178,8 @@
       push(c.outb, c.outb[c.outb.length - 1] + rnd(-.2, .2), 0, 2);
     });
     if (!changed.length) return;
-    if (viewName === 'data') renderConsole();
+    // 数据到达只置脏：由 1s 定时器统一渲染一次，避免高频报文逐条全量重建 DOM。
+    if (viewName === 'data') markConsoleDirty();
     if (viewName === 'overview' && subView === 'activity') renderCharts();
     if (viewName === 'overview') {
       const t = active();
@@ -2486,8 +3191,10 @@
 
   setInterval(() => {
     $('#barClock').textContent = fmtTime(now()).slice(11);
-    const activeTask = visibleTasks().find((t) => t.id === activeId);
-    if (activeTask && activeTask.running) renderOverview();
+    // 概览所有指标统一每秒刷新：运行时间、收发报文、转发流量、连接状态。
+    // 收发报文/流量虽是累计值，但异步到达的报文与快照恢复不会触发 overview 重绘，
+    // 只在 running 时刷新会让它们在停止后或异步更新时滞后。无活动任务时跳过。
+    if (visibleTasks().some((t) => t.id === activeId)) renderOverview();
   }, 1000);
 
   renderAll();
@@ -2496,12 +3203,58 @@
   try { initialHash = location.hash.slice(1); } catch (_) { /* 沙箱中读取受限时使用默认视图 */ }
   setView(VIEWS.includes(initialHash) ? initialHash : 'overview', true);
   syncSidebarToggle();
+  /* __USOPP_WIRED_BEGIN__ chartsResize */
   window.addEventListener('hashchange', () => {
     try {
       const v = location.hash.slice(1);
       if (VIEWS.includes(v) && v !== viewName) setView(v, true);
     } catch (_) { /* 忽略沙箱限制 */ }
   });
+
+  // 窗口/侧栏尺寸变化时按新宽度重绘图表，避免固定 viewBox 被 CSS 横向拉伸。
+  // 只在宽度真正变化时重绘，rAF 节流，防止 renderCharts 改写 DOM 触发循环。
+  let lastChartsWidth = 0;
+  let chartsResizeRaf = 0;
+  const redrawChartsOnResize = () => {
+    if (viewName !== 'overview' || subView !== 'activity') return;
+    const box = $('#charts');
+    if (!box) return;
+    // 触发依据：容器宽度变化（列数/侧栏变化）。
+    const containerW = Math.round(box.clientWidth);
+    // 绘制依据：已渲染 SVG 的真实 CSS 宽度，确保 viewBox 与渲染宽度 1:1、不留白。
+    const existingSvg = box.querySelector('.chart-svg');
+    const svgW = existingSvg ? Math.round(existingSvg.getBoundingClientRect().width) : 0;
+    const drawW = svgW || containerW;
+    if (!containerW || containerW === lastChartsWidth) return;
+    lastChartsWidth = containerW;
+    if (chartsResizeRaf) return;
+    chartsResizeRaf = requestAnimationFrame(() => {
+      chartsResizeRaf = 0;
+      renderCharts(drawW);
+    });
+  };
+  lastChartsWidth = $('#charts') ? Math.round($('#charts').clientWidth) : 0;
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(redrawChartsOnResize).observe($('#charts'));
+  } else {
+    window.addEventListener('resize', redrawChartsOnResize);
+  }
+  // 概览活动页图表唯一刷新时钟：每秒一次。内存采样是异步的（采样完成后数据写入 task.charts），
+  // 这里统一触发一次重绘；采样与 1 秒桶的写入都在本 tick 之前完成，图表读取到的是最新数据。
+  window.setInterval(() => {
+    if (viewName !== 'overview' || subView !== 'activity') return;
+    if (typeof window.__usoppSampleMemory === 'function') window.__usoppSampleMemory();
+    renderCharts();
+  }, 1000);
+  /* __USOPP_WIRED_END__ chartsResize */
+  // 数据区专用 1s 渲染时钟：数据到达只置 consoleDirty，这里统一合帧渲染一次。
+  // 放在 chartsResize WIRED 区之外，避免改动受保护的 begin/end 锚点与既有图表时钟。
+  window.setInterval(() => {
+    // 直接同步渲染：requestAnimationFrame 在后台标签页（document.hidden）会被浏览器暂停，
+    // 若经 rAF 调度会导致切走标签页时数据区永久冻结。setInterval 在后台仍会执行，
+    // 且本定时器本身就是 1s 合帧，无需再套一层 rAF。
+    if (viewName === 'data' && consoleDirty) flushConsoleRender();
+  }, 1000);
 })();
 </script>
 <script type="module" src="/src/prototypeBridge.ts"></script>

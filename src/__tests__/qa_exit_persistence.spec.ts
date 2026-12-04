@@ -368,6 +368,8 @@ interface BridgeLike {
   isTauri: boolean;
   isWired(id: string): boolean;
   wiredTaskIds: Set<string>;
+  settings: { autoScroll: boolean };
+  setAutoScroll(enabled: boolean): void;
   appState: {
     savePersistedConfig: () => Promise<boolean>;
     exportTaskConfigFile: (tabId: string) => Promise<{ path: string | null; cancelled: boolean }>;
@@ -837,8 +839,15 @@ describe("用户任务本地持久化与恢复", () => {
       ],
       activeId: "a-1",
       wiredIds: [],
+      autoScroll: true,
     });
-    expect(Object.keys(snapshot)).toEqual(["version", "tasks", "activeId", "wiredIds"]);
+    expect(Object.keys(snapshot)).toEqual([
+      "version",
+      "tasks",
+      "activeId",
+      "wiredIds",
+      "autoScroll",
+    ]);
 
     // 未变化不重复写
     h.intervals.find((t) => t.delay === 1000)!.fn();
@@ -864,6 +873,28 @@ describe("用户任务本地持久化与恢复", () => {
     tasks[0].protocol = "RTU";
     h.document.dispatchEvent(new FakeEvent("visibilitychange"));
     expect(setItem).toHaveBeenCalledTimes(4);
+  });
+
+  it("自动滚动勾选状态写入快照，并在重启后恢复", async () => {
+    const h = makeHarness();
+    const bridge = await loadBridge(h, false);
+    h.window.__usoppTasks = [makeTaskLike("a-1")];
+    h.window.__usoppGetActiveId = () => "a-1";
+    const setItem = vi.spyOn(h.storage, "setItem");
+
+    // 用户关闭自动滚动：立即写快照，不必等 1s tick。
+    bridge.setAutoScroll(false);
+    expect(bridge.settings.autoScroll).toBe(false);
+    expect(setItem).toHaveBeenCalled();
+    const saved = JSON.parse(h.storage.getItem(STORAGE_KEY)!);
+    expect(saved.autoScroll).toBe(false);
+
+    // 模拟重启：新 bridge 从快照恢复 autoScroll，并同步原型 checkbox。
+    const applySpy = vi.fn();
+    h.window.__usoppApplyAutoScroll = applySpy;
+    const restarted = await loadBridge(h, false);
+    expect(restarted.settings.autoScroll).toBe(false);
+    expect(applySpy).toHaveBeenCalledWith(false);
   });
 
   it("seed(demo) 不写入 localStorage", async () => {
@@ -1077,6 +1108,7 @@ async function runConfigGridInput(opts: {
     "toast",
     "PROTOCOLS",
     "seedEvents",
+    "countDataMessages",
     "now",
     "$",
     "window",
@@ -1096,6 +1128,7 @@ async function runConfigGridInput(opts: {
       seedEventsCalls.push(args);
       return [];
     },
+    () => ({ rr: 0, lr: 0 }),
     () => 1000,
     () => ({ checked: false }),
     win,

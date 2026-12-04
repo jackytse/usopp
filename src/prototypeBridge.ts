@@ -1,4 +1,17 @@
 /**
+ * 原型运行入口桥接层（当前生产入口，不可删除）。
+ *
+ * 根 index.html 是 classic IIFE 交互原型，通过
+ * `<script type="module" src="/src/prototypeBridge.ts">` 加载本文件。本文件把既有
+ * Pinia store / IPC 能力暴露给原型，并在唯一的 1s 落盘 tick 上复用状态主动拉取
+ * 与内存采样；不 import 任何组件，也不挂载 Vue SFC。
+ *
+ * 历史：Vue UI 层（main.ts / App.vue / 组件 / composables / router）曾一度加入，
+ * 但从未被入口挂载，现已物理移除；当前构建仅包含本桥接层与 store / types / utils。
+ * 回退参考：index.html.bak-2026-12-04 与 docs/prototype/usopp-layout-prototype.html
+ *（两者均为冻结快照，SHA-256 见 docs/prototype/README-archive.md）。
+ */
+/**
  * 原型桥接层（P1）：把既有 Pinia store / IPC 能力暴露给 classic IIFE。
  *
  * 设计边界：
@@ -33,6 +46,8 @@ import { useAppState } from "@/stores/appState";
 import { useSettingsStore } from "@/stores/settings";
 import { invokeCommand } from "@/utils/ipc";
 import { isWindows } from "@/utils/platform";
+import { bucketStartOf, seriesToPoints } from "@/utils/chart";
+import { isRepeatableSystemStatus } from "@/utils/format";
 
 /**
  * Tauri 桌面窗口采用 Overlay 标题栏，原生提供红黄绿窗口按钮；
@@ -453,12 +468,18 @@ export interface PrototypeTaskLike {
   protocol: string;
   startedAt: number;
   stoppedMs: number;
+  /** 概览「收发报文」独立累计计数（原型任务字段，不参与后端配置映射）。 */
+  msgRR?: number;
+  msgLR?: number;
+  msgBytes?: number;
   events: PrototypeEvent[];
   history: PrototypeHistory[];
   /** 预置 seed 任务标记；仅非 demo 任务进入 localStorage 自动保存。 */
   isDemo?: boolean;
   sendContents?: { platform: string; terminal: string };
   sendChecked?: { platform: boolean; terminal: boolean };
+  /** 原型图表序列（14 点），由 store 的 1 秒桶实时映射；seed 任务自带演示曲线。 */
+  charts?: Record<string, number[]>;
 }
 
 export type WireAction =
@@ -503,6 +524,8 @@ export interface UsoppBridge {
   createTask(mode: RelayMode, task: PrototypeTaskLike): string;
   syncTask(task: PrototypeTaskLike): void;
   updateConfig(task: PrototypeTaskLike, key: string, value: unknown): void;
+  /** 修改自动滚动偏好并落盘，供实时数据页 checkbox / 用户上滚关闭时调用。 */
+  setAutoScroll(enabled: boolean): void;
   perform(task: PrototypeTaskLike, action: WireAction, payload?: unknown): Promise<WireResult>;
 }
 
@@ -515,6 +538,12 @@ declare global {
     __usoppGetActiveId?: () => string;
     /** 原型 IIFE 暴露的重渲染钩子，供后端异步状态事件刷新 UI。 */
     __usoppRenderAll?: () => void;
+    /** 高频报文专用：数据区置脏 + 状态栏，不重绘概览（概览统一 1s 刷新）。 */
+    __usoppRenderData?: () => void;
+    __usoppRenderCharts?: () => void;
+    __usoppSampleMemory?: () => void;
+    /** 启动时把持久化的自动滚动偏好同步到原型 checkbox / appSettings。 */
+    __usoppApplyAutoScroll?: (enabled: boolean) => void;
   }
 }
 
@@ -618,6 +647,9 @@ interface PersistedPrototypeTask {
   hex: boolean;
   limit: number;
   protocol: string;
+  msgRR?: number;
+  msgLR?: number;
+  msgBytes?: number;
   sendContents: { platform: string; terminal: string };
   sendChecked: { platform: boolean; terminal: boolean };
 }
@@ -627,6 +659,8 @@ interface PersistedPrototypeSnapshot {
   tasks: PersistedPrototypeTask[];
   activeId: string;
   wiredIds: string[];
+  /** 自动滚动勾选状态，与其他偏好一样跨刷新保留。 */
+  autoScroll?: boolean;
 }
 
 /** 读取并校验本地快照；坏数据 / 旧版本 / localStorage 不可用一律回退 seed。 */
@@ -645,6 +679,7 @@ function readPrototypeSnapshot(): PersistedPrototypeSnapshot | null {
       wiredIds: Array.isArray(parsed.wiredIds)
         ? parsed.wiredIds.filter((id): id is string => typeof id === "string")
         : [],
+      autoScroll: typeof parsed.autoScroll === "boolean" ? parsed.autoScroll : undefined,
     };
   } catch {
     return null;
@@ -692,6 +727,12 @@ function buildTabFromPersistedTask(task: PersistedPrototypeTask): TabMeta {
 function restoreWiredTaskIds(): void {
   const snapshot = readPrototypeSnapshot();
   if (snapshot) {
+    // 恢复自动滚动偏好：先写 store，再同步原型 checkbox / appSettings。
+    // 即使没有 wired 任务也要恢复（snapshot 存在即说明用户改过设置）。
+    if (typeof snapshot.autoScroll === "boolean") {
+      settings.autoScroll = snapshot.autoScroll;
+      window.__usoppApplyAutoScroll?.(snapshot.autoScroll);
+    }
     const savedTasks = new Map<string, PersistedPrototypeTask>();
     for (const task of snapshot.tasks) {
       if (task && typeof task.id === "string") savedTasks.set(task.id, task);
@@ -837,6 +878,9 @@ function persistPrototypeTasks(): void {
       hex: !!task.hex,
       limit: toNumber(task.limit),
       protocol: task.protocol,
+      msgRR: toNumber(task.msgRR),
+      msgLR: toNumber(task.msgLR),
+      msgBytes: toNumber(task.msgBytes),
       sendContents: {
         platform: task.sendContents?.platform ?? "",
         terminal: task.sendContents?.terminal ?? "",
@@ -851,6 +895,7 @@ function persistPrototypeTasks(): void {
     tasks: persistedTasks,
     activeId,
     wiredIds: [...wiredTaskIds],
+    autoScroll: settings.autoScroll,
   };
   try {
     const json = JSON.stringify(snapshot);
@@ -862,12 +907,55 @@ function persistPrototypeTasks(): void {
   }
 }
 
+/** 内存为进程级指标：每秒采样一次，写入所有 wired 任务的 mem 序列并触发图表重绘。 */
+let memorySampleInFlight = false;
+async function refreshMemoryChart(): Promise<void> {
+  if (!isTauri || memorySampleInFlight) return;
+  const tasks = window.__usoppTasks;
+  if (!Array.isArray(tasks) || !tasks.some((task) => task && isWired(task.id))) return;
+  memorySampleInFlight = true;
+  try {
+    const response = await invokeCommand<number>("get_memory_usage", {});
+    if (
+      response.code !== 0 ||
+      typeof response.data !== "number" ||
+      !Number.isFinite(response.data)
+    ) {
+      return; // 采集失败静默降级：保持空态，不编造数据。
+    }
+    const mb = Math.max(0, response.data);
+    for (const task of tasks) {
+      if (!task || !isWired(task.id)) continue;
+      const series = task.charts?.mem;
+      if (!Array.isArray(series)) continue;
+      series.push(mb);
+      if (series.length > PROTOTYPE_CHART_POINTS)
+        series.splice(0, series.length - PROTOTYPE_CHART_POINTS);
+    }
+    // 不在此处重绘：由原型唯一的 1s 时钟统一刷新图表。
+  } finally {
+    memorySampleInFlight = false;
+  }
+}
+
 restoreWiredTaskIds();
 if (typeof window !== "undefined" && typeof document !== "undefined") {
   // 唯一 1s 时钟：原有落盘逻辑保持不变，桌面端转发中复用同一 tick 主动刷新状态。
   window.setInterval(() => {
     persistPrototypeTasks();
     void refreshActivePrototypeStatuses();
+    // 推进桶序列：补当前秒空桶、裁剪超过 30 个的旧桶。停止转发后没有新数据事件，
+    // 也必须靠这个 tick 让曲线随时间滚动，否则图表冻结在停止时刻而 x 轴时间继续走。
+    appState.tickCharts();
+    // 同步 1 秒桶到原型 task.charts；重绘由原型唯一 1s 时钟统一触发，避免多处重绘。
+    // 停止后 appState.tickCharts() 仍每秒 pruneBuckets（补空桶、裁旧桶），这里也必须继续
+    // 映射，否则曲线冻结在停止时刻而 x 轴时间继续走，看起来像数据不更新。
+    const tasks = window.__usoppTasks;
+    if (Array.isArray(tasks)) {
+      for (const task of tasks) {
+        if (task && isWired(task.id)) syncPrototypeCharts(task);
+      }
+    }
   }, 1000);
   window.addEventListener("pagehide", persistPrototypeTasks);
   document.addEventListener("visibilitychange", () => {
@@ -898,6 +986,10 @@ function copyConfigToStore(task: PrototypeTaskLike): void {
   appState.updateTcpConfig(task.id, tcpPatch);
   appState.updateUdpConfig(task.id, udpPatch);
 }
+
+/** 增量同步水位：记录每个原型 task 上次同步到的 store 数据条数 / 系统事件条数。
+ *  高频 DATA 事件只 append 新增尾部，避免每次都 map+sort 全量 1 万条。 */
+const dataSyncWatermark = new WeakMap<PrototypeTaskLike, { dataLen: number; systemLen: number }>();
 
 function syncTask(task: PrototypeTaskLike): void {
   const tab = appState.tabs.find((item) => item.tabId === task.id);
@@ -943,9 +1035,20 @@ function syncTask(task: PrototypeTaskLike): void {
   // 平台仍连接则依旧判定为运行中。
   const running = platformUp && terminalListening;
 
-  if (running && !task.running) task.startedAt = Date.now();
-  if (!running && task.running) {
-    task.stoppedMs = Math.max(1, Date.now() - (task.startedAt || Date.now()));
+  // 运行时间用后端计时：store 的 startedAtByTab / frozenUptimeByTab 已由 status 事件
+  // 从后端 started_at_ms / accumulated_ms 还原，前端刷新后不会归零。
+  const backendStarted = appState.startedAtByTab[task.id];
+  const frozenUptime = appState.frozenUptimeByTab[task.id] ?? 0;
+  if (running) {
+    task.startedAt = backendStarted ?? (running && !task.running ? Date.now() : task.startedAt);
+    task.stoppedMs = 0;
+  } else {
+    if (!running && task.running) {
+      // 停止瞬间后端可能尚未回传累计值，用前端差值兜底；后续 status 会用后端值覆盖。
+      task.stoppedMs = Math.max(1, Date.now() - (task.startedAt || Date.now()));
+    } else if (frozenUptime > 0) {
+      task.stoppedMs = frozenUptime;
+    }
   }
   task.running = running;
   task.platformUp = platformUp;
@@ -966,10 +1069,60 @@ function syncTask(task: PrototypeTaskLike): void {
     }),
   );
   task.events = [...dataEvents, ...systemEvents].sort((a, b) => a.t - b.t);
+  // 概览累计计数来自 store 的独立计数器，不随 1000 条展示裁剪回退。
+  const counts = appState.messageCountsByTab[task.id];
+  task.msgRR = counts ? counts.rr : dataEvents.filter((event) => event.dir === "RR").length;
+  task.msgLR = counts ? counts.lr : dataEvents.filter((event) => event.dir === "LR").length;
+  task.msgBytes = counts
+    ? counts.bytes
+    : dataEvents.reduce(
+        (sum, event) => sum + (event.hex ? event.hex.replace(/\s+/g, "").length / 2 : 0),
+        0,
+      );
   task.history = appState.sendHistory
     .filter((entry) => entry.instanceId === task.id)
     .map((entry) => ({ target: entry.target, content: entry.content, t: entry.timestampMs }))
     .sort((a, b) => b.t - a.t);
+  // 全量重建后同步水位，避免后续 DATA 事件重复追加已同步的尾部。
+  dataSyncWatermark.set(task, {
+    dataLen: (appState.dataByTab[task.id] ?? []).length,
+    systemLen: (appState.systemEventsByTab[task.id] ?? []).length,
+  });
+  syncPrototypeCharts(task);
+}
+
+/**
+ * 把 store 的 1 秒桶映射为原型的 14 点图表序列。
+ * 原型的 task.charts 只在 makeTask 时初始化为全 0，此前从不被更新，
+ * 导致真实收发报文时概览活动页四个图表始终是平线。
+ * 网络吞吐用每秒原始字节数，由原型显示层用 fmtBytes 自适应单位（B/s、KB/s、MB/s）。
+ * 不能在 bridge 里换算成 MB 再交给 toFixed(1)：小流量会被抹成 0，或单位标错成几十 MB/s。
+ * mem 由 refreshMemoryChart 独立采集（进程级指标），此处保留已有序列不重置。
+ */
+const PROTOTYPE_CHART_POINTS = 14;
+function syncPrototypeCharts(task: PrototypeTaskLike): void {
+  const series = appState.chartSeriesByTab[task.id];
+  if (!series) return;
+  const pad = (points: number[]): number[] => {
+    const tail = points.slice(-PROTOTYPE_CHART_POINTS);
+    return tail.length < PROTOTYPE_CHART_POINTS
+      ? [...Array(PROTOTYPE_CHART_POINTS - tail.length).fill(0), ...tail]
+      : tail;
+  };
+  // 1s 时钟会为「当前秒」补一个占位空桶（rr/lr/bytes 全 0）。这一秒尚未结束，
+  // 若把它画进曲线，末端每秒都会出现一个假断崖（右上角数值却来自上一秒真实数据）。
+  // 计数类曲线只用已完成的桶；连接数是状态量，保留当前桶以沿用最近采样值。
+  const completed = series.buckets.filter(
+    (bucket) => bucket.bucketStartMs < bucketStartOf(Date.now()),
+  );
+  task.charts = {
+    rr: pad(seriesToPoints(completed, "rr")),
+    lr: pad(seriesToPoints(completed, "lr")),
+    conn: pad(seriesToPoints(series.buckets, "connections")),
+    mem: task.charts?.mem ?? Array(PROTOTYPE_CHART_POINTS).fill(0),
+    inb: pad(seriesToPoints(completed, "rrBytes")),
+    outb: pad(seriesToPoints(completed, "lrBytes")),
+  };
 }
 
 /**
@@ -1060,6 +1213,9 @@ async function perform(
   let ok = true;
   /** 成功但需覆盖原型默认提示时使用（如「已取消导出」）。 */
   let successMessage = "";
+  /** 转发控制动作：记录操作前是否已在运行，用于检测「重新开启」翻转。 */
+  const relayControl = action === "toggleRun" || action === "connect" || action === "listen";
+  const wasRunning = relayControl ? task.running : false;
 
   // 需要后端实例的动作统一先补齐实例，避免「参数无效，实例不存在」。
   if (
@@ -1071,6 +1227,19 @@ async function perform(
     action === "send"
   ) {
     await ensureBackendInstance(task);
+  }
+
+  // 从「停止」重新开启前，先清干净前端 store（含旧系统事件）与后端持久化历史，
+  // 再执行启动命令——这样新一轮启动/停止的 status 事件在空状态上写入，既不残留旧事件、
+  // 也不会被随后的清空误删。connect/listen 仅在另一端已开、即将完成启动时清。
+  const preclearBackendHistory =
+    ok &&
+    !wasRunning &&
+    (action === "toggleRun" || ((action === "connect" || action === "listen") && task.running));
+  if (preclearBackendHistory) {
+    appState.resetForNewRun(task.id);
+    clearDerivedEventDedupe(task.id);
+    await invokeCommand("clear_instance_history", { instanceId: task.id, keepTiming: false });
   }
 
   switch (action) {
@@ -1106,10 +1275,17 @@ async function perform(
       break;
     }
     case "setProtocol": {
-      // 这是报文解析协议切换，不是 TCP/UDP 传输模式切换。原型 IIFE 已写入
-      // task.protocol 并负责解析报文/重渲染；bridge 只做轻量校验，不调用
-      // appState.setMode，也不调用 syncTask 覆盖原型刚写入的值。
+      // 这是报文解析协议切换（转发配置里的「协议类型」），不是 TCP/UDP 传输模式切换。
+      // 校验通过后必须同步写入 store 的 tab.protocol：刷新应用后从 store 恢复协议时
+      // 才能拿到 UI 当前选中的扩展协议，解析面板也始终以该值为准（惰性解析时读取）。
+      // 不调用 syncTask，避免覆盖原型刚写入的 task.protocol。
       ok = typeof payload === "string" && PROTOCOL_VALUES.has(payload);
+      if (ok) {
+        appState.setTaskProtocol(
+          task.id,
+          payload as Parameters<typeof appState.setTaskProtocol>[1],
+        );
+      }
       break;
     }
     case "saveParams": {
@@ -1134,6 +1310,10 @@ async function perform(
     }
     case "clearData": {
       appState.clearData(task.id);
+      // 同步清后端持久化快照，刷新后不会恢复已清掉的显示数据。
+      void invokeCommand("clear_instance_history", { instanceId: task.id, keepTiming: true });
+      // 显示区系统事件被清空后，同名 status/error 不应被永久去重吞掉。
+      clearDerivedEventDedupe(task.id);
       syncTask(task);
       break;
     }
@@ -1210,6 +1390,34 @@ async function perform(
     }
   }
 
+  // 转发从「停止」重新开启时重置本轮统计：运行时间、收发报文、流量、图表与实时数据。
+  // toggleRun 从停止→启动的意图是明确的，命令成功即重置——不能等 task.running，
+  // 因为 TCP 连平台→开监听是异步 IPC，status 事件往往在 syncTask 之后才到达，
+  // 等它会导致重置漏触发、后端旧起点回填。
+  // connect/listen 是单端补齐操作，仍要求 task.running 成立才算完整启动。
+  const shouldResetRun =
+    ok &&
+    !wasRunning &&
+    (action === "toggleRun" || ((action === "connect" || action === "listen") && task.running));
+  if (shouldResetRun) {
+    // 旧事件已在 switch 前清空；这里只补本轮起点与图表清零。
+    // 后端 status 事件可能尚未到达（TCP 连平台→开监听异步），立即写新起点，
+    // 否则 syncTask 会回退到 task.startedAt 旧值，运行时间延续上一轮。
+    const newStart = Date.now();
+    appState.startedAtByTab[task.id] = newStart;
+    task.startedAt = newStart;
+    if (task.charts) {
+      // 填 0 而非空数组：renderCharts 用 slice(-1)[0].toFixed，空数组会得到 undefined。
+      // 跳过 mem：它是进程级内存指标，由 refreshMemoryChart 每秒独立采样，
+      // 清空会让本轮重启后 Relay 图表长时间显示空态（需 14 秒才重新填满）。
+      for (const key of Object.keys(task.charts)) {
+        if (key === "mem") continue;
+        task.charts[key] = Array(PROTOTYPE_CHART_POINTS).fill(0);
+      }
+    }
+    syncTask(task);
+  }
+
   if (ok) return { ok: true, message: successMessage };
   const latestError = appState.lastError;
   const hasFreshError = latestError != null && latestError.sequence > previousErrorSequence;
@@ -1283,6 +1491,21 @@ function dedupe(key: string, windowMs: number | null): boolean {
   return true;
 }
 
+/**
+ * 清除某实例的系统事件去重记录。转发重开时 store 的 systemEvents 被清空，
+ * 但 status/error 按 key 永久去重（windowMs=null）；若不去重记录，
+ * 新一轮的同名启动/停止消息会被 dedupe 吞掉，实时数据区看不到相关事件。
+ */
+function clearDerivedEventDedupe(tabId: string): void {
+  for (const key of lastEventAt.keys()) {
+    if (key.startsWith(`${tabId}|`)) lastEventAt.delete(key);
+  }
+  // 状态签名节流同理：重开后需要重新渲染一次。
+  for (const key of lastPrototypeStateSignature.keys()) {
+    if (key === tabId) lastPrototypeStateSignature.delete(key);
+  }
+}
+
 /** 每个 wired 实例最后一次触发重绘的状态签名，避免高频 STATUS 事件重复全量重绘。 */
 const lastPrototypeStateSignature = new Map<string, string>();
 
@@ -1321,11 +1544,44 @@ function syncPrototypeDataFromEvent(instanceId: string): void {
   let synced = false;
   for (const task of tasks) {
     if (!task || task.id !== instanceId || !isWired(task.id)) continue;
-    syncTask(task);
+    const data = appState.dataByTab[instanceId] ?? [];
+    const system = appState.systemEventsByTab[instanceId] ?? [];
+    const mark = dataSyncWatermark.get(task);
+    // 数据变短（清空/删除任务）、系统事件变化、或首次同步 → 走完整重建保证一致性。
+    // 系统事件频率极低，走全量不会影响持续报文场景。
+    if (!mark || data.length < mark.dataLen || system.length !== mark.systemLen) {
+      syncTask(task);
+      dataSyncWatermark.set(task, { dataLen: data.length, systemLen: system.length });
+      synced = true;
+      continue;
+    }
+    // 只映射新增的尾部数据，追加到 task.events；新报文时间戳总是最新，追加即可保持有序。
+    if (data.length > mark.dataLen) {
+      const added = data.slice(mark.dataLen);
+      for (const event of added) {
+        task.events.push({
+          t: event.timestampMs,
+          dir: event.direction,
+          hex: hexOf(event.payload),
+        });
+      }
+      mark.dataLen = data.length;
+    }
+    // 计数用 store 的独立累计值，O(1) 更新（不遍历事件列表）。
+    const counts = appState.messageCountsByTab[instanceId];
+    if (counts) {
+      task.msgRR = counts.rr;
+      task.msgLR = counts.lr;
+      task.msgBytes = counts.bytes;
+    }
     synced = true;
   }
   if (!synced) return;
-  window.__usoppRenderAll?.();
+  // 高频 DATA 事件只置数据区脏 + 更新状态栏；概览（收发报文/流量等）统一由 1s 时钟刷新，
+  // 不在每条报文上重建 DOM。图表同样由 1s 时钟统一重绘。
+  window.__usoppRenderData?.();
+  // 无轻量钩子时退回全量渲染（兼容旧原型镜像）。
+  if (typeof window.__usoppRenderData !== "function") window.__usoppRenderAll?.();
 }
 
 async function registerRelayEvents(): Promise<void> {
@@ -1343,7 +1599,12 @@ async function registerRelayEvents(): Promise<void> {
         const status = mapInstanceStatus(event.payload);
         appState.updateStatus(status);
         appState.applyStatusForMetrics(status.instanceId, status);
-        if (dedupe(`${status.instanceId}|status|${status.state}|${status.message}`, null)) {
+        // 终端连接/断开是反复发生的事件（每次接入/掉线都应出现在实时数据里），
+        // 不能和其它一次性状态一样永久去重——否则同名消息第二次起全被吞掉。
+        // 用 1s 时间窗：保留同一事件的去抖，同时允许下次连接/断开重新记录。
+        const statusKey = `${status.instanceId}|status|${status.state}|${status.message}`;
+        const repeatable = isRepeatableSystemStatus(status.message);
+        if (dedupe(statusKey, repeatable ? 1000 : null)) {
           appendDerivedEvent(status.instanceId, "status", status.message, status.state);
         }
         syncPrototypeFromEvent(status.instanceId);
@@ -1378,10 +1639,19 @@ const bridge: UsoppBridge = {
   createTask,
   syncTask,
   updateConfig,
+  setAutoScroll: (enabled: boolean): void => {
+    if (settings.autoScroll === enabled) return;
+    settings.autoScroll = enabled;
+    // 立即写 localStorage 快照：用户改完马上刷新也不会丢（不等 1s tick）。
+    persistPrototypeTasks();
+    void appState.savePersistedConfig();
+  },
   perform,
 };
 
 window.__usopp = bridge;
+// 内存采样由原型的 1s 时钟驱动（概览活动页可见时），避免占用 bridge 状态刷新 IPC 通道。
+window.__usoppSampleMemory = () => void refreshMemoryChart();
 if (isTauri) {
   void registerRelayEvents();
   void setupExitConfirmation();

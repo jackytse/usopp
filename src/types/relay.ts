@@ -2,6 +2,19 @@
 
 export type RelayMode = "TCP" | "UDP";
 
+/**
+ * 数据区报文解析协议。TCP 可选 808 / 1078 / TA200，UDP 可选 2929；
+ * 仅前端展示使用，不参与后端 IPC 参数（见 TabMeta.protocol 注释）。
+ */
+export type ParseProtocol =
+  | "none"
+  | "jt808_2011"
+  | "jt808_2013"
+  | "jt808_2019"
+  | "jt1078"
+  | "ta200"
+  | "bsj2929";
+
 export type ConnState = "IDLE" | "CONNECTING" | "CONNECTED" | "LISTENING" | "RUNNING" | "ERROR";
 
 /** RR = 平台 → 终端；LR = 终端 → 平台。 */
@@ -35,6 +48,11 @@ export interface TabMeta {
   tcpConfig: TcpConfig;
   udpConfig: UdpConfig;
   createdAt: number;
+  /**
+   * 报文解析协议。放在任务层而非 tcpConfig/udpConfig，避免进入 tcp_connect /
+   * udp_start 的 IPC cfg 参数（后端配置结构体不认识该字段）。缺省视为 none。
+   */
+  protocol?: ParseProtocol;
 }
 
 export interface RelayDataEvent {
@@ -53,6 +71,10 @@ export interface InstanceStatus {
   /** 后端独立上报的本地监听位；旧后端缺字段时由调用方按 state 回退。 */
   terminalListening?: boolean;
   message: string;
+  /** 后端运行计时：本轮起点（毫秒时间戳）。每次刷新由 status 带回，避免前端重置。 */
+  startedAtMs?: number | null;
+  /** 后端运行计时：已停止任务的累计时长（毫秒）。 */
+  accumulatedMs?: number;
 }
 
 export interface SendHistoryEntry {

@@ -47,15 +47,16 @@ describe("appState store", () => {
     expect(state.sendHistoryForActive).toBeDefined();
   });
 
-  it("keeps only the newest 5000 data events per tab", () => {
+  it("keeps all data events per tab with no cap", () => {
+    expect(MAX_DATA_PER_TAB).toBe(0);
     const state = useAppState();
     const tabId = state.addTab("TCP");
-    for (let index = 0; index < MAX_DATA_PER_TAB + 10; index += 1) {
+    for (let index = 0; index < 1010; index += 1) {
       state.appendData({ ...makeEvent(index), instanceId: tabId });
     }
-    expect(state.dataByTab[tabId]).toHaveLength(MAX_DATA_PER_TAB);
-    expect(state.dataByTab[tabId][0].timestampMs).toBe(1_700_000_000_000 + 10);
-    expect(state.dataRevision).toBe(MAX_DATA_PER_TAB + 10);
+    expect(state.dataByTab[tabId]).toHaveLength(1010);
+    expect(state.dataByTab[tabId][0].timestampMs).toBe(1_700_000_000_000);
+    expect(state.dataRevision).toBe(1010);
   });
 
   it("caps send history at 200 entries FIFO", () => {
@@ -151,6 +152,88 @@ describe("appState store", () => {
     expect(state.instances["tab-test"].state).toBe("ERROR");
     expect(state.instances["tab-test"].message).toBe("链路异常");
     expect(state.startedAtByTab["tab-test"]).toBeNull();
+  });
+
+  it("resetForNewRun clears per-run stats including system events, keeps drafts and send history", () => {
+    const state = useAppState();
+    const id = "reset-run-tab";
+    // 造一批本轮数据：报文、计数、系统事件、图表、计时。
+    state.appendData({
+      instanceId: id,
+      direction: "RR",
+      timestampMs: Date.now(),
+      payload: [1, 2, 3],
+      textPreview: "",
+    });
+    state.appendSystemEvent({
+      id: "",
+      instanceId: id,
+      timestampMs: Date.now(),
+      kind: "status",
+      label: "已开始监听，等待终端接入",
+      address: ":9000",
+      result: "监听",
+      tone: "ok",
+    });
+    state.startedAtByTab[id] = Date.now() - 60_000;
+    state.frozenUptimeByTab[id] = 60_000;
+    state.resetForNewRun(id);
+
+    expect(state.dataByTab[id]).toBeUndefined();
+    expect(state.messageCountsByTab[id]).toBeUndefined();
+    // 重启转发时旧事件全部清空；新的启动事件在清空后由后端 status 重新写入。
+    expect(state.systemEventsByTab[id]).toBeUndefined();
+    expect(state.chartSeriesByTab[id]).toBeUndefined();
+    expect(state.startedAtByTab[id]).toBeNull();
+    expect(state.frozenUptimeByTab[id]).toBe(0);
+  });
+
+  it("resetForNewRun 后旧 started_at_ms 不得覆盖本轮新起点", () => {
+    const state = useAppState();
+    const id = "barrier-tab";
+    const oldStart = 1_700_000_000_000;
+    state.resetForNewRun(id);
+    // 模拟 perform 在新一轮写入的新起点（= barrier 时刻）。
+    const newStart = Date.now();
+    state.startedAtByTab[id] = newStart;
+    // 后端仍带回上一轮旧起点（早于 barrier）时不得回退。
+    state.applyStatusForMetrics(id, {
+      instanceId: id,
+      state: "RUNNING",
+      platformConnected: true,
+      terminalConnected: true,
+      terminalListening: true,
+      message: "转发中",
+      startedAtMs: oldStart,
+      accumulatedMs: 0,
+    } as never);
+    expect(state.startedAtByTab[id]).toBe(newStart);
+  });
+
+  it("uses backend timing from status instead of resetting startedAt locally", () => {
+    const state = useAppState();
+    const backendStart = Date.now() - 125_000; // 模拟前端刷新前已运行 125 秒
+    const running = {
+      instanceId: "timing-tab",
+      state: "CONNECTED" as const,
+      platformConnected: true,
+      terminalConnected: true,
+      message: "转发中",
+      startedAtMs: backendStart,
+      accumulatedMs: 0,
+    };
+    state.applyStatusForMetrics("timing-tab", running);
+    expect(state.startedAtByTab["timing-tab"]).toBe(backendStart);
+
+    const stopped = {
+      ...running,
+      state: "IDLE" as const,
+      startedAtMs: null,
+      accumulatedMs: 125_000,
+    };
+    state.applyStatusForMetrics("timing-tab", stopped);
+    expect(state.startedAtByTab["timing-tab"]).toBeNull();
+    expect(state.frozenUptimeByTab["timing-tab"]).toBe(125_000);
   });
 });
 

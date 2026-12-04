@@ -30,6 +30,8 @@ fn status(instance_id: &str, state: ConnState, platform: bool, message: &str) ->
         terminal_connected: false,
         terminal_listening: false,
         message: message.to_string(),
+        started_at_ms: None,
+        accumulated_ms: 0,
     }
 }
 

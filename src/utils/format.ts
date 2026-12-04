@@ -96,3 +96,13 @@ export function formatThroughput(bytesPerSecond: number): string {
 export function formatSystemEventLine(event: SystemEvent): string {
   return `[系统事件::${formatTimestamp(event.timestampMs)}] ${event.label} · ${event.address} · ${event.result}`;
 }
+
+/**
+ * 状态消息是否属于「可反复发生」的连接事件（终端/平台接入、连接、断开、替换）。
+ * 这类消息每次发生都应进实时数据区，去重只能用短时间窗去抖，不能永久去重。
+ */
+export function isRepeatableSystemStatus(message: string): boolean {
+  // 「等待终端接入」是监听启动的一次性提示，不算反复连接事件。
+  if (/等待终端接入/.test(message)) return false;
+  return /(终端|平台).*(接入|连接|断开|替换)/.test(message);
+}

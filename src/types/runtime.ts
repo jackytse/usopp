@@ -22,6 +22,10 @@ export interface InstanceRuntimePayload {
   accumulated_ms: number;
   chart_buckets: RuntimeBucketPayload[];
   last_connection_sample_ms: number;
+  /** 全量累计计数；旧后端无此字段时由 data_events 兜底。 */
+  total_rr?: number;
+  total_lr?: number;
+  total_bytes?: number;
 }
 
 export interface RuntimeDataEventPayload {

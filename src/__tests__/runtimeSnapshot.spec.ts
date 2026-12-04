@@ -121,6 +121,18 @@ describe("applyRuntimeSnapshot", () => {
     H.invoke.mockResolvedValue({ code: 0, data: null, message: "" });
   });
 
+  it("用后端全量计数恢复基线，不受快照仅保留 10000 条事件影响", () => {
+    const state = useAppState();
+    state.hydrate(config());
+    state.applyRuntimeSnapshot(
+      payload({ total_rr: 15_000, total_lr: 12_000, total_bytes: 330_000 }),
+    );
+    const counts = state.messageCountsByTab["tab-1"];
+    expect(counts).toMatchObject({ rr: 15_000, lr: 12_000, bytes: 330_000 });
+    // 快照事件只有 2 条，但累计值必须取后端全量计数而非事件条数。
+    expect(state.dataByTab["tab-1"]).toHaveLength(2);
+  });
+
   it("按替换语义写入数据，按去重键合并系统事件，并显式映射 snake_case 桶", () => {
     const state = useAppState();
     state.hydrate(config());

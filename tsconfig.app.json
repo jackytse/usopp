@@ -18,17 +18,9 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"],
-      "#build/ui": ["./types/ui-shim.d.ts"]
+      "@/*": ["./src/*"]
     },
     "types": ["vite/client", "vitest/globals"]
   },
-  "include": [
-    "src/**/*.ts",
-    "src/**/*.d.ts",
-    "src/**/*.vue",
-    "types/**/*.d.ts",
-    "auto-imports.d.ts",
-    "components.d.ts"
-  ]
+  "include": ["src/**/*.ts", "src/**/*.d.ts", "types/**/*.d.ts"]
 }

@@ -325,6 +325,44 @@ describe("异步状态事件刷新原型 UI", () => {
     expect(seed.events).toHaveLength(0);
   });
 
+  it("大数据量下 DATA 事件只追加尾部，不重建全量事件列表", async () => {
+    const bridge = await loadBridge();
+    const id = bridge.appState.addTab("TCP");
+    bridge.markWired(id);
+    const task = stubTask(id);
+    (window as unknown as Record<string, unknown>).__usoppTasks = [task];
+    (window as unknown as Record<string, unknown>).__usoppRenderData = vi.fn();
+
+    // 先灌入 1000 条（用事件分批写入，建立水位）
+    const dataEvent = (index: number) => ({
+      instance_id: id,
+      direction: index % 2 === 0 ? "RR" : "LR",
+      timestamp_ms: 1_700_000_000_000 + index,
+      payload: [index & 0xff],
+      text_preview: "",
+    });
+    const batch: ReturnType<typeof dataEvent>[] = [];
+    for (let i = 0; i < 1000; i += 1) batch.push(dataEvent(i));
+    fire("relay://data", batch);
+    expect(task.events).toHaveLength(1000);
+
+    // 记录已有事件的对象引用，后续增量追加不应替换它们。
+    const oldRefs = task.events.slice();
+    const oldFirst = oldRefs[0];
+
+    // 新到一批 10 条
+    const more: ReturnType<typeof dataEvent>[] = [];
+    for (let i = 1000; i < 1010; i += 1) more.push(dataEvent(i));
+    fire("relay://data", more);
+
+    expect(task.events).toHaveLength(1010);
+    // 原有事件对象引用保持不变 → 证明是尾部 append 而非全量 map+sort 重建。
+    expect(task.events[0]).toBe(oldFirst);
+    for (let i = 0; i < 1000; i += 1) expect(task.events[i]).toBe(oldRefs[i]);
+    // 新增部分在尾部且内容正确
+    expect((task.events[1005] as { hex?: string }).hex).toBeDefined();
+  });
+
   it("ERROR 使状态回退并触发重绘", async () => {
     const bridge = await loadBridge();
     const id = bridge.appState.addTab("TCP");

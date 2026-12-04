@@ -10,7 +10,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
-use super::{lock_mutex, resolve_socket_addr, RelayContext};
+use super::{lock_mutex, resolve_socket_addr, FrameSplitter, RelayContext};
 use crate::error::RelayError;
 use crate::models::config::TcpConfig;
 use crate::models::events::{ConnState, Direction, RelayDataEvent};
@@ -18,6 +18,10 @@ use crate::models::events::{ConnState, Direction, RelayDataEvent};
 pub type TcpWriterHandle = Arc<tokio::sync::Mutex<Option<OwnedWriteHalf>>>;
 
 /// 统一更新状态并通过同一个 InstanceStatus 推送 relay://status。
+/// 新终端抢占旧连接时的系统事件文案。含「终端」让地址列指向本地监听端口，
+/// 含「连接」让结果列显示「连接」、语调为 ok（这是正常替换，不是故障）。
+pub const TERMINAL_REPLACED_MESSAGE: &str = "终端连接已由新接入替换";
+
 pub(crate) fn update_status(
     ctx: &RelayContext,
     state: ConnState,
@@ -145,9 +149,18 @@ impl TcpRelay {
         let terminal_tx = self.terminal_tx.clone();
         let task = tokio::spawn(async move {
             let mut buffer = vec![0u8; 65_536];
+            // TCP 字节流按 808 帧边界拆帧：转发仍发原始读取块，显示事件按完整帧逐条上报。
+            let mut splitter = FrameSplitter::new();
             loop {
                 match reader.read(&mut buffer).await {
                     Ok(0) => {
+                        if let Some(pending) = splitter.flush() {
+                            reader_ctx.sink.emit_data(RelayDataEvent::new(
+                                reader_ctx.instance_id.clone(),
+                                Direction::RR,
+                                &pending,
+                            ));
+                        }
                         update_status(
                             &reader_ctx,
                             ConnState::Error,
@@ -160,11 +173,13 @@ impl TcpRelay {
                     }
                     Ok(size) => {
                         let bytes = buffer[..size].to_vec();
-                        reader_ctx.sink.emit_data(RelayDataEvent::new(
-                            reader_ctx.instance_id.clone(),
-                            Direction::RR,
-                            &bytes,
-                        ));
+                        for frame in splitter.push(&bytes) {
+                            reader_ctx.sink.emit_data(RelayDataEvent::new(
+                                reader_ctx.instance_id.clone(),
+                                Direction::RR,
+                                &frame,
+                            ));
+                        }
                         if reader_ctx.forward_flag.load(Ordering::Relaxed) {
                             let _ = terminal_tx.send(bytes);
                         }
@@ -229,6 +244,20 @@ impl TcpRelay {
                 match listener.accept().await {
                     Ok((stream, _peer)) => {
                         if let Some(old) = lock_mutex(&terminal_reader).take() {
+                            // 抢占替换旧终端：先上报系统事件，让前端看到旧连接被顶掉的原因，
+                            // 否则旧任务被直接 abort、无任何提示，用户会误以为连接无故断开。
+                            update_status(
+                                &accept_ctx,
+                                if platform_active.load(Ordering::Relaxed) {
+                                    ConnState::Running
+                                } else {
+                                    ConnState::Listening
+                                },
+                                None,
+                                Some(true),
+                                None,
+                                TERMINAL_REPLACED_MESSAGE,
+                            );
                             old.abort();
                         }
                         let (mut reader, writer) = stream.into_split();
@@ -251,9 +280,18 @@ impl TcpRelay {
                         let platform_tx = platform_tx.clone();
                         let reader_task = tokio::spawn(async move {
                             let mut buffer = vec![0u8; 65_536];
+                            // 终端方向同样按 808 帧边界拆帧，转发仍发原始读取块。
+                            let mut splitter = FrameSplitter::new();
                             loop {
                                 match reader.read(&mut buffer).await {
                                     Ok(0) => {
+                                        if let Some(pending) = splitter.flush() {
+                                            reader_ctx.sink.emit_data(RelayDataEvent::new(
+                                                reader_ctx.instance_id.clone(),
+                                                Direction::LR,
+                                                &pending,
+                                            ));
+                                        }
                                         update_status(
                                             &reader_ctx,
                                             ConnState::Listening,
@@ -266,11 +304,13 @@ impl TcpRelay {
                                     }
                                     Ok(size) => {
                                         let bytes = buffer[..size].to_vec();
-                                        reader_ctx.sink.emit_data(RelayDataEvent::new(
-                                            reader_ctx.instance_id.clone(),
-                                            Direction::LR,
-                                            &bytes,
-                                        ));
+                                        for frame in splitter.push(&bytes) {
+                                            reader_ctx.sink.emit_data(RelayDataEvent::new(
+                                                reader_ctx.instance_id.clone(),
+                                                Direction::LR,
+                                                &frame,
+                                            ));
+                                        }
                                         if reader_ctx.forward_flag.load(Ordering::Relaxed) {
                                             let _ = platform_tx.send(bytes);
                                         }

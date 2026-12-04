@@ -4,6 +4,7 @@ import { defineStore } from "pinia";
 import type {
   GlobalSettings,
   InstanceStatus,
+  ParseProtocol,
   PersistedConfig,
   RelayDataEvent,
   RelayMode,
@@ -27,13 +28,14 @@ import type {
 import { createChartSeries, createSendDrafts } from "@/types/views";
 import type { RuntimeSnapshotPayload, RuntimeSystemEventPayload } from "@/types/runtime";
 import { hexToBytes } from "@/utils/format";
-import { pruneBuckets, upsertBucket, upsertConnectionBucket } from "@/utils/chart";
+import { bucketStartOf, pruneBuckets, upsertBucket, upsertConnectionBucket } from "@/utils/chart";
 import { createDemoFixture } from "@/utils/demoData";
 import { invokeCommand } from "@/utils/ipc";
 import { newTabId } from "@/utils/id";
 import { useSettingsStore } from "./settings";
 
-export const MAX_DATA_PER_TAB = 5000;
+/** 数据/系统事件条数上限；0 = 无上限，历史全部保留（快照文件 128MiB 为磁盘兜底）。 */
+export const MAX_DATA_PER_TAB = 0;
 export const MAX_SEND_HISTORY = 200;
 
 /** Rust 侧 export_log 返回该 code 表示用户在系统保存对话框点了「取消」。 */
@@ -98,6 +100,7 @@ function cloneTab(tab: TabMeta): TabMeta {
     tcpConfig: { ...tab.tcpConfig },
     udpConfig: { ...tab.udpConfig },
     createdAt: tab.createdAt,
+    protocol: tab.protocol,
   };
 }
 
@@ -130,12 +133,20 @@ interface DemoNotice {
   sequence: number;
 }
 
+/** 概览「收发报文」独立累计计数，与事件列表长度解耦。 */
+export interface MessageCounts {
+  rr: number;
+  lr: number;
+  bytes: number;
+}
+
 /** 进入演示模式前的完整真实状态；只在模块内存中保存一份。 */
 interface RealStateSnapshot {
   tabs: TabMeta[];
   activeTabId: string;
   instances: Record<string, InstanceStatus>;
   dataByTab: Record<string, RelayDataEvent[]>;
+  messageCountsByTab: Record<string, MessageCounts>;
   sendHistory: SendHistoryEntry[];
   limitExceeded: Record<string, number>;
   systemEventsByTab: Record<string, SystemEvent[]>;
@@ -155,6 +166,8 @@ export const useAppState = defineStore("appState", () => {
   const activeTabId = ref("");
   const instances = reactive<Record<string, InstanceStatus>>({});
   const dataByTab = reactive<Record<string, RelayDataEvent[]>>({});
+  /** 累计计数与展示缓冲解耦：环形裁剪只动 dataByTab，不动这里。 */
+  const messageCountsByTab = reactive<Record<string, MessageCounts>>({});
   const sendHistory = ref<SendHistoryEntry[]>([]);
   const lastError = ref<AppError | null>(null);
   const limitExceeded = reactive<Record<string, number>>({});
@@ -191,10 +204,42 @@ export const useAppState = defineStore("appState", () => {
   const chartSeriesByTab = reactive<Record<string, ChartSeries>>({});
   const startedAtByTab = reactive<Record<string, number | null>>({});
   const frozenUptimeByTab = reactive<Record<string, number>>({});
+  /**
+   * 本轮运行起点的下界：转发重新开启后，后端 status/快照可能仍带回上一轮的旧
+   * started_at_ms（记录器未重置或从旧快照恢复），不得让它覆盖新起点。
+   * 非响应式：只在计时写入时比较，不参与渲染。
+   */
+  const runStartBarrierByTab: Record<string, number> = {};
   const sendDraftsByTab = reactive<Record<string, SendDrafts>>({});
 
   const EMPTY_SERIES = createChartSeries();
   const EMPTY_DRAFTS = createSendDrafts();
+
+  function ensureMessageCounts(tabId: string): MessageCounts {
+    if (!messageCountsByTab[tabId]) {
+      messageCountsByTab[tabId] = { rr: 0, lr: 0, bytes: 0 };
+    }
+    return messageCountsByTab[tabId];
+  }
+
+  /**
+   * 刷新恢复时用后端快照补累计基线：逐字段取较大值，既不重复累加，
+   * 也不会因为快照条数少于内存累计值而让统计卡数字倒退。
+   */
+  function setMessageCountsFromEvents(tabId: string, events: RelayDataEvent[]): void {
+    const counts = ensureMessageCounts(tabId);
+    let rr = 0;
+    let lr = 0;
+    let bytes = 0;
+    for (const event of events) {
+      if (event.direction === "RR") rr += 1;
+      else lr += 1;
+      bytes += event.payload.length;
+    }
+    counts.rr = Math.max(counts.rr, rr);
+    counts.lr = Math.max(counts.lr, lr);
+    counts.bytes = Math.max(counts.bytes, bytes);
+  }
 
   function ensureSeries(tabId: string): ChartSeries {
     if (!tabId) return EMPTY_SERIES;
@@ -214,6 +259,11 @@ export const useAppState = defineStore("appState", () => {
   const activeInstanceId = computed<string>(() => activeTabId.value);
   const activeStatus = computed<InstanceStatus | null>(() => instances[activeTabId.value] ?? null);
   const activeData = computed<RelayDataEvent[]>(() => dataByTab[activeTabId.value] ?? []);
+  /** 概览统计卡专用：独立累计计数，始终随事件递增。 */
+  const activeMessageCounts = computed<MessageCounts>(
+    () => messageCountsByTab[activeTabId.value] ?? { rr: 0, lr: 0, bytes: 0 },
+  );
+  const activeTotalBytes = computed<number>(() => activeMessageCounts.value.bytes);
   const sendAreaVisible = computed<boolean>({
     get: () => settings.sendAreaVisible,
     set: (value) => {
@@ -289,12 +339,14 @@ export const useAppState = defineStore("appState", () => {
   function clearAllTaskState(): void {
     for (const key of Object.keys(instances)) delete instances[key];
     for (const key of Object.keys(dataByTab)) delete dataByTab[key];
+    for (const key of Object.keys(messageCountsByTab)) delete messageCountsByTab[key];
     sendHistory.value = [];
     for (const key of Object.keys(limitExceeded)) delete limitExceeded[key];
     for (const key of Object.keys(systemEventsByTab)) delete systemEventsByTab[key];
     for (const key of Object.keys(chartSeriesByTab)) delete chartSeriesByTab[key];
     for (const key of Object.keys(startedAtByTab)) delete startedAtByTab[key];
     for (const key of Object.keys(frozenUptimeByTab)) delete frozenUptimeByTab[key];
+    for (const key of Object.keys(runStartBarrierByTab)) delete runStartBarrierByTab[key];
     for (const key of Object.keys(sendDraftsByTab)) delete sendDraftsByTab[key];
     lastError.value = null;
     errorSequence = 0;
@@ -308,6 +360,7 @@ export const useAppState = defineStore("appState", () => {
       activeTabId: activeTabId.value,
       instances: clonePlain(instances),
       dataByTab: clonePlain(dataByTab),
+      messageCountsByTab: clonePlain(messageCountsByTab),
       sendHistory: sendHistory.value.map((entry) => ({ ...entry })),
       limitExceeded: clonePlain(limitExceeded),
       systemEventsByTab: clonePlain(systemEventsByTab),
@@ -332,6 +385,7 @@ export const useAppState = defineStore("appState", () => {
     activeTabId.value = state.activeTabId;
     replaceRecord(instances, state.instances);
     replaceRecord(dataByTab, state.dataByTab);
+    replaceRecord(messageCountsByTab, state.messageCountsByTab);
     sendHistory.value = state.sendHistory.map((entry) => ({ ...entry }));
     replaceRecord(limitExceeded, state.limitExceeded);
     replaceRecord(systemEventsByTab, state.systemEventsByTab);
@@ -350,6 +404,10 @@ export const useAppState = defineStore("appState", () => {
     activeTabId.value = fixture.activeTabId;
     replaceRecord(instances, fixture.instances);
     replaceRecord(dataByTab, fixture.dataByTab);
+    for (const key of Object.keys(messageCountsByTab)) delete messageCountsByTab[key];
+    for (const [tabId, events] of Object.entries(fixture.dataByTab)) {
+      setMessageCountsFromEvents(tabId, events);
+    }
     sendHistory.value = fixture.sendHistory.map((entry) => ({ ...entry }));
     replaceRecord(limitExceeded, {});
     replaceRecord(systemEventsByTab, fixture.systemEventsByTab);
@@ -424,6 +482,7 @@ export const useAppState = defineStore("appState", () => {
     };
     tabs.value.push(tab);
     dataByTab[tabId] = [];
+    ensureMessageCounts(tabId);
     activeTabId.value = tabId;
     if (demoMode.value) {
       instances[tabId] = {
@@ -445,6 +504,7 @@ export const useAppState = defineStore("appState", () => {
     if (index < 0) return;
     tabs.value.splice(index, 1);
     delete dataByTab[tabId];
+    delete messageCountsByTab[tabId];
     delete instances[tabId];
     delete limitExceeded[tabId];
     delete systemEventsByTab[tabId];
@@ -483,6 +543,7 @@ export const useAppState = defineStore("appState", () => {
     // 停止态切协议必须重建实例（同 tabId、新 mode），禁止只改前端字段。
     tab.mode = mode;
     dataByTab[tabId] = [];
+    delete messageCountsByTab[tabId];
     delete systemEventsByTab[tabId];
     delete chartSeriesByTab[tabId];
     delete startedAtByTab[tabId];
@@ -501,12 +562,22 @@ export const useAppState = defineStore("appState", () => {
     if (tab) Object.assign(tab.udpConfig, patch);
   }
 
+  /**
+   * 设置任务的报文解析协议。只改前端展示语义：不写入 tcp/udp 配置结构体，
+   * 也不触发 IPC，后端与持久化配置格式保持不变。
+   */
+  function setTaskProtocol(tabId: string, protocol: ParseProtocol): void {
+    const tab = tabs.value.find((item) => item.tabId === tabId);
+    if (tab) tab.protocol = protocol;
+  }
+
   function appendData(event: RelayDataEvent): void {
+    const counts = ensureMessageCounts(event.instanceId);
+    if (event.direction === "RR") counts.rr += 1;
+    else counts.lr += 1;
+    counts.bytes += event.payload.length;
     const list = dataByTab[event.instanceId] ?? (dataByTab[event.instanceId] = []);
     list.push(event);
-    if (list.length > MAX_DATA_PER_TAB) {
-      list.splice(0, list.length - MAX_DATA_PER_TAB);
-    }
     dataRevision.value += 1;
     // 新增副作用：1 秒桶 O(1) 聚合，不改变 dataRevision 的既有递增语义。
     upsertBucket(
@@ -533,6 +604,24 @@ export const useAppState = defineStore("appState", () => {
     // 显示区、系统事件与图表同源清空；连接、运行起点、草稿、历史不受影响。
     if (systemEventsByTab[tabId]) systemEventsByTab[tabId] = [];
     delete chartSeriesByTab[tabId];
+    dataRevision.value += 1;
+  }
+
+  /**
+   * 转发从「停止」重新开启时重置本轮统计：报文、系统事件、计数、流量、图表桶与运行起点
+   * 全部归零，从新一轮重新开始记录。必须在启动命令之前调用——这样新一轮启动/停止的
+   * status 事件在干净状态上写入，不会被误清。连接状态、草稿与发送历史不受影响。
+   */
+  function resetForNewRun(tabId: string): void {
+    if (!tabId) return;
+    delete dataByTab[tabId];
+    delete messageCountsByTab[tabId];
+    delete systemEventsByTab[tabId];
+    delete chartSeriesByTab[tabId];
+    delete limitExceeded[tabId];
+    startedAtByTab[tabId] = null;
+    frozenUptimeByTab[tabId] = 0;
+    runStartBarrierByTab[tabId] = Date.now();
     dataRevision.value += 1;
   }
 
@@ -582,24 +671,33 @@ export const useAppState = defineStore("appState", () => {
       ...event,
       id: event.id || `${event.instanceId}-${systemEventSequence}`,
     });
-    if (list.length > MAX_DATA_PER_TAB) {
-      list.splice(0, list.length - MAX_DATA_PER_TAB);
-    }
     dataRevision.value += 1;
   }
 
   /** 首次进入活动态记运行起点；停止/异常冻结时长，均只存在内存。 */
   function applyStatusForMetrics(tabId: string, status: InstanceStatus): void {
     if (!tabId) return;
+    // 后端计时为准：每次 status 都带回 started_at_ms / accumulated_ms，
+    // 前端刷新后据此还原，避免用 Date.now() 重置导致运行时间归零。
+    const backendStarted = status.startedAtMs;
+    const backendAccumulated = Math.max(0, status.accumulatedMs ?? 0);
     if (ACTIVE_STATES.has(status.state)) {
-      if (startedAtByTab[tabId] == null) startedAtByTab[tabId] = Date.now();
+      const barrier = runStartBarrierByTab[tabId] ?? 0;
+      if (backendStarted != null && Number.isFinite(backendStarted) && backendStarted >= barrier) {
+        startedAtByTab[tabId] = backendStarted;
+      } else if (startedAtByTab[tabId] == null) {
+        // 后端无计时字段、或带回的是上一轮旧起点（早于 barrier）：用本轮新起点兜底。
+        startedAtByTab[tabId] = barrier > 0 ? barrier : Date.now();
+      }
       frozenUptimeByTab[tabId] = 0;
     } else if (status.state === "IDLE" || status.state === "ERROR") {
       const startedAt = startedAtByTab[tabId];
-      if (startedAt != null) {
+      if (backendAccumulated > 0) {
+        frozenUptimeByTab[tabId] = backendAccumulated;
+      } else if (startedAt != null) {
         frozenUptimeByTab[tabId] = Math.max(0, Date.now() - startedAt);
-        startedAtByTab[tabId] = null;
       }
+      startedAtByTab[tabId] = null;
     }
     sampleConnections();
   }
@@ -636,6 +734,19 @@ export const useAppState = defineStore("appState", () => {
           textPreview: "",
         }));
       dataByTab[tabId] = dataEvents;
+      // 刷新恢复：优先用后端的全量累计计数（与事件列表长度解耦），
+      // 旧后端无该字段时才退回按保留事件重建，避免总数卡在 10000。
+      const totalRr = finiteNumber(runtime.total_rr);
+      const totalLr = finiteNumber(runtime.total_lr);
+      const totalBytes = finiteNumber(runtime.total_bytes);
+      if (totalRr > 0 || totalLr > 0 || totalBytes > 0) {
+        const counts = ensureMessageCounts(tabId);
+        counts.rr = Math.max(counts.rr, totalRr);
+        counts.lr = Math.max(counts.lr, totalLr);
+        counts.bytes = Math.max(counts.bytes, totalBytes);
+      } else {
+        setMessageCountsFromEvents(tabId, dataEvents);
+      }
 
       const systemEvents: SystemEvent[] = [];
       const seenKeys = new Set<string>();
@@ -654,9 +765,6 @@ export const useAppState = defineStore("appState", () => {
         systemEvents.push(event);
       }
       systemEvents.sort((left, right) => left.timestampMs - right.timestampMs);
-      if (systemEvents.length > MAX_DATA_PER_TAB) {
-        systemEvents.splice(0, systemEvents.length - MAX_DATA_PER_TAB);
-      }
       systemEventsByTab[tabId] = systemEvents;
 
       const series = createChartSeries();
@@ -696,8 +804,13 @@ export const useAppState = defineStore("appState", () => {
             ? runtime.started_at_ms
             : null;
         const accumulated = Math.max(0, finiteNumber(runtime.accumulated_ms));
-        if (ACTIVE_STATES.has(status.state) && startedAt != null) {
+        const barrier = runStartBarrierByTab[tabId] ?? 0;
+        if (ACTIVE_STATES.has(status.state) && startedAt != null && startedAt >= barrier) {
           startedAtByTab[tabId] = startedAt;
+          frozenUptimeByTab[tabId] = 0;
+        } else if (ACTIVE_STATES.has(status.state) && barrier > 0) {
+          // 快照带上一轮旧起点：保持本轮 barrier，不让运行时间倒退。
+          startedAtByTab[tabId] = barrier;
           frozenUptimeByTab[tabId] = 0;
         } else if (ACTIVE_STATES.has(status.state) && accumulated > 0) {
           // 活跃但只保存了累计时长：合成起点，避免随后 applyStatusForMetrics 把它清零。
@@ -738,16 +851,65 @@ export const useAppState = defineStore("appState", () => {
     }
   }
 
-  /** 对已有连接态每秒采样一次，避免 status 高频事件刷点。 */
+  /**
+   * 对已有连接态按整秒桶采样一次：同一桶内的高频 status 事件只采一次，
+   * 跨入新桶的第一时刻立即采样。
+   *
+   * 旧实现用「距上次采样 ≥1000ms」节流，而唯一 1s 时钟存在毫秒抖动，某些 tick
+   * 会落在 1000ms 之内被跳过；若恰好跨入新秒桶，该桶只剩 pruneBuckets 补的 0 值，
+   * 活动连接数便在真实值与 0 之间波动。改为按桶边界判定后，采样与桶推进严格对齐。
+   */
   function sampleConnections(): void {
     if (demoMode.value) return;
     const now = Date.now();
+    const currentBucket = bucketStartOf(now);
     for (const [tabId, status] of Object.entries(instances)) {
       const series = ensureSeries(tabId);
-      if (now - series.lastConnectionSampleMs < 1000) continue;
+      if (
+        series.lastConnectionSampleMs > 0 &&
+        bucketStartOf(series.lastConnectionSampleMs) >= currentBucket
+      ) {
+        continue;
+      }
       series.lastConnectionSampleMs = now;
       const connections = (status.platformConnected ? 1 : 0) + (status.terminalConnected ? 1 : 0);
       upsertConnectionBucket(series, now, connections);
+    }
+  }
+
+  /** 内存曲线点数：沿用原型 14 点滑窗，只写内存派生字段，不进 snapshot()。 */
+  const MAX_MEMORY_SAMPLES = 14;
+  /** 内存采样在途标记：唯一 1s 时钟在 IPC 慢时不叠加请求。 */
+  let memorySampleInFlight = false;
+
+  /**
+   * 每秒采样进程内存（MB）：真实模式调用后端命令 get_memory_usage（入参固定为空），
+   * 结果写入当前任务的 chartSeries.memorySamples；demo 模式零调用。
+   * 命令失败 / 非有限值静默降级，保持空态，绝不编造数据。
+   */
+  async function sampleMemory(): Promise<void> {
+    const tabId = activeTabId.value;
+    if (demoMode.value || !tabId || memorySampleInFlight) return;
+    memorySampleInFlight = true;
+    try {
+      const response = await invokeCommand<number>("get_memory_usage", {});
+      if (response.code !== 0) return;
+      const value = response.data;
+      if (typeof value !== "number" || !Number.isFinite(value)) return;
+      // await 期间用户可能切入演示模式：此时丢弃采样，避免污染演示曲线。
+      if (demoMode.value) return;
+      const series = ensureSeries(tabId);
+      const samples = series.memorySamples ?? [];
+      samples.push(Math.max(0, value));
+      if (samples.length > MAX_MEMORY_SAMPLES) {
+        samples.splice(0, samples.length - MAX_MEMORY_SAMPLES);
+      }
+      series.memorySamples = samples;
+    } catch (error) {
+      // invokeCommand 内部已吞掉 IPC 异常；这里只兜底意外错误，不打扰用户。
+      console.warn("[usopp] 内存采样失败（已静默降级）:", error);
+    } finally {
+      memorySampleInFlight = false;
     }
   }
 
@@ -832,6 +994,7 @@ export const useAppState = defineStore("appState", () => {
     nowTick.value = Date.now();
     for (const tab of tabs.value) {
       dataByTab[tab.tabId] = [];
+      ensureMessageCounts(tab.tabId);
     }
   }
 
@@ -1145,6 +1308,7 @@ export const useAppState = defineStore("appState", () => {
     activeTabId,
     instances,
     dataByTab,
+    messageCountsByTab,
     sendHistory,
     lastError,
     limitExceeded,
@@ -1153,6 +1317,8 @@ export const useAppState = defineStore("appState", () => {
     activeInstanceId,
     activeStatus,
     activeData,
+    activeMessageCounts,
+    activeTotalBytes,
     sendAreaVisible,
     sendHistoryForActive,
     // 会话级（内存）
@@ -1192,9 +1358,11 @@ export const useAppState = defineStore("appState", () => {
     setMode,
     updateTcpConfig,
     updateUdpConfig,
+    setTaskProtocol,
     appendData,
     appendSendHistory,
     clearData,
+    resetForNewRun,
     updateStatus,
     markLimitExceeded,
     refreshInstanceStatuses,
@@ -1211,6 +1379,7 @@ export const useAppState = defineStore("appState", () => {
     applyStatusForMetrics,
     applyRuntimeSnapshot,
     sampleConnections,
+    sampleMemory,
     tickCharts,
     updateDraft,
     setScratch,
