@@ -1,6 +1,6 @@
 {
   "name": "usopp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "TCP/UDP 数据中转工具 - Tauri v2 + Vue 3 + Vite+ + Nuxt UI",
   "type": "module",
