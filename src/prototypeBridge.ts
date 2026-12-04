@@ -544,6 +544,8 @@ declare global {
     __usoppSampleMemory?: () => void;
     /** 启动时把持久化的自动滚动偏好同步到原型 checkbox / appSettings。 */
     __usoppApplyAutoScroll?: (enabled: boolean) => void;
+    /** 由 Vite 在 HTML 转换阶段注入，与 package.json 的 version 保持一致。 */
+    USOPP_VERSION?: string;
   }
 }
 
@@ -1168,7 +1170,8 @@ function createTask(mode: RelayMode, task: PrototypeTaskLike): string {
 }
 
 async function checkUpdate(): Promise<string> {
-  if (!isTauri) return "已是最新版本 v0.1.0";
+  const appVersion = window.USOPP_VERSION ?? "0.0.0";
+  if (!isTauri) return `已是最新版本 v${appVersion}`;
   const channel = localStorage.getItem(UPDATE_CHANNEL_KEY) === "beta" ? "beta" : "stable";
   const response = await invokeCommand<UpdateInfo>("updater_check", { channel });
   if (response.code !== 0) return `检测更新失败：${response.message}`;

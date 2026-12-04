@@ -11,14 +11,16 @@
 //! 检测结果（Update 对象）留在 PendingUpdate 全局状态里，前端只拿到只读摘要；
 //! 下载分块进度经 updater://progress 事件推回前端状态机。
 //!
-//! 注意：tauri.conf.json 里的 pubkey 是占位公钥，发布前必须替换为 usopp
-//! 自己生成的 minisign 公钥，否则签名校验必然失败（见 ci 脚本注释）。
+//! 注意：tauri.conf.json 里的 pubkey 必须与发版用的 minisign 私钥配对，
+//! 否则签名校验必然失败（见 ci 脚本注释）。
 
 use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
+
+use crate::error::ApiResponse;
 
 /// 待安装的更新：updater_check 命中时写入，updater_download_and_install 消费。
 /// Update 内部记录了目标版本、下载地址与签名，检测/下载必须复用同一个实例
@@ -52,14 +54,28 @@ fn channel_endpoint(channel: &str) -> Result<url::Url, String> {
 /// 检测更新：按通道请求清单并与当前版本比对（插件内部按 semver 比较）。
 /// 命中写入 pending 并返回版本摘要；未命中（已是最新/清单回滚/切换通道）
 /// 清空 pending，避免跨命令共享状态里留着过期通道的 Update。
+///
+/// Tauri v2 约束：async command 带 State<'_> 引用参数时返回类型必须是 Result，
+/// 因此这里用 Result<ApiResponse<_>, String> 同时满足框架约束和前端统一响应契约；
+/// 业务错误全部装进 Ok(ApiResponse)，不会走 IPC rejection。
 #[tauri::command]
 pub async fn updater_check(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
     channel: Option<String>,
+) -> Result<ApiResponse<Option<UpdateInfo>>, String> {
+    Ok(ApiResponse::from_string_result(
+        check_update(&app, &*pending, channel.as_deref().unwrap_or("stable")).await,
+    ))
+}
+
+/// 实际检测逻辑：独立成普通 async 函数，避开 command 宏对返回类型的限制。
+async fn check_update(
+    app: &AppHandle,
+    pending: &PendingUpdate,
+    channel: &str,
 ) -> Result<Option<UpdateInfo>, String> {
-    let channel = channel.unwrap_or_else(|| "stable".into());
-    let url = channel_endpoint(&channel)?;
+    let url = channel_endpoint(channel)?;
 
     // endpoints() 覆盖 tauri.conf.json 的默认端点；公钥仍从配置读取。
     // build() 把配置固化为 Updater 实例（会先解析并校验公钥）。
@@ -73,7 +89,7 @@ pub async fn updater_check(
         .await
         .map_err(|e| e.to_string())?;
 
-    match update {
+    let info = match update {
         Some(u) => {
             let info = UpdateInfo {
                 version: u.version.clone(),
@@ -82,13 +98,14 @@ pub async fn updater_check(
             };
             // 同一时间只保留一个待安装更新：重复检测直接覆盖旧实例。
             *pending.0.lock().unwrap() = Some(u);
-            Ok(Some(info))
+            Some(info)
         }
         None => {
             *pending.0.lock().unwrap() = None;
-            Ok(None)
+            None
         }
-    }
+    };
+    Ok(info)
 }
 
 /// 下载并安装待更新包：Windows NSIS 静默安装、macOS 替换 .app、Linux AppImage 原地替换。
@@ -98,7 +115,13 @@ pub async fn updater_check(
 pub async fn updater_download_and_install(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
-) -> Result<(), String> {
+) -> Result<ApiResponse<()>, String> {
+    Ok(ApiResponse::from_string_result(
+        install_update(&app, &*pending).await,
+    ))
+}
+
+async fn install_update(app: &AppHandle, pending: &PendingUpdate) -> Result<(), String> {
     let update = pending
         .0
         .lock()

@@ -563,7 +563,7 @@
     <span class="app-sub">TCP/UDP 数据中转工具</span>
     <span class="spacer"></span>
     <button class="chip sim-toggle" id="simToggle" aria-pressed="false" title="开启后显示模拟报文与图表数据"><span class="switch-track"><i></i></span>模拟数据</button>
-    <span class="chip">v0.1.0</span>
+    <span class="chip">v__USOPP_VERSION__</span>
     <button class="chip accent" id="quickUpdateBtn" title="检测是否有新版本"><svg class="icon sm"><use href="#i-download"/></svg><span id="quickCheckLabel">检测更新</span></button>
   </header>
   <div class="update-popover" id="updatePopover">
@@ -843,7 +843,7 @@
     <div class="modal-head">
       <svg class="icon"><use href="#i-help"/></svg>
       <h2>Usopp 使用说明</h2>
-      <span class="chip">v0.1.0 · TCP/UDP 数据中转工具</span>
+      <span class="chip">v__USOPP_VERSION__ · TCP/UDP 数据中转工具</span>
       <span class="grow"></span>
       <button class="icon-btn" id="closeHelp" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
     </div>
@@ -1062,7 +1062,7 @@
           <div class="settings-group-label">版本</div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">当前版本</div><div class="setting-desc">Usopp v0.1.0 · 已是最新版本</div></div>
+              <div class="setting-info"><div class="setting-title">当前版本</div><div class="setting-desc">Usopp v__USOPP_VERSION__ · 已是最新版本</div></div>
               <button class="btn sm" data-check-update><svg class="icon sm"><use href="#i-refresh"/></svg>检查更新</button>
             </div>
             <div class="setting-row">
@@ -1103,13 +1103,13 @@
           <div class="about-card">
             <div class="about-logo">U</div>
             <div>
-              <h4>Usopp <span class="badge gray" style="margin-left:6px">v0.1.0</span></h4>
+              <h4>Usopp <span class="badge gray" style="margin-left:6px">v__USOPP_VERSION__</span></h4>
               <p>TCP/UDP 数据中转工具 · 平台与终端之间的双向透明转发<br>基于 Tauri v2 + Vue 3 + Vite+，单实例单窗口</p>
             </div>
           </div>
           <div class="settings-card" style="margin-top:16px">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">检查更新</div><div class="setting-desc">当前已是最新版本 v0.1.0</div></div>
+              <div class="setting-info"><div class="setting-title">检查更新</div><div class="setting-desc">当前已是最新版本 v__USOPP_VERSION__</div></div>
               <button class="btn sm" data-check-update><svg class="icon sm"><use href="#i-refresh"/></svg>检查更新</button>
             </div>
             <div class="setting-row">
@@ -3006,7 +3006,7 @@
         void usopp.checkUpdate().then(finish, (err) => finish('检测更新失败：' + String(err)));
         return;
       }
-      finish('已是最新版本 v0.1.0');
+      finish('已是最新版本 v__USOPP_VERSION__');
     }, 800);
   });
   /* __USOPP_WIRED_END__ quickUpdateBtn */
@@ -3098,7 +3098,7 @@
     });
     $('#settingsEmpty').style.display = visible ? 'none' : 'block';
   });
-  $$('[data-check-update]').forEach((b) => b.addEventListener('click', () => /* __USOPP_WIRED_BEGIN__ checkUpdateButtons */ { const usopp = window.__usopp; if (usopp && usopp.isTauri) { void usopp.checkUpdate().then((text) => toast(text), () => toast('检测更新失败', true)); return; } toast('已是最新版本 v0.1.0'); } )); /* __USOPP_WIRED_END__ checkUpdateButtons */
+  $$('[data-check-update]').forEach((b) => b.addEventListener('click', () => /* __USOPP_WIRED_BEGIN__ checkUpdateButtons */ { const usopp = window.__usopp; if (usopp && usopp.isTauri) { void usopp.checkUpdate().then((text) => toast(text), () => toast('检测更新失败', true)); return; } toast('已是最新版本 v__USOPP_VERSION__'); } )); /* __USOPP_WIRED_END__ checkUpdateButtons */
   $('#openHelpFromSettings').addEventListener('click', () => {
     $('#settingsModal').classList.remove('open');
     $('#helpModal').classList.add('open');

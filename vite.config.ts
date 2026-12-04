@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import { fileURLToPath, URL } from "node:url";
+import { readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 
 /**
@@ -47,10 +48,51 @@ function stableVersionedSourceModules(): Plugin {
   };
 }
 
+/**
+ * 运行时配置注入：版本号以 package.json 为唯一数据源，生产标志由构建命令决定。
+ *
+ * 历史问题：发版只同步 package.json / tauri.conf.json，src-tauri/Cargo.toml
+ * 与 index.html 里散落的 v0.1.0 长期不同步；window.USOPP_PROD 从未被任何代码
+ * 赋值，导致正式包把「模拟数据」开关显示出来且默认开启。这里在 HTML 转换阶段
+ * 统一注入，让 dev / build / Tauri 打包共用同一份配置。
+ */
+function runtimeConfig(): Plugin {
+  const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as {
+    version: string;
+  };
+  const version = pkg.version;
+  let isBuild = false;
+
+  return {
+    name: "usopp:runtime-config",
+    configResolved(config) {
+      isBuild = config.command === "build";
+    },
+    transformIndexHtml(html) {
+      // 构建期强校验：Cargo.toml 与 package.json 版本必须一致，避免再次漏改。
+      if (isBuild) {
+        const cargo = readFileSync(new URL("./src-tauri/Cargo.toml", import.meta.url), "utf8");
+        const cargoVersion = cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+        if (cargoVersion !== version) {
+          throw new Error(
+            `版本号不一致：package.json=${version}，src-tauri/Cargo.toml=${cargoVersion ?? "缺失"}。请先同步两者再构建。`,
+          );
+        }
+      }
+      return html
+        .replaceAll("__USOPP_VERSION__", version)
+        .replace(
+          "</head>",
+          `  <script>window.USOPP_VERSION=${JSON.stringify(version)};window.USOPP_PROD=${isBuild ? "true" : "false"};</script>\n  </head>`,
+        );
+    },
+  };
+}
+
 // Vite+（vp CLI）内置 Vite 8；根 index.html 通过 module script 加载
 // src/prototypeBridge.ts，纯 TS 无需 SFC 插件。
 export default defineConfig({
-  plugins: [stableVersionedSourceModules()],
+  plugins: [stableVersionedSourceModules(), runtimeConfig()],
   // 源码统一用 @/ 导入；dev server 与 vitest 需使用同一套别名，否则 dev 报
   // "Failed to resolve import @/..."（单测因 vitest.config.ts 单独配了别名而掩盖该问题）。
   resolve: {

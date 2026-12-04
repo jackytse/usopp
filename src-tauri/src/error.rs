@@ -151,11 +151,52 @@ impl<T> ApiResponse<T> {
         }
     }
 
+    /// 给返回 `Result<T, String>` 的命令套上统一响应结构。
+    /// 裸 Result 会让前端 invokeCommand 的解包校验失败（「命令返回格式不正确」），
+    /// 更新检测/下载这类命令必须用本方法包装后再返回。
+    pub fn from_string_result(result: Result<T, String>) -> Self {
+        match result {
+            Ok(data) => Self::success(data),
+            Err(message) => Self {
+                code: ErrorCode::IoError.as_i32(),
+                data: None,
+                message,
+            },
+        }
+    }
+
     pub fn from_error(err: RelayError) -> Self {
         Self {
             code: err.code,
             data: None,
             message: err.message,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// 回归守卫：updater 等命令必须返回 {code,data,message}，
+    /// 裸 Result 会让前端 invokeCommand 报「命令返回格式不正确」。
+    #[test]
+    fn string_result_uses_unified_response_contract() {
+        let ok = ApiResponse::from_string_result(Ok(Some("0.1.3".to_string())));
+        assert_eq!(ok.code, 0);
+        assert_eq!(ok.data, Some(Some("0.1.3".to_string())));
+
+        let err: ApiResponse<()> =
+            ApiResponse::from_string_result(Err("更新端点不可用".to_string()));
+        assert_eq!(err.code, ErrorCode::IoError.as_i32());
+        assert!(err.data.is_none());
+        assert_eq!(err.message, "更新端点不可用");
+
+        let value = serde_json::to_value(&err).expect("ApiResponse 应可序列化");
+        assert_eq!(
+            value,
+            json!({"code": 5001, "data": null, "message": "更新端点不可用"})
+        );
     }
 }
