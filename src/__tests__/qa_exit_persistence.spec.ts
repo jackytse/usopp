@@ -25,6 +25,10 @@ const H = vi.hoisted(() => {
     }),
     close: vi.fn().mockResolvedValue(undefined),
     destroy: vi.fn().mockResolvedValue(undefined),
+    // minimizeToTray 默认 true：close-requested 会调用 hide()/托盘菜单会调用 show/unminimize。
+    hide: vi.fn().mockResolvedValue(undefined),
+    show: vi.fn().mockResolvedValue(undefined),
+    unminimize: vi.fn().mockResolvedValue(undefined),
     setFocus: vi.fn().mockResolvedValue(undefined),
   };
   return {
@@ -398,6 +402,45 @@ async function loadBridge(h: Harness, tauri: boolean, waitForClose = true): Prom
   return mod.default;
 }
 
+/**
+ * 退出确认（off 路径）专用加载器：默认 minimizeToTray=true 会直接 hide()，
+ * 本组历史用例断言的是「确认弹窗 → close() 恰好一次」，必须通过 load_config
+ * 显式置 false 才能继续验证既有链路，不能靠改弱断言绕过。
+ */
+/**
+ * 非 Tauri 只断言「没有 close 拦截快捷键」：全局 5 条窗口快捷键是 UI 能力，
+ * 浏览器预览同样注册，不能再用「零个 keydown 监听器」作为退出链路的判据。
+ */
+function expectNoCloseShortcut(h: Harness): void {
+  for (const listener of h.document.listenersOf("keydown", true)) {
+    const ctrlW = new FakeEvent("keydown", { key: "w", ctrlKey: true });
+    listener(ctrlW);
+    expect(ctrlW.defaultPrevented).toBe(false);
+  }
+}
+
+async function loadBridgeTrayOff(h: Harness): Promise<BridgeLike> {
+  H.invoke.mockImplementation((command: string) => {
+    if (command === "load_config") {
+      return Promise.resolve({
+        code: 0,
+        data: {
+          version: 1,
+          tabs: [],
+          activeTabId: "",
+          global: { minimizeToTray: false },
+          sendHistory: [],
+        },
+        message: "",
+      });
+    }
+    return Promise.reject(new Error("QA: no real Tauri IPC"));
+  });
+  const bridge = await loadBridge(h, true);
+  expect(bridge).toBeDefined();
+  return bridge;
+}
+
 // ---------------------------------------------------------------------------
 // 每个用例前重置 Tauri mock 调用记录
 // ---------------------------------------------------------------------------
@@ -425,12 +468,12 @@ describe("退出应用二次确认", () => {
     expect(h.document.getElementById("usopp-exit-confirm-style")).toBeNull();
     expect(H.getCurrentWindow).not.toHaveBeenCalled();
     expect(H.windowApi.onCloseRequested).not.toHaveBeenCalled();
-    expect(h.document.listenersOf("keydown", true)).toHaveLength(0);
+    expectNoCloseShortcut(h);
   });
 
   it("Tauri：close-requested 先 preventDefault 并打开弹窗，默认聚焦取消", async () => {
     const h = makeHarness({ tauri: true });
-    await loadBridge(h, true);
+    await loadBridgeTrayOff(h);
 
     expect(H.windowApi.onCloseRequested).toHaveBeenCalledTimes(1);
     const mask = exitMask(h.document);
@@ -454,7 +497,7 @@ describe("退出应用二次确认", () => {
 
   it.each(["取消", "关闭", "遮罩", "Escape"])("Tauri：%s 均取消且不退出", async (how) => {
     const h = makeHarness({ tauri: true });
-    await loadBridge(h, true);
+    await loadBridgeTrayOff(h);
     const mask = exitMask(h.document)!;
     await fireCloseRequested();
     expect(mask.classList.contains("open")).toBe(true);
@@ -473,7 +516,7 @@ describe("退出应用二次确认", () => {
 
   it("Tauri：确认仅 close() 一次；第二次 close-requested 放行后由 API 自动 destroy()", async () => {
     const h = makeHarness({ tauri: true });
-    await loadBridge(h, true);
+    await loadBridgeTrayOff(h);
     const mask = exitMask(h.document)!;
     await fireCloseRequested(); // 第一次：preventDefault + 弹窗
     findByText(mask, "退出应用")!.dispatchEvent(new FakeEvent("click"));
@@ -586,7 +629,7 @@ describe("设置弹窗 Cmd/Ctrl+W 拦截", () => {
     const h = makeHarness({ tauri: false });
     await loadBridge(h, false);
     settingsModal(h, true);
-    expect(h.document.listenersOf("keydown", true)).toHaveLength(0);
+    expectNoCloseShortcut(h);
   });
 });
 

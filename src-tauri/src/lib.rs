@@ -6,6 +6,8 @@ pub mod memory;
 pub mod models;
 pub mod relay;
 pub mod store;
+pub mod system_settings;
+mod tray;
 mod updater;
 pub mod window_state;
 
@@ -149,6 +151,11 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         // 更新安装完成后的重启走 process 插件的 relaunch 命令。
         .plugin(tauri_plugin_process::init())
+        // 开机自启：只用 Rust API（自定义命令），JS 侧无需 npm 依赖与插件 ACL。
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             let base_dir = app
                 .path()
@@ -188,6 +195,12 @@ pub fn run() {
             let store = ConfigStore::new(base_dir);
             let manager = Arc::new(RelayManager::new(store, sink));
             app.manage(manager);
+
+            // 系统托盘与防休眠状态：TrayIcon 必须进入 manage 保活，否则会在 setup 后被 drop。
+            let tray = tray::setup_tray(app.handle())
+                .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+            app.manage(tray);
+            app.manage(system_settings::SleepInhibitor::default());
             Ok(())
         })
         // 更新检测结果（Update 实例）跨命令传递，见 src/updater.rs。
@@ -215,6 +228,9 @@ pub fn run() {
             commands::export_task_config,
             updater::updater_check,
             updater::updater_download_and_install,
+            system_settings::autostart_set,
+            system_settings::autostart_state,
+            system_settings::set_sleep_inhibition,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 应用失败");

@@ -18,7 +18,10 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# tray-icon/image-png 不是 Tauri 2.13 默认 feature：托盘图标与 PNG 解码必须显式开启。
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+# 开机自启：仅 Rust 侧使用（前端经自定义命令访问，零 npm 依赖 / 零 ACL）。
+tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-fs = "2"
 # 导出报文时由用户选择保存位置（系统原生保存对话框）
@@ -36,3 +39,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 # updater_builder().endpoints() 需要 url::Url（IntoUrl）
 url = "2"
+
+# 防休眠：SetThreadExecutionState 按线程生效，仅 Windows target 编译。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Power"] }

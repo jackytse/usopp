@@ -1,244 +1,271 @@
-%% USOPP Vue 真正上线：类/模块关系图（数据模型 + 服务类）
+%% USOPP 设置页全功能：类/模块关系图（数据模型 + 服务 + 原生能力）
 %% 架构师：高见远（software-architect）
 %% 对应 docs/system_design.md 第 3 节。
 
 classDiagram
     direction LR
 
-    %% ============ 入口与根组件 ============
-    class EntryIndexHtml {
-        <<HTML: 根入口>>
-        +div#app
-        +script type=module src=/src/main.ts
-        +note: 原型 IIFE 已归档到 index.html.bak / docs/prototype
-    }
-
-    class MainTS {
-        <<module: src/main.ts>>
-        +createApp(App) App
-        +createPinia() Pinia
-        +createRouter(hash history, routes) Router
-        +app.use(ui)  Nuxt UI Vue 插件
-        +app.mount("#app") void
-    }
-
-    class AppVue {
-        <<SFC: src/App.vue>>
-        +appState: AppState
-        +activeView: ComputedRef~MainView~
-        +onMounted(): Promise~void~  loadPersistedConfig / 空则 addTab / demo 引导 / 自动更新检查
-    }
-
-    class RelayPanelVue {
-        <<SFC: src/components/RelayPanel.vue>>
-        +activeView: MainView
-        +v-show 常驻挂载 OverviewView / DataViewer / TcpConfig / UdpConfig / SendPanel / HistoryView
-    }
-
-    class ViewComponents {
-        <<SFC x20+: AppTopBar / ViewRail / TabBar / TaskSidebar / StatusBar / ErrorToast / SettingsModal / HelpModal / ActivityCharts / ChartCard / ConnectionDetailTable / ParsePopover / RenameTaskDialog ...>>
-        +props / emits / store 读写
-        +note: 组件不引用 window.__usopp，摘除 bridge 不受影响
-    }
-
-    %% ============ Composables ============
-    class UseRelayEvents {
-        <<composable: src/composables/useRelayEvents.ts>>
-        +register(): Promise~void~  listen DATA/STATUS/ERROR
-        +clock1s(): void  sampleConnections / tickCharts / sampleMemory / refreshInstanceStatuses
-        +dedupe(key, windowMs): boolean
-        +appendDerivedEvent(tabId, kind, message, state): void
-        +onUnmounted(): void  unlisten + clearInterval
-    }
-
-    class UseExitConfirmation {
-        <<composable: 新增 src/composables/useExitConfirmation.ts>>
-        +isTauri: boolean
-        +onCloseRequested(handler): void
-        +openDialog(): void
-        +confirm(): Promise~void~  getCurrentWindow().close()
-        +cancel(): void
-        +note: bridge setupExitConfirmation 的 Vue 等价实现
-    }
-
-    class UseSettingsShortcuts {
-        <<composable: 新增 src/composables/useSettingsShortcuts.ts>>
-        +onKeydown(e): void  Ctrl/⌘+W 且 settingsOpen → preventDefault + 关闭弹窗
-        +note: bridge setupSettingsModalShortcut 的 Vue 等价实现
-    }
-
-    class UseUpdater {
-        <<composable: src/composables/useUpdater.ts>>
-        +phase / channel / progress
-        +checkForUpdate(): Promise~void~
-        +useStartupUpdateCheck(): void
-    }
-
-    %% ============ Pinia Stores ============
-    class AppState {
-        <<store: src/stores/appState.ts>>
-        +tabs: TabMeta[]
-        +activeTabId: string
-        +instances: Record~string, InstanceStatus~
-        +dataByTab: Record~string, RelayDataEvent[]~
-        +systemEventsByTab: Record~string, SystemEvent[]~
-        +chartSeriesByTab: Record~string, ChartSeries~
-        +sendHistory: SendHistoryEntry[]
-        +startedAtByTab / frozenUptimeByTab: Record~string, number~
-        +demoMode: boolean
-        +setDemoMode(enabled): void
-        +demoGuard(action): boolean
-        +addTab(mode): string
-        +removeTab(tabId): void
-        +renameTab(tabId, name): void
-        +setTaskProtocol(tabId, protocol): void
-        +updateTcpConfig / updateUdpConfig(tabId, cfg): void
-        +startTcp / stopTcp / startListen / stopListen / toggleActiveRun(): Promise~boolean~
-        +sendToPlatform / sendToTerminal(tabId, text): Promise~boolean~
-        +clearData / clearAllData(tabId): void
-        +clearSendHistoryForTab / clearAllSendHistory(): Promise~boolean~
-        +exportTaskConfigFile / exportLog / savePersistedConfig(): Promise
-        +loadPersistedConfig(): Promise~void~
-        +hydrate(cfg): void
-        +snapshot(): PersistedConfig
-        +applyRuntimeSnapshot(payload): void
-        +refreshInstanceStatuses(): Promise~boolean~
-        +sampleMemory(): Promise~void~  「新增：写 chartSeries.memorySamples，不进快照」
-        +note: 全部既有 action 不变，命令名/payload 不变
-    }
-
-    class SettingsStore {
-        <<store: src/stores/settings.ts>>
+    %% ============ 数据模型 ============
+    class GlobalSettings_TS {
+        <<interface: src/types/relay.ts>>
         +hexDisplayDefault: boolean
         +forwardDefault: boolean
         +autoScroll: boolean
         +sendAreaVisible: boolean
         +autoCheckUpdate: boolean
-        +snapshot(): GlobalSettings
-        +hydrate(settings): void
+        +language: string
+        +fontSize: number
+        +autoStart: boolean
+        +minimizeToTray: boolean
+        +lockRun: string
+        +noSleep: boolean
+        +proxy: string
+        +defaultMode: string
+        +autoReconnect: boolean
+        +theme: string
+        +compactMode: boolean
+        +showSystemEvents: boolean
+        +detailedStatus: boolean
+        +expandGroups: boolean
+        +channel: string
     }
 
-    %% ============ 数据类型（结构不变，红线）============
-    class PersistedConfig {
-        <<interface: types/relay.ts  结构不变>>
-        +number version
-        +TabMeta[] tabs
-        +string activeTabId
-        +GlobalSettings global
-        +SendHistoryEntry[] sendHistory
+    class PersistedConfig_TS {
+        <<interface: src/types/relay.ts>>
+        +version: number
+        +tabs: TabMeta[]
+        +activeTabId: string
+        +global: GlobalSettings_TS
+        +sendHistory: SendHistoryEntry[]
     }
 
-    class GlobalSettings {
-        <<interface: types/relay.ts  结构不变>>
-        +boolean hexDisplayDefault
-        +boolean forwardDefault
-        +boolean autoScroll
-        +boolean sendAreaVisible
-        +boolean autoCheckUpdate
+    class GlobalSettings_RS {
+        <<struct: src-tauri/src/models/config.rs>>
+        +hex_display_default: bool
+        +forward_default: bool
+        +auto_scroll: bool
+        +send_area_visible: bool
+        +auto_check_update: bool
+        +language: String
+        +font_size: u8
+        +auto_start: bool
+        +minimize_to_tray: bool
+        +lock_run: String
+        +no_sleep: bool
+        +proxy: String
+        +default_mode: String
+        +auto_reconnect: bool
+        +theme: String
+        +compact_mode: bool
+        +show_system_events: bool
+        +detailed_status: bool
+        +expand_groups: bool
+        +channel: String
+        +default() GlobalSettings_RS
+        +normalize() void
     }
 
-    class TabMeta {
-        <<interface>>
-        +string tabId
-        +string title
-        +RelayMode mode
-        +TcpConfig tcpConfig
-        +UdpConfig udpConfig
-        +ParseProtocol protocol
-        +number createdAt
+    class PersistedConfig_RS {
+        <<struct: src-tauri/src/models/config.rs>>
+        +version: u32
+        +tabs: Vec~TabMeta~
+        +active_tab_id: String
+        +global: GlobalSettings_RS
+        +send_history: Vec~SendHistoryEntry~
+        +from_json(json: str) PersistedConfig_RS
+        +to_json() Result~String~
+        +normalize() void
     }
 
-    class ChartSeries {
-        <<interface: types/views.ts>>
-        +ChartBucket[] buckets
-        +number[] memorySamples  「字段已存在：真实模式由 sampleMemory 写入，此前仅 demo 写入」
+    PersistedConfig_TS *-- GlobalSettings_TS : global (20 fields)
+    PersistedConfig_RS *-- GlobalSettings_RS : global (serde camelCase)
+
+    %% ============ 映射与归一化 ============
+    class SettingsUtils {
+        <<module: src/utils/settings.ts>>
+        +SETTING_KEY_MAP: Record~SettingsUIKey, GlobalSettingsKey~
+        +SETTING_DEFAULTS: GlobalSettings_TS
+        +normalizeSettings(raw) GlobalSettings_TS
+        +normalizeUiValue(key, value) boolean|number|string
+        +uiSnapshotOf(settings) UiSettingsSnapshot
     }
 
-    class DemoFixture {
-        <<interface: utils/demoData.ts>>
-        +TabMeta[] tabs
-        +Record~string, InstanceStatus~ instances
-        +Record~string, RelayDataEvent[]~ dataByTab
-        +Record~string, ChartSeries~ chartSeriesByTab
-        +createDemoFixture(now): DemoFixture
-        +note: 仅 setDemoMode(true) 时载入，不写盘、不过 IPC
+    class UiSettingsSnapshot {
+        <<type: 20 UI keys>>
+        +defaultHex: boolean
+        +defaultForward: boolean
+        +autoScroll: boolean
+        +autoUpdate: boolean
+        +language: string
+        +fontSize: number
+        +autoStart: boolean
+        +minimizeToTray: boolean
+        +lockRun: string
+        +noSleep: boolean
+        +proxy: string
+        +defaultMode: string
+        +autoReconnect: boolean
+        +theme: string
+        +compactMode: boolean
+        +showSystemEvents: boolean
+        +detailedStatus: boolean
+        +expandGroups: boolean
+        +channel: string
+        +sendAreaVisible: boolean
     }
 
-    %% ============ IPC 层 ============
-    class IPC {
+    SettingsUtils ..> GlobalSettings_TS : normalize / defaults
+    SettingsUtils ..> UiSettingsSnapshot : uiSnapshotOf
+    GlobalSettings_TS <-- SettingsUtils : SETTING_KEY_MAP 3 aliases
+
+    %% ============ Pinia stores ============
+    class SettingsStore {
+        <<store: src/stores/settings.ts>>
+        +20 refs
+        +snapshot() GlobalSettings_TS
+        +hydrate(settings: GlobalSettings_TS) void
+    }
+
+    class AppStateStore {
+        <<store: src/stores/appState.ts>>
+        +tabs: TabMeta[]
+        +instances: Record~string, InstanceStatus~
+        +showSystemEvents: Ref~boolean~ (预览态残留在读字段)
+        +snapshot() PersistedConfig_TS
+        +hydrate(config: PersistedConfig_TS) void
+        +loadPersistedConfig() Promise~void~
+        +savePersistedConfig() Promise~boolean~
+        +toggleActiveRun() Promise~boolean~
+    }
+
+    SettingsStore ..> SettingsUtils : hydrate via normalizeSettings
+    AppStateStore *-- PersistedConfig_TS : snapshot / hydrate
+    AppStateStore --> SettingsStore : settings.snapshot()
+
+    %% ============ Bridge 单一入口 ============
+    class UsoppBridge {
+        <<interface: src/prototypeBridge.ts>>
+        +appState: AppStateStore
+        +settings: SettingsStore
+        +isTauri: boolean
+        +applySetting(key, value) Promise~boolean~
+        +applyAllSettings(partial) Promise~UiSettingsSnapshot~
+        +resetSettings() Promise~UiSettingsSnapshot~
+        +getSettings() UiSettingsSnapshot
+        +applyVisualAll() void
+        +checkUpdate() Promise~string~
+        +setAutoScroll(enabled) void
+        +perform(task, action, payload) Promise~WireResult~
+        +syncSleepInhibition() Promise~void~
+        +persistPrototypeTasks() void
+    }
+
+    class VisualSettings {
+        <<module: src/utils/visualSettings.ts>>
+        +applyTheme(theme: string) void
+        +applyZoom(fontSize: number) void
+        +applyCompact(enabled: boolean) void
+        +watchSystemTheme() void
+    }
+
+    class Shortcuts {
+        <<module: src/utils/shortcuts.ts>>
+        +SHORTCUT_TABLE: KeyBinding[]
+        +isEditableTarget(target) boolean
+        +hasModalOpen() boolean
+        +modifierOf(event, isMacOS) boolean
+        +dispatch(action) void
+    }
+
+    class Ipc {
         <<module: src/utils/ipc.ts>>
-        +invokeCommand~T~(command, args): Promise~ApiResponse~T~~
-        +unwrapCommand~T~(command, args): Promise~T~
-        +note: 命令名全不变；非 Tauri 返回 code=5001 可预期错误
+        +invokeCommand~T~(command, args) Promise~ApiResponse~T~~
     }
 
-    class RustCommands {
-        <<Rust: src-tauri/src/commands.rs>>
-        +load_config() ApiResponse~PersistedConfig~
-        +save_config(cfg) ApiResponse~void~
-        +tcp_connect / tcp_disconnect(...)
-        +tcp_listen / tcp_stop_listen(...)
-        +udp_* (...)
-        +send_to_platform / send_to_terminal(...)
-        +get_runtime_snapshot() ApiResponse
-        +get_memory_usage() ApiResponse~f64~  「命令已存在，payload 不变」
-        +clear_instance_history(...)
-        +list_instances(...)
+    UsoppBridge --> SettingsStore : writes 20 fields
+    UsoppBridge --> AppStateStore : savePersistedConfig / hydrate
+    UsoppBridge --> VisualSettings : theme / zoom / compact
+    UsoppBridge --> Shortcuts : capture-phase keydown
+    UsoppBridge --> Ipc : autostart_set / autostart_state / set_sleep_inhibition / updater_check / load_config
+    VisualSettings ..> UiSettingsSnapshot : reads theme/fontSize/compactMode
+
+    %% ============ 原型 IIFE ============
+    class PrototypeIIFE {
+        <<IIFE: index.html>>
+        +appSettings: UiSettingsSnapshot (渲染镜像)
+        +collapsedGroups: Set~string~
+        +makeTask(id, name, mode, running, opts) Task
+        +settingsChange handler
+        +resetSettings handler
+        +closeRequested handler
+        +__usoppApplySettings(snapshot) void
+        +__usoppToast(message, warn) void
+        +__usoppRenderAll() void
     }
 
-    class RelayEvents {
-        <<Rust events>>
-        +relay://data
-        +relay://status
-        +relay://error
+    PrototypeIIFE --> UsoppBridge : applySetting / applyAllSettings / resetSettings
+    UsoppBridge --> PrototypeIIFE : __usoppApplySettings / __usoppToast / DOM click
+    PrototypeIIFE ..> UiSettingsSnapshot : appSettings mirror
+
+    %% ============ Rust 原生能力 ============
+    class ConfigCommands {
+        <<module: src-tauri/src/commands.rs>>
+        +load_config(app) ApiResponse~PersistedConfig_RS~
+        +save_config(app, cfg) ApiResponse~void~
     }
 
-    %% ============ 归档对象（不参与构建）============
-    class PrototypeBridge {
-        <<archived: src/prototypeBridge.ts  不打包>>
-        +window.__usopp: UsoppBridge
-        +perform(action): WireResult
-        +createTask / syncTask / updateConfig
-        +setAutoScroll(enabled)  「能力已由 settings.autoScroll + DataViewer 覆盖」
-        +checkUpdate()  「能力已由 useUpdater 覆盖」
-        +restoreWiredTaskIds() / restoreRuntimeSnapshot()  「能力已由 appState.loadPersistedConfig + applyRuntimeSnapshot 覆盖」
-        +sampleMemory / setupExitConfirmation / setupSettingsModalShortcut  「能力迁移到 T03 新增 composable」
-        +note: 保留源文件供历史测试引用；生产入口不再引用
+    class SystemSettings {
+        <<module: src-tauri/src/system_settings.rs>>
+        +autostart_set(app, enabled) ApiResponse~void~
+        +autostart_state(app) ApiResponse~boolean~
+        +set_sleep_inhibition(app, active) ApiResponse~void~
+        +SleepInhibitor: Mutex~Option~JoinHandle~~
     }
 
-    class ArchivedPrototypeHTML {
-        <<archived: index.html.bak-2026-12-04 / docs/prototype/usopp-layout-prototype.html>>
-        +classic IIFE 原型
-        +note: 回退 / 参考用途；不参与构建、不维护双轨一致性、不物理删除
+    class SleepInhibitor {
+        <<struct: windows only>>
+        +enable() void
+        +disable() void
+        +heartbeat_30s() void
+        +drop() void
     }
 
-    %% ============ 关系 ============
-    EntryIndexHtml --> MainTS : module script 挂载点
-    MainTS --> AppVue : createApp + mount
-    AppVue --> RelayPanelVue : 渲染
-    AppVue --> ViewComponents : 渲染
-    AppVue --> UseRelayEvents : useRelayEvents()
-    AppVue --> UseExitConfirmation : useExitConfirmation()
-    AppVue --> UseSettingsShortcuts : useSettingsShortcuts()
-    AppVue --> UseUpdater : useStartupUpdateCheck()
-    AppVue --> AppState : 读写 / onMounted loadConfig
-    UseRelayEvents --> AppState : appendData / updateStatus / pushError / sampleMemory
-    UseRelayEvents --> IPC : listen DATA/STATUS/ERROR
-    UseExitConfirmation --> RustCommands : getCurrentWindow().close()
-    UseSettingsShortcuts --> AppState : settingsOpen
-    ViewComponents --> AppState : 读写（demoMode / activeView / 配置）
-    ViewComponents --> SettingsStore : USwitch autoScroll 等
-    AppState --> SettingsStore : hydrate / defaults
-    AppState --> IPC : invokeCommand（所有命令）
-    AppState --> PersistedConfig : snapshot / hydrate
-    AppState --> ChartSeries : sampleMemory / tickCharts
-    AppState --> DemoFixture : setDemoMode(true)
-    SettingsStore --> GlobalSettings : snapshot / hydrate
-    PersistedConfig o-- TabMeta
-    PersistedConfig o-- GlobalSettings
-    TabMeta o-- ChartSeries : chartSeriesByTab[tabId]
-    IPC --> RustCommands : invoke（camelCase 参数）
-    IPC --> RelayEvents : listen（snake_case payload）
-    RelayEvents ..> UseRelayEvents : push
-    PrototypeBridge ..> AppState : 仅历史测试引用（藕断丝连已切断）
-    ArchivedPrototypeHTML ..> PrototypeBridge : 归档组合（不参与构建）
+    class TrayModule {
+        <<module: src-tauri/src/tray.rs>>
+        +setup_tray(app) Result~TrayIcon~
+        +ID_SHOW: tray_show
+        +ID_EXIT: tray_exit
+        +on_tray_icon_event() void
+        +on_menu_event() void
+        +emit_usopp_tray_exit() void
+    }
+
+    class UpdaterModule {
+        <<module: src-tauri/src/updater.rs>>
+        +updater_check(channel) ApiResponse~Option~UpdateInfo~~
+        +PendingUpdate: Mutex~Option~Update~~
+    }
+
+    SystemSettings *-- SleepInhibitor : managed state
+    SystemSettings ..> GlobalSettings_RS : autoStart / noSleep 偏好
+    ConfigCommands ..> PersistedConfig_RS : load / save
+    TrayModule ..> GlobalSettings_RS : minimizeToTray 分流依据
+    Ipc ..> ConfigCommands : Tauri invoke
+    Ipc ..> SystemSettings : Tauri invoke
+    Ipc ..> UpdaterModule : Tauri invoke
+    TrayModule --> PrototypeIIFE : event usopp://tray-exit
+
+    %% ============ Tauri 装配 ============
+    class TauriRuntime {
+        <<src-tauri/src/lib.rs>>
+        +setup(app) Result
+        +invoke_handler() commands
+        +on_window_event(CloseRequested) flush size
+        +manage(TrayIcon) keep alive
+        +plugin(tauri_plugin_autostart)
+    }
+
+    TauriRuntime --> ConfigCommands : register
+    TauriRuntime --> SystemSettings : register
+    TauriRuntime --> TrayModule : setup + manage
+    TauriRuntime --> UpdaterModule : register

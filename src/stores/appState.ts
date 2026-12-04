@@ -988,7 +988,9 @@ export const useAppState = defineStore("appState", () => {
     settingsSearch.value = "";
     settingsOpen.value = false;
     helpOpen.value = false;
-    showSystemEvents.value = true;
+    // 预览态初始化：原型真正读取的是 appSettings.showSystemEvents（由 bridge 镜像落盘），
+    // 这里仅让非原型的 Vue 预览拿到与持久设置一致的初值，不再无条件写死 true。
+    showSystemEvents.value = settings.snapshot().showSystemEvents;
     collapsedGroups.value = [];
     unreadData.value = false;
     nowTick.value = Date.now();

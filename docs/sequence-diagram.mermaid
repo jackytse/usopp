@@ -1,113 +1,124 @@
-%% USOPP Vue 真正上线：应用启动 → Vue 挂载 → 读配置/快照 → 用户操作 → IPC → 状态更新 → UI 刷新
+%% USOPP 设置页全功能：设置变更落盘 / 启动恢复 / 关闭托盘分流
 %% 架构师：高见远（software-architect）
-%% 对应 docs/system_design.md 第 4 节。Mermaid 单图内用 Note 分段。
+%% 对应 docs/system_design.md 第 4 节。三张时序图共用一个文件，各自独立可渲染。
 
 sequenceDiagram
     autonumber
-
-    participant B as Browser / Tauri WebView
-    participant H as index.html (Vue 入口)
-    participant M as src/main.ts
-    participant A as App.vue
-    participant E as useRelayEvents
-    participant X as useExitConfirmation / useSettingsShortcuts
-    participant S as appState (Pinia)
-    participant G as settings (Pinia)
+    participant U as 用户
+    participant H as index.html IIFE
+    participant B as prototypeBridge
+    participant S as settings store
+    participant A as appState store
+    participant V as visualSettings / shortcuts
     participant I as utils/ipc.ts
-    participant R as Tauri Rust Commands
+    participant R as Rust Commands
 
     rect rgb(232, 245, 255)
-    Note over B,M: 场景一：入口切换后的启动链（原型 IIFE / prototypeBridge 不再参与）
+    Note over U,R: 场景一：设置变更 → 归一 → 落盘 → 副作用（以 theme=dark / noSleep / channel=beta 为例）
+    U->>H: change [data-setting] (如 theme=dark)
+    H->>H: appSettings[key] = value (渲染镜像)
+    H->>B: applySetting(key, value)
+    B->>B: normalizeUiValue(key, value) 白名单 / clamp
+    B->>S: 写对应 20 字段之一 (SETTING_KEY_MAP)
+    B->>A: savePersistedConfig()
+    A->>I: invokeCommand("save_config", {cfg: snapshot()})
+    I->>R: save_config(cfg.global = 20 字段)
+    R-->>I: {code:0, data:null}
+    I-->>A: ApiResponse
+    A-->>B: true
 
-    B->>H: GET / (dev 127.0.0.1:1420 或 frontendDist=../dist)
-    H->>M: <script type="module" src="/src/main.ts">
-    M->>M: createApp(App) + createPinia() + createRouter(hash) + use(ui)
-    M->>A: mount("#app") → App.vue 渲染组件树（UApp 包裹）
-    Note over H,M: dist 产物含 createApp；无 __usopp / prototypeBridge / #__usopp 桥接
+    alt key = theme / fontSize / compactMode
+        B->>V: applyTheme / applyZoom / applyCompact
+        V->>V: 注入 <style data-usopp-theme> / html.dataset / zoom
+    else key = autoStart
+        B->>I: invokeCommand("autostart_set", {enabled})
+        I->>R: autostart_set → AutoLaunchManager::enable/disable
+        R-->>B: ApiResponse (失败=5001，保留界面值 + console.warn)
+    else key = noSleep 或运行态变化
+        B->>B: syncSleepInhibition() 计算 noSleep && wired running>0
+        B->>I: invokeCommand("set_sleep_inhibition", {active}) 仅边沿调用
+        I->>R: SleepInhibitor::enable/disable (Windows 心跳线程)
+    else key = channel
+        B->>B: settings.channel = beta; localStorage['usopp.update-channel'] = beta (镜像)
+    else key = defaultHex / defaultForward
+        B->>B: 只改 store；不遍历 tasks（旧批量覆写已移除）
+    else 其余记录偏好项
+        B->>B: 仅持久化 + 诚实文案
+    end
+
+    B-->>H: Promise<boolean>
+    H->>H: UI-only 重绘 (字体标签 / renderConsole / renderStatusbar / collapsedGroups)
+    alt 落盘失败
+        B->>H: __usoppToast("设置保存失败…", warn=true)
+    end
     end
 
     rect rgb(240, 248, 240)
-    Note over A,G: 场景二：读配置 / 快照 / 浏览器预览引导
-
-    A->>E: setup → useRelayEvents()
-    E->>I: listen(relay://data / status / error)
-    I-->>E: UnlistenFn[] (onUnmounted 清理)
-    A->>A: onMounted
-    A->>S: loadPersistedConfig()
-    S->>I: invokeCommand("load_config")
-    I->>R: invoke("load_config")
-    R-->>I: ApiResponse~PersistedConfig~
-    I-->>S: code=0 → hydrate(cfg) → settings.hydrate(cfg.global)
-    A->>S: if tabs.length===0 → addTab("TCP") → createInstance
-    A->>X: useExitConfirmation() / useSettingsShortcuts() 注册（仅桌面）
-    alt 非 Tauri 浏览器预览
-        A->>S: setDemoMode(true) → applyDemoFixture(createDemoFixture())
-        S-->>A: 6 任务 / 2 运行中 / 图表 / 历史 / 草稿（不碰 IPC、不写盘）
-    else Tauri 桌面
-        Note over A,S: 保持真实模式，命令名/payload/PersistedConfig 字段不变
+    Note over U,R: 场景二：启动恢复 → 应用 20 字段 → autostart 回填 → 自动更新检查
+    U->>H: 打开应用 / 刷新
+    H->>H: classic IIFE 恢复 usopp.prototype.v1 任务，挂 __usoppApplySettings / __usoppToast
+    H->>B: module script /src/prototypeBridge.ts
+    B->>I: invokeCommand("load_config")
+    I->>R: load_config()
+    R-->>I: ApiResponse<PersistedConfig> (20 字段 global)
+    alt code=0 且有 data
+        B->>S: hydrate(normalizeSettings(global))
+        B->>A: hydrate(config) (tabs / activeTabId / sendHistory)
+    else 读取失败或浏览器预览
+        B->>B: 仅用 localStorage 的 autoScroll 兜底，其余用 SETTING_DEFAULTS
     end
+    B->>B: applyAllSettings() 幂等应用 theme/zoom/compact/channel 镜像
+    B->>H: __usoppApplySettings(uiSnapshot) → appSettings + renderSettings + collapsedGroups
+    B->>I: invokeCommand("autostart_state")
+    I->>R: AutoLaunchManager::is_enabled()
+    R-->>B: ApiResponse<boolean>
+    alt 系统真值 != 配置值
+        B->>S: 回填真实 autoStart
+        B->>A: savePersistedConfig() 纠正配置
+        B->>H: __usoppApplySettings(uiSnapshot) 同步勾选框
     end
-
-    rect rgb(255, 248, 232)
-    Note over E,S: 场景三：全应用唯一 1s 时钟（useRelayEvents.onMounted）
-
-    loop 每秒一次（不新增第二个定时器）
-        E->>S: sampleConnections()
-        E->>S: tickCharts()（桶裁剪 + 序列派生）
-        E->>S: sampleMemory() 「新增，bridge 能力迁移」
-        S->>I: invokeCommand("get_memory_usage", {})
-        I->>R: invoke（后端命令名不变，commands.rs:221）
-        R-->>I: ApiResponse~f64 MB~
-        I-->>S: code=0 且有限值 → chartSeriesByTab[active].memorySamples（MAX_BUCKETS 裁剪）
-        alt 真实模式 且 runningTaskCount>0
-            E->>S: refreshInstanceStatuses()（in-flight 防重入）
-            S->>I: invokeCommand("list_instances" 等)
-            I-->>S: 状态校正
+    B->>B: restoreWiredTaskIds() (create_instance settle)
+    B->>I: invokeCommand("get_runtime_snapshot")
+    I->>R: get_runtime_snapshot()
+    B->>B: applyRuntimeSnapshot → refreshActivePrototypeStatuses(force)
+    B->>H: syncTask + __usoppRenderAll() 单次重绘
+    alt isTauri 且 settings.autoCheckUpdate === true
+        B->>B: checkUpdate() 读 settings.channel (真源) 并校正 localStorage 镜像
+        B->>I: invokeCommand("updater_check", {channel})
+        I->>R: updater_check → channel_endpoint → PendingUpdate
+        R-->>B: 新版本摘要 / null
+        alt 发现新版本
+            B->>H: __usoppToast("发现新版本 vX", false)
+        else 已是最新
+            B->>B: 静默
         end
-        Note over S: demo 模式跳过所有 IPC 采样，不编造数据
     end
-    end
-
-    rect rgb(245, 240, 255)
-    Note over R,E: 场景四：后端推送事件 → store 状态派生 → UI 刷新
-
-    R-->>E: relay://data (批量 payload)
-    E->>S: for each → appendData(mapDataEvent(payload))
-    R-->>E: relay://status
-    E->>S: updateStatus + applyStatusForMetrics + dedupe → appendDerivedEvent
-    R-->>E: relay://error
-    E->>S: pushError (+ 4007 markLimitExceeded) → appendDerivedEvent
-    S-->>A: reactive 更新 → RelayPanel 五视图 v-show 内容刷新（滚动/序列不丢）
+    B->>B: syncSleepInhibition() 按启动运行态决定
     end
 
-    rect rgb(255, 240, 240)
-    Note over A,R: 场景五：用户操作主链路（以 TCP 连接为例，命令名/payload 不变）
-
-    A->>S: startTcp(tabId, cfg)
-    S->>I: invokeCommand("tcp_connect", {instanceId, cfg})
-    I->>R: invoke("tcp_connect")
-    R-->>I: ApiResponse
-    I-->>S: code=0 → updateTcpConfig
-    S->>I: invokeCommand("save_config", {cfg: snapshot()})
-    I->>R: invoke("save_config") → 写 usopp-config.txt
-    R-->>E: status 事件（CONNECTED/RUNNING）
-    E->>S: updateStatus → 派生状态/事件/图表
-    S-->>A: UI 刷新（StatusBar / 连接表 / 图表）
-    Note over S: snapshot() 恒为五字段，不含 demoMode/memory 等派生状态
+    rect rgb(255, 245, 235)
+    Note over U,R: 场景三：关闭分流（minimizeToTray on=隐藏 / off=旧确认链）与托盘退出
+    U->>H: 点击关闭 / 原生红叉触发 onCloseRequested
+    H->>B: closeRequested handler 读取 settings.minimizeToTray (实时值)
+    alt minimizeToTray === true
+        H->>H: event.preventDefault() → getCurrentWindow().hide()
+        Note over H: 不弹退出确认；不调用 close()/destroy()
+        R->>R: on_window_event(CloseRequested) 仅 flush 窗口尺寸
+    else minimizeToTray === false
+        H->>H: event.preventDefault() → 打开退出确认弹窗
+        U->>H: 点击「退出应用」
+        H->>H: getCurrentWindow().close() 恰好一次 (exitConfirmed=true 放行二次事件)
+        R->>R: on_window_event(CloseRequested) 仅 flush 窗口尺寸
     end
 
-    rect rgb(240, 240, 240)
-    Note over B,X: 场景六：关闭窗口（bridge 退出确认能力迁移，功能零回退）
-
-    B->>A: close-requested（窗口按钮 / 系统关闭 / ⌘Q）
-    A->>X: onCloseRequested handler → event.preventDefault()
-    X->>X: openDialog()：默认聚焦「取消」，Esc/遮罩/取消均关闭弹窗
-    alt 用户确认退出
-        X->>X: exitConfirmed=true → dialog.close()
-        X->>R: getCurrentWindow().close()
-        R-->>X: 二次 close-requested → 直接放行（防递归）
-    else 用户取消
-        Note over X: 不调用 close()，恢复原焦点
+    U->>R: 点击托盘图标 / 菜单「显示主窗口」
+    alt 左键单击或双击图标
+        R->>R: show() + unminimize() + set_focus()
+    else 菜单 tray_show
+        R->>R: show() + unminimize() + set_focus()
+    else 菜单 tray_exit
+        R->>B: emit("usopp://tray-exit")
+        B->>B: persistPrototypeTasks() + await appState.savePersistedConfig()
+        B->>B: getCurrentWindow().destroy() (不触发 close-requested)
     end
-    Note over A,X: 设置弹窗打开时 ⌘W/Ctrl+W：捕获阶段拦截，只置 settingsOpen=false
     end

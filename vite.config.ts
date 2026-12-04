@@ -117,6 +117,16 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 1420,
     strictPort: true,
+    // HMR watcher 默认以项目根为监听根，会递归扫到 src-tauri/target 下的 Rust
+    // 编译产物。Windows 上 Tauri dev 编译/运行中的 usopp.exe 被系统锁定，
+    // chokidar 的 fs.watch 对其抛 EBUSY；Vite 的 ignorePermissionErrors 只覆盖
+    // EPERM/EACCES，管不到 EBUSY，于是控制台反复刷 "file watcher error: EBUSY ..."。
+    // 前端源码不依赖 target/ 下任何文件，显式排除即可消除噪音，不影响 HMR。
+    // Vite 8 会把这里的 ignored 与内置默认项（.git / node_modules / test-results /
+    // cacheDir）合并，无需重复声明。
+    watch: {
+      ignored: ["**/src-tauri/target/**"],
+    },
   },
   build: {
     target: "es2022",

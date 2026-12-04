@@ -907,8 +907,8 @@
       <details class="help-faq"><summary>十六进制和文本如何选择？</summary><p>在数据区工具栏勾选「十六进制显示」，切换即时生效，不影响已接收的原始数据。</p></details>
 
       <div class="help-callout">
-        这是一份可交互原型：上面的按钮、输入框与任务树均可点击，操作会即时反馈在界面上。
-        右上角「模拟数据」默认开启，关闭后演示任务与报文会隐藏；生产构建不显示该开关。
+        本界面可直接操作；生产版本已隐藏模拟数据开关。
+        按钮、输入框与任务树均可点击，操作会即时反馈在界面上。
       </div>
     </div>
   </div>
@@ -947,11 +947,11 @@
           <div class="settings-group-label">常规</div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">语言</div><div class="setting-desc">选择应用显示语言；本原型界面保持中文演示</div></div>
+              <div class="setting-info"><div class="setting-title">语言</div><div class="setting-desc">选择应用显示语言，切换后立即生效</div></div>
               <select class="input" id="setLanguage" data-setting="language" data-label="界面语言" style="width:150px"><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option><option value="en-US">English</option></select>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">字体大小</div><div class="setting-desc">第 3 档为默认；原型中仅演示档位选择</div></div>
+              <div class="setting-info"><div class="setting-title">字体大小</div><div class="setting-desc">即时缩放界面，第 2 档为默认</div></div>
               <div class="range-wrap"><input type="range" id="setFontSize" data-setting="fontSize" data-label="字体大小" min="0" max="2" step="1" value="1"><div class="range-ticks"><span>小</span><span id="fontSizeLabel">默认</span><span>大</span></div></div>
             </div>
             <div class="setting-row">
@@ -966,15 +966,15 @@
           <div class="settings-group-label">权限</div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">允许锁屏运行</div><div class="setting-desc">选择锁屏后的运行方式，保障转发链路持续工作</div></div>
+              <div class="setting-info"><div class="setting-title">允许锁屏运行</div><div class="setting-desc">锁屏运行为记录偏好；Windows 下防休眠在转发中保持唤醒</div></div>
               <select class="input" data-setting="lockRun" data-label="允许锁屏运行" style="width:130px"><option value="off">关闭</option><option value="on">开启</option></select>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">运行时防止系统休眠</div><div class="setting-desc">转发任务运行时保持电脑唤醒状态</div></div>
+              <div class="setting-info"><div class="setting-title">运行时防止系统休眠</div><div class="setting-desc">Windows 下转发任务运行时保持唤醒；macOS / Linux 记录偏好不生效</div></div>
               <label class="switch"><input type="checkbox" data-setting="noSleep" data-label="防止系统休眠"><span class="track"></span></label>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">网络代理</div><div class="setting-desc">网络异常时可切换连接方式，修改后立即生效</div></div>
+              <div class="setting-info"><div class="setting-title">网络代理</div><div class="setting-desc">仅记录偏好；TCP/UDP 透明转发不经代理，当前不改变实际链路</div></div>
               <select class="input" data-setting="proxy" data-label="网络代理" style="width:150px"><option value="direct">直接连接</option><option value="system">使用系统代理</option><option value="custom">自定义代理</option></select>
             </div>
           </div>
@@ -996,7 +996,7 @@
               <input class="input" type="number" min="0" data-setting="defaultTimeout" data-label="接收超时" style="width:100px">
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">断线自动重连</div><div class="setting-desc">链路异常断开后自动尝试恢复连接</div></div>
+              <div class="setting-info"><div class="setting-title">断线自动重连</div><div class="setting-desc">当前版本仅记录偏好，断线后请手动重连</div></div>
               <label class="switch"><input type="checkbox" data-setting="autoReconnect" data-label="断线自动重连"><span class="track"></span></label>
             </div>
           </div>
@@ -1017,7 +1017,7 @@
           <div class="settings-group-label">外观</div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">主题</div><div class="setting-desc">原型固定为浅色主题，深色仅记录选项</div></div>
+              <div class="setting-info"><div class="setting-title">主题</div><div class="setting-desc">浅色 / 深色 / 跟随系统，即时生效</div></div>
               <select class="input" data-setting="theme" data-label="主题" style="width:130px"><option value="light">浅色</option><option value="dark">深色</option><option value="system">跟随系统</option></select>
             </div>
             <div class="setting-row">
@@ -1051,7 +1051,7 @@
             <div class="setting-row"><div class="setting-info"><div class="setting-title">清空显示区</div><div class="setting-desc">只清报文，不影响活动连接</div></div><div><span class="keycap">⌘</span> <span class="keycap">K</span></div></div>
             <div class="setting-row"><div class="setting-info"><div class="setting-title">切换发送区域</div><div class="setting-desc">在手动发送与实时数据之间切换</div></div><div><span class="keycap">⌘</span> <span class="keycap">⇧</span> <span class="keycap">S</span></div></div>
           </div>
-          <div class="help-callout">快捷键为原型演示项；当前窗口内可直接点击对应功能完成同样操作。</div>
+          <div class="help-callout">快捷键在当前窗口内生效；输入框/弹窗聚焦时不触发。Windows/Linux 用 Ctrl，macOS 用 ⌘</div>
         </section>
 
         <section class="settings-pane" data-pane="update">
@@ -1113,7 +1113,7 @@
               <button class="btn sm" id="openHelpFromSettings">打开帮助</button>
             </div>
           </div>
-          <div class="help-callout">本设置窗口为交互原型：控件可操作，但除标注项外不会写入真实系统配置。</div>
+          <div class="help-callout">偏好会保存到本机配置；受平台限制的项目以文字说明为准。</div>
         </section>
       </div>
     </div>
@@ -2382,7 +2382,7 @@
     const label = input.dataset.label || '设置';
     const message = input.type === 'checkbox'
       ? label + (value ? ' 已开启' : ' 已关闭')
-      : key === 'language' ? '界面语言已设为 ' + input.options[input.selectedIndex].textContent + '（原型界面保持中文演示）'
+      : key === 'language' ? '界面语言已设为 ' + input.options[input.selectedIndex].textContent
       : label + ' 已更新';
     toast(message);
   }));

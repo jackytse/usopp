@@ -103,23 +103,81 @@ impl TabMeta {
     }
 }
 
-/// serde 缺字段兜底：应用内自动更新检测默认开启。
-/// 旧版 usopp-config.txt 没有 autoCheckUpdate 字段，反序列化时用它回填 true，
-/// 与前端 settings.ts hydrate 的 ?? true 容错形成双保险。
+/// serde 逐字段缺字段兜底函数：只影响缺失字段，坏枚举由 normalize() 单独归一。
 fn default_true() -> bool {
     true
 }
+fn default_false() -> bool {
+    false
+}
+fn default_language() -> String {
+    "zh-CN".to_string()
+}
+fn default_font_size() -> u8 {
+    1
+}
+fn default_lock_run() -> String {
+    "off".to_string()
+}
+fn default_proxy() -> String {
+    "direct".to_string()
+}
+fn default_mode() -> String {
+    "TCP".to_string()
+}
+fn default_theme() -> String {
+    "light".to_string()
+}
+fn default_channel() -> String {
+    "stable".to_string()
+}
 
+/// 全局设置：与前端 GlobalSettings 的 20 字段一一对应（serde camelCase）。
+/// 每个字段都带独立 default：旧配置缺某字段时只回填该字段，不去整包回退到出厂配置。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalSettings {
+    #[serde(default = "default_false")]
     pub hex_display_default: bool,
+    #[serde(default = "default_true")]
     pub forward_default: bool,
+    #[serde(default = "default_true")]
     pub auto_scroll: bool,
+    #[serde(default = "default_false")]
     pub send_area_visible: bool,
     /// 启动后自动检测更新；缺省（旧配置）为 true。
     #[serde(default = "default_true")]
     pub auto_check_update: bool,
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default = "default_font_size")]
+    pub font_size: u8,
+    #[serde(default = "default_false")]
+    pub auto_start: bool,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    #[serde(default = "default_lock_run")]
+    pub lock_run: String,
+    #[serde(default = "default_true")]
+    pub no_sleep: bool,
+    #[serde(default = "default_proxy")]
+    pub proxy: String,
+    #[serde(default = "default_mode")]
+    pub default_mode: String,
+    #[serde(default = "default_false")]
+    pub auto_reconnect: bool,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "default_false")]
+    pub compact_mode: bool,
+    #[serde(default = "default_true")]
+    pub show_system_events: bool,
+    #[serde(default = "default_true")]
+    pub detailed_status: bool,
+    #[serde(default = "default_true")]
+    pub expand_groups: bool,
+    #[serde(default = "default_channel")]
+    pub channel: String,
 }
 
 impl Default for GlobalSettings {
@@ -130,6 +188,46 @@ impl Default for GlobalSettings {
             auto_scroll: true,
             send_area_visible: false,
             auto_check_update: true,
+            language: default_language(),
+            font_size: default_font_size(),
+            auto_start: false,
+            minimize_to_tray: true,
+            lock_run: default_lock_run(),
+            no_sleep: true,
+            proxy: default_proxy(),
+            default_mode: default_mode(),
+            auto_reconnect: false,
+            theme: default_theme(),
+            compact_mode: false,
+            show_system_events: true,
+            detailed_status: true,
+            expand_groups: true,
+            channel: default_channel(),
+        }
+    }
+}
+
+impl GlobalSettings {
+    /// 枚举白名单归一 + 字体档位 clamp；显式 false 不会被默认覆盖。
+    pub fn normalize(&mut self) {
+        self.font_size = self.font_size.min(2);
+        if !matches!(self.language.as_str(), "zh-CN" | "zh-TW" | "en-US") {
+            self.language = default_language();
+        }
+        if !matches!(self.lock_run.as_str(), "off" | "on") {
+            self.lock_run = default_lock_run();
+        }
+        if !matches!(self.proxy.as_str(), "direct" | "system" | "custom") {
+            self.proxy = default_proxy();
+        }
+        if !matches!(self.default_mode.as_str(), "TCP" | "UDP") {
+            self.default_mode = default_mode();
+        }
+        if !matches!(self.theme.as_str(), "light" | "dark" | "system") {
+            self.theme = default_theme();
+        }
+        if !matches!(self.channel.as_str(), "stable" | "beta") {
+            self.channel = default_channel();
         }
     }
 }
@@ -186,8 +284,9 @@ impl PersistedConfig {
         }
     }
 
-    /// 统一修正上限与活动标签等不变量。
+    /// 统一修正上限、活动标签与全局设置不变量。
     pub fn normalize(&mut self) {
+        self.global.normalize();
         if self.version == 0 {
             self.version = 1;
         }
@@ -237,6 +336,92 @@ mod tests {
         );
         let cfg = PersistedConfig::from_json(&disabled);
         assert!(!cfg.global.auto_check_update);
+    }
+
+    #[test]
+    fn legacy_config_fills_fifteen_new_fields_individually() {
+        // 旧 5 字段配置 + 无关的 timeoutSeconds：15 个新字段必须逐字段取默认值，
+        // 且旧配置里显式 false 不能被默认 true 覆盖。
+        let legacy = r#"{
+            "version": 1,
+            "tabs": [],
+            "activeTabId": "",
+            "global": {
+                "hexDisplayDefault": false,
+                "forwardDefault": true,
+                "autoScroll": true,
+                "sendAreaVisible": false,
+                "autoCheckUpdate": false,
+                "timeoutSeconds": 3
+            },
+            "sendHistory": []
+        }"#;
+        let cfg = PersistedConfig::from_json(legacy);
+        let defaults = GlobalSettings::default();
+        assert!(!cfg.global.auto_check_update, "显式 false 不被默认覆盖");
+        assert_eq!(cfg.global.language, defaults.language);
+        assert_eq!(cfg.global.font_size, defaults.font_size);
+        assert_eq!(cfg.global.auto_start, defaults.auto_start);
+        assert_eq!(cfg.global.minimize_to_tray, defaults.minimize_to_tray);
+        assert_eq!(cfg.global.lock_run, defaults.lock_run);
+        assert_eq!(cfg.global.no_sleep, defaults.no_sleep);
+        assert_eq!(cfg.global.proxy, defaults.proxy);
+        assert_eq!(cfg.global.default_mode, defaults.default_mode);
+        assert_eq!(cfg.global.auto_reconnect, defaults.auto_reconnect);
+        assert_eq!(cfg.global.theme, defaults.theme);
+        assert_eq!(cfg.global.compact_mode, defaults.compact_mode);
+        assert_eq!(cfg.global.show_system_events, defaults.show_system_events);
+        assert_eq!(cfg.global.detailed_status, defaults.detailed_status);
+        assert_eq!(cfg.global.expand_groups, defaults.expand_groups);
+        assert_eq!(cfg.global.channel, defaults.channel);
+        assert!(!cfg.to_json().expect("配置可序列化").contains("timeoutSeconds"));
+    }
+
+    #[test]
+    fn bad_enum_values_are_normalized_without_resetting_other_fields() {
+        let raw = r#"{
+            "version": 1,
+            "tabs": [],
+            "activeTabId": "",
+            "global": {
+                "theme": "auto",
+                "fontSize": 9,
+                "channel": "nightly",
+                "language": "fr-FR",
+                "lockRun": "maybe",
+                "proxy": "vpn",
+                "defaultMode": "HTTP",
+                "forwardDefault": false,
+                "autoScroll": false
+            },
+            "sendHistory": []
+        }"#;
+        let cfg = PersistedConfig::from_json(raw);
+        assert_eq!(cfg.global.theme, "light");
+        assert_eq!(cfg.global.font_size, 2);
+        assert_eq!(cfg.global.channel, "stable");
+        assert_eq!(cfg.global.language, "zh-CN");
+        assert_eq!(cfg.global.lock_run, "off");
+        assert_eq!(cfg.global.proxy, "direct");
+        assert_eq!(cfg.global.default_mode, "TCP");
+        // 坏枚举只归一自身，不把同包其它字段打回默认。
+        assert!(!cfg.global.forward_default);
+        assert!(!cfg.global.auto_scroll);
+    }
+
+    #[test]
+    fn font_size_is_clamped_to_zero_two_range() {
+        let mut settings = GlobalSettings::default();
+        settings.font_size = 200;
+        settings.normalize();
+        assert_eq!(settings.font_size, 2);
+        settings.font_size = 0;
+        settings.normalize();
+        assert_eq!(settings.font_size, 0);
+        let parsed = PersistedConfig::from_json(
+            r#"{"version":1,"tabs":[],"activeTabId":"","global":{"fontSize":99},"sendHistory":[]}"#,
+        );
+        assert_eq!(parsed.global.font_size, 2);
     }
 
     #[test]

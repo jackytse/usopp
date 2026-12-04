@@ -84,6 +84,17 @@ export interface SendHistoryEntry {
   timestampMs: number;
 }
 
+/** 开机自启 / 代理 / 主题等枚举字段统一用字符串承载，坏值由归一层白名单兜底。 */
+export type SettingsLanguage = "zh-CN" | "zh-TW" | "en-US";
+export type SettingsLockRun = "off" | "on";
+export type SettingsProxy = "direct" | "system" | "custom";
+export type SettingsTheme = "light" | "dark" | "system";
+export type SettingsChannel = "stable" | "beta";
+
+/**
+ * 全局设置：20 字段，与 Rust GlobalSettings（serde camelCase）一一对应。
+ * 新增字段全部按「缺省即默认」处理，旧配置可逐字段升级。
+ */
 export interface GlobalSettings {
   hexDisplayDefault: boolean;
   forwardDefault: boolean;
@@ -91,7 +102,54 @@ export interface GlobalSettings {
   sendAreaVisible: boolean;
   /** 启动后自动检测更新（默认开）；旧配置缺该字段时 hydrate 回退为 true */
   autoCheckUpdate: boolean;
+  language: SettingsLanguage | string;
+  /** 字体档位 0/1/2，分别对应 zoom 0.9/1/1.1。 */
+  fontSize: number;
+  autoStart: boolean;
+  minimizeToTray: boolean;
+  lockRun: SettingsLockRun | string;
+  noSleep: boolean;
+  proxy: SettingsProxy | string;
+  defaultMode: RelayMode | string;
+  autoReconnect: boolean;
+  theme: SettingsTheme | string;
+  compactMode: boolean;
+  showSystemEvents: boolean;
+  detailedStatus: boolean;
+  expandGroups: boolean;
+  channel: SettingsChannel | string;
 }
+
+/**
+ * 原型 appSettings 的镜像结构：3 个 UI 别名沿用原型 data-setting 名称。
+ * 与 GlobalSettings 的字段一一对应，只是键名不同。
+ */
+export interface UiSettingsSnapshot {
+  defaultHex: boolean;
+  defaultForward: boolean;
+  autoScroll: boolean;
+  autoUpdate: boolean;
+  language: string;
+  fontSize: number;
+  autoStart: boolean;
+  minimizeToTray: boolean;
+  lockRun: string;
+  noSleep: boolean;
+  proxy: string;
+  defaultMode: string;
+  autoReconnect: boolean;
+  theme: string;
+  compactMode: boolean;
+  showSystemEvents: boolean;
+  detailedStatus: boolean;
+  expandGroups: boolean;
+  channel: string;
+  sendAreaVisible: boolean;
+}
+
+/** UI data-setting 键与 GlobalSettings 键的并集（含 3 个历史别名）。 */
+export type SettingsUIKey = keyof UiSettingsSnapshot | keyof GlobalSettings;
+export type SettingsValue = boolean | number | string;
 
 export interface PersistedConfig {
   version: number;
@@ -126,6 +184,10 @@ export function createUdpConfig(forwardEnabled = true): UdpConfig {
   };
 }
 
+/**
+ * 全局设置唯一默认值来源（TS 侧）；Rust 侧对应 GlobalSettings::default()。
+ * 任何新增代码都不得复制这里的字面量。
+ */
 export function createDefaultSettings(): GlobalSettings {
   return {
     hexDisplayDefault: false,
@@ -133,5 +195,20 @@ export function createDefaultSettings(): GlobalSettings {
     autoScroll: true,
     sendAreaVisible: false,
     autoCheckUpdate: true,
+    language: "zh-CN",
+    fontSize: 1,
+    autoStart: false,
+    minimizeToTray: true,
+    lockRun: "off",
+    noSleep: true,
+    proxy: "direct",
+    defaultMode: "TCP",
+    autoReconnect: false,
+    theme: "light",
+    compactMode: false,
+    showSystemEvents: true,
+    detailedStatus: true,
+    expandGroups: true,
+    channel: "stable",
   };
 }

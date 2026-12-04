@@ -26,6 +26,12 @@ import { createPinia, setActivePinia } from "pinia";
 import type { ApiResponse, RelayDataEventPayload } from "@/types/events";
 import type { RuntimeSnapshotPayload } from "@/types/runtime";
 import type { SystemEventKind } from "@/types/views";
+import type {
+  GlobalSettings,
+  SettingsUIKey,
+  SettingsValue,
+  UiSettingsSnapshot,
+} from "@/types/relay";
 import {
   mapDataEvent,
   mapInstanceStatus,
@@ -48,6 +54,15 @@ import { invokeCommand } from "@/utils/ipc";
 import { isWindows } from "@/utils/platform";
 import { bucketStartOf, seriesToPoints } from "@/utils/chart";
 import { isRepeatableSystemStatus } from "@/utils/format";
+import {
+  normalizeSettings,
+  normalizeUiValue,
+  SETTING_DEFAULTS,
+  SETTING_KEY_MAP,
+  uiSnapshotOf,
+} from "@/utils/settings";
+import { applyVisualAll } from "@/utils/visualSettings";
+import { installShortcuts } from "@/utils/shortcuts";
 
 /**
  * Tauri 桌面窗口采用 Overlay 标题栏，原生提供红黄绿窗口按钮；
@@ -315,7 +330,10 @@ function createExitConfirmDialog(): ExitConfirmDialog | null {
   function open(): void {
     if (isOpen) return;
     isOpen = true;
-    lastFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    lastFocused =
+      typeof HTMLElement !== "undefined" && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     mask.classList.add("open");
     document.addEventListener("keydown", onKeyDown);
     // 破坏性操作默认聚焦「取消」，键盘用户不会误触退出。
@@ -382,6 +400,15 @@ async function setupExitConfirmation(): Promise<void> {
     _exitConfirmationUnlisten = await getCurrentWindow().onCloseRequested((event) => {
       if (exitConfirmed) return;
       event.preventDefault();
+      // minimizeToTray=on：直接隐藏并跳过退出确认；off：保留既有确认后 close() 链路。
+      if (settings.minimizeToTray) {
+        void getCurrentWindow()
+          .hide()
+          .catch((error: unknown) => {
+            console.warn("[usopp] 隐藏窗口失败:", error);
+          });
+        return;
+      }
       dialog.open();
     });
   } catch (error) {
@@ -526,6 +553,20 @@ export interface UsoppBridge {
   updateConfig(task: PrototypeTaskLike, key: string, value: unknown): void;
   /** 修改自动滚动偏好并落盘，供实时数据页 checkbox / 用户上滚关闭时调用。 */
   setAutoScroll(enabled: boolean): void;
+  /** 设置写操作的唯一入口：归一 → 写 store → 落盘 → 副作用。 */
+  applySetting(key: SettingsUIKey, value: unknown): Promise<boolean>;
+  /** 批量应用 UI 快照（启动恢复 / reset 使用）。 */
+  applyAllSettings(partial?: Partial<UiSettingsSnapshot>): Promise<UiSettingsSnapshot>;
+  /** 全部设置恢复默认：只改偏好，不动已有任务；落盘成功后才 toast。 */
+  resetSettings(): Promise<UiSettingsSnapshot>;
+  /** 只读 UI 快照。 */
+  getSettings(): UiSettingsSnapshot;
+  /** 重放主题 / 字体 / 紧凑副作用。 */
+  applyVisualAll(): void;
+  /** 按 noSleep 与运行中任务状态做边沿同步。 */
+  syncSleepInhibition(): Promise<void>;
+  /** 原型任务快照落盘（托盘退出前调用）。 */
+  persistPrototypeTasks(): void;
   perform(task: PrototypeTaskLike, action: WireAction, payload?: unknown): Promise<WireResult>;
 }
 
@@ -544,6 +585,15 @@ declare global {
     __usoppSampleMemory?: () => void;
     /** 启动时把持久化的自动滚动偏好同步到原型 checkbox / appSettings。 */
     __usoppApplyAutoScroll?: (enabled: boolean) => void;
+    /** 启动时/复位时把完整 20 字段 UI 快照同步到原型 appSettings 并重绘。 */
+    __usoppApplySettings?: (snapshot: UiSettingsSnapshot) => void;
+    /** 设置写入失败与复位成功提示；原型 toast 不存在时降级为 console.warn。 */
+    __usoppToast?: (message: string, warn?: boolean) => void;
+    /** 多语言渲染层：由 index.html 的 module script 先于本桥接模块装载。 */
+    __usoppI18n?: {
+      setLocale(value: unknown): unknown;
+      getLocale?(): string;
+    };
     /** 由 Vite 在 HTML 转换阶段注入，与 package.json 的 version 保持一致。 */
     USOPP_VERSION?: string;
   }
@@ -940,7 +990,239 @@ async function refreshMemoryChart(): Promise<void> {
   }
 }
 
-restoreWiredTaskIds();
+/* ==================== 设置单一入口与启动恢复 ==================== */
+
+/** UI 快照 → GlobalSettings 补丁（3 个别名在这里还原为字段名）。 */
+function settingsFromUi(snapshot: Partial<UiSettingsSnapshot>): Partial<GlobalSettings> {
+  const patch: Record<string, unknown> = {};
+  for (const [uiKey, value] of Object.entries(snapshot)) {
+    const settingsKey = SETTING_KEY_MAP[uiKey as SettingsUIKey];
+    if (settingsKey) patch[settingsKey] = value;
+  }
+  return patch as Partial<GlobalSettings>;
+}
+
+function notify(message: string, warn = false): void {
+  if (typeof window !== "undefined" && typeof window.__usoppToast === "function") {
+    window.__usoppToast(message, warn);
+  } else if (warn) {
+    console.warn(`[usopp] ${message}`);
+  }
+}
+
+/** 把运行期真源镜像回原型 appSettings（hook 未就绪时静默跳过）。 */
+function applySettingsToPrototype(): void {
+  if (typeof window === "undefined" || typeof window.__usoppApplySettings !== "function") return;
+  window.__usoppApplySettings(uiSnapshotOf(settings.snapshot()));
+}
+
+/** 语言偏好下发到渲染层；原型预览没有 module script 时静默跳过。 */
+function syncLanguage(value: string): void {
+  if (typeof window === "undefined" || typeof window.__usoppI18n?.setLocale !== "function") return;
+  window.__usoppI18n.setLocale(value);
+}
+
+function readChannelMirror(): "stable" | "beta" | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const value = localStorage.getItem(UPDATE_CHANNEL_KEY);
+    return value === "beta" || value === "stable" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function syncChannelMirror(channel: string): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(UPDATE_CHANNEL_KEY, channel === "beta" ? "beta" : "stable");
+    }
+  } catch {
+    // 隐私模式 / 配额耗尽：镜像失败不影响真源。
+  }
+}
+
+/** 防休眠边沿跟踪：只在 noSleep 或运行态变化导致目标值翻转时调用原生命令。 */
+let sleepInhibitionActive = false;
+async function syncSleepInhibition(): Promise<void> {
+  const tasks =
+    typeof window !== "undefined" && Array.isArray(window.__usoppTasks) ? window.__usoppTasks : [];
+  const runningWired = tasks.some((task) => !!task && isWired(task.id) && task.running === true);
+  const next = settings.noSleep && runningWired;
+  if (next === sleepInhibitionActive) return;
+  if (!isTauri) {
+    sleepInhibitionActive = next;
+    return;
+  }
+  const response = await invokeCommand<void>("set_sleep_inhibition", { active: next });
+  if (response.code !== 0) {
+    console.warn("[usopp] 防休眠设置失败（已保留当前偏好）:", response.message);
+    return;
+  }
+  sleepInhibitionActive = next;
+}
+
+/** systemEffects=true 仅在用户显式改设置时调用（启动恢复只读系统真值，不反向写系统）。 */
+function applySideEffects(key: SettingsUIKey, value: SettingsValue, systemEffects: boolean): void {
+  const settingsKey = SETTING_KEY_MAP[key];
+  if (settingsKey === "theme" || settingsKey === "fontSize" || settingsKey === "compactMode") {
+    applyVisualAll(settings.snapshot());
+  } else if (settingsKey === "language") {
+    syncLanguage(String(value));
+  } else if (settingsKey === "channel") {
+    syncChannelMirror(String(value));
+  } else if (settingsKey === "noSleep") {
+    void syncSleepInhibition();
+  } else if (settingsKey === "autoStart" && systemEffects && isTauri) {
+    void invokeCommand<void>("autostart_set", { enabled: value === true }).then((response) => {
+      if (response.code !== 0) {
+        console.warn("[usopp] 设置开机自启失败（已保留当前偏好）:", response.message);
+      }
+    });
+  }
+}
+
+/** 批量归一 + 可选一次落盘 + 幂等副作用 + 原型镜像。 */
+async function commitUiSnapshot(snapshot: UiSettingsSnapshot, persist: boolean): Promise<boolean> {
+  const normalized = normalizeSettings(settingsFromUi(snapshot));
+  settings.hydrate(normalized);
+  let saved = true;
+  if (persist && isTauri) saved = await appState.savePersistedConfig();
+  applyVisualAll(normalized);
+  syncChannelMirror(normalized.channel);
+  syncLanguage(normalized.language);
+  applySettingsToPrototype();
+  return saved;
+}
+
+async function applySetting(key: SettingsUIKey, value: unknown): Promise<boolean> {
+  const normalizedValue = normalizeUiValue(key, value);
+  const settingsKey = SETTING_KEY_MAP[key];
+  (settings as unknown as Record<string, unknown>)[settingsKey] = normalizedValue;
+  // 浏览器预览没有原生 IPC：跳过落盘与失败提示，偏好仍在运行期真源中生效。
+  const saved = isTauri ? await appState.savePersistedConfig() : true;
+  applySideEffects(key, normalizedValue, true);
+  applySettingsToPrototype();
+  if (!saved) notify("设置保存失败，请检查本机配置是否可写", true);
+  return saved;
+}
+
+async function applyAllSettings(
+  partial?: Partial<UiSettingsSnapshot>,
+): Promise<UiSettingsSnapshot> {
+  const merged = uiSnapshotOf(settings.snapshot());
+  if (partial) Object.assign(merged, partial);
+  await commitUiSnapshot(merged, true);
+  return uiSnapshotOf(settings.snapshot());
+}
+
+async function resetSettings(): Promise<UiSettingsSnapshot> {
+  const saved = await commitUiSnapshot(uiSnapshotOf(SETTING_DEFAULTS as GlobalSettings), true);
+  // 复位同样重放自启与防休眠副作用；失败只 warn，不阻断复位结果。
+  if (isTauri) {
+    void invokeCommand<void>("autostart_set", { enabled: false }).then((response) => {
+      if (response.code !== 0) console.warn("[usopp] 复位开机自启失败:", response.message);
+    });
+  }
+  await syncSleepInhibition();
+  if (saved) notify("设置已恢复默认值");
+  else notify("设置已恢复默认值，但保存失败，请检查本机配置", true);
+  return uiSnapshotOf(settings.snapshot());
+}
+
+/**
+ * 启动恢复顺序（强约束）：load_config → hydrate → 应用全部设置 →
+ * autostart_state 系统真值回填 → restoreWiredTaskIds → 自动更新检查 / 防休眠。
+ * 必须在 restoreWiredTaskIds 内 appState.hydrate 之前完成，否则磁盘偏好被默认快照覆盖。
+ */
+async function bootstrapSettings(): Promise<void> {
+  let loaded = false;
+  if (isTauri) {
+    const response = await invokeCommand<PersistedConfig>("load_config");
+    if (response.code === 0 && response.data) {
+      const config = response.data;
+      const rawChannel = (config.global as unknown as Record<string, unknown> | undefined)?.channel;
+      const global = normalizeSettings(config.global);
+      // 旧配置没有 channel 时，兼容镜像中的 beta 偏好仍然有效。
+      if (typeof rawChannel !== "string") {
+        const mirror = readChannelMirror();
+        if (mirror) global.channel = mirror;
+      }
+      config.global = global;
+      appState.hydrate(config);
+      loaded = true;
+    } else {
+      console.warn("[usopp] 配置读取失败，使用默认偏好:", response.message);
+    }
+  }
+  if (!loaded) {
+    // load_config 不可用时，localStorage 的 autoScroll / channel 作为兼容兜底。
+    const snapshot = readPrototypeSnapshot();
+    if (typeof snapshot?.autoScroll === "boolean") settings.autoScroll = snapshot.autoScroll;
+    const mirror = readChannelMirror();
+    if (mirror) settings.channel = mirror;
+  }
+  await commitUiSnapshot(uiSnapshotOf(settings.snapshot()), false);
+
+  if (isTauri) {
+    const response = await invokeCommand<boolean>("autostart_state");
+    if (response.code === 0 && typeof response.data === "boolean") {
+      if (response.data !== settings.autoStart) {
+        // 系统真值优先：回填配置并落盘，不擅自改写系统注册。
+        settings.autoStart = response.data;
+        await appState.savePersistedConfig();
+        applySettingsToPrototype();
+      }
+    } else {
+      console.warn("[usopp] 自启状态读取失败（保留配置偏好）:", response.message);
+    }
+  }
+
+  restoreWiredTaskIds();
+  void syncSleepInhibition();
+  if (isTauri && settings.autoCheckUpdate) {
+    void checkUpdate().catch((error: unknown) => {
+      console.warn("[usopp] 自动检查更新失败:", error);
+    });
+  }
+}
+
+/** 捕获阶段接管恢复默认按钮：零 index.html 结构性改动。 */
+function setupResetCapture(): void {
+  if (typeof document === "undefined") return;
+  document.addEventListener(
+    "click",
+    (event) => {
+      const target = event.target as { closest?: (selector: string) => unknown } | null;
+      if (typeof target?.closest !== "function" || !target.closest("#resetSettings")) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      void bridge.resetSettings();
+    },
+    true,
+  );
+}
+
+/** 托盘退出：先落盘原型任务与配置，再 destroy（不触发 close-requested）。 */
+async function setupTrayExitListener(): Promise<void> {
+  if (!isTauri) return;
+  try {
+    await listen<void>("usopp://tray-exit", async () => {
+      persistPrototypeTasks();
+      await appState.savePersistedConfig();
+      try {
+        const windowApi = await import("@tauri-apps/api/window");
+        await windowApi.getCurrentWindow().destroy();
+      } catch (error) {
+        console.warn("[usopp] 托盘退出销毁窗口失败:", error);
+      }
+    });
+  } catch (error) {
+    console.warn("[usopp] 托盘退出事件监听失败:", error);
+  }
+}
+
+void bootstrapSettings();
 if (typeof window !== "undefined" && typeof document !== "undefined") {
   // 唯一 1s 时钟：原有落盘逻辑保持不变，桌面端转发中复用同一 tick 主动刷新状态。
   window.setInterval(() => {
@@ -1172,7 +1454,9 @@ function createTask(mode: RelayMode, task: PrototypeTaskLike): string {
 async function checkUpdate(): Promise<string> {
   const appVersion = window.USOPP_VERSION ?? "0.0.0";
   if (!isTauri) return `已是最新版本 v${appVersion}`;
-  const channel = localStorage.getItem(UPDATE_CHANNEL_KEY) === "beta" ? "beta" : "stable";
+  // 更新渠道真源是 settings.channel；localStorage 只作兼容镜像并双向校正。
+  const channel = settings.channel === "beta" ? "beta" : "stable";
+  syncChannelMirror(channel);
   const response = await invokeCommand<UpdateInfo>("updater_check", { channel });
   if (response.code !== 0) return `检测更新失败：${response.message}`;
   if (!response.data) return "已是最新版本";
@@ -1421,6 +1705,16 @@ async function perform(
     syncTask(task);
   }
 
+  // 转发启停改变运行态：同步防休眠边沿（内部按目标值去重，非运行中不调用原生命令）。
+  if (
+    action === "toggleRun" ||
+    action === "connect" ||
+    action === "disconnect" ||
+    action === "listen" ||
+    action === "stoplisten"
+  ) {
+    void syncSleepInhibition();
+  }
   if (ok) return { ok: true, message: successMessage };
   const latestError = appState.lastError;
   const hasFreshError = latestError != null && latestError.sequence > previousErrorSequence;
@@ -1649,15 +1943,30 @@ const bridge: UsoppBridge = {
     persistPrototypeTasks();
     void appState.savePersistedConfig();
   },
+  applySetting,
+  applyAllSettings,
+  resetSettings,
+  getSettings: (): UiSettingsSnapshot => uiSnapshotOf(settings.snapshot()),
+  applyVisualAll: (): void => {
+    applyVisualAll(settings.snapshot());
+  },
+  syncSleepInhibition,
+  persistPrototypeTasks,
   perform,
 };
 
 window.__usopp = bridge;
 // 内存采样由原型的 1s 时钟驱动（概览活动页可见时），避免占用 bridge 状态刷新 IPC 通道。
 window.__usoppSampleMemory = () => void refreshMemoryChart();
+setupResetCapture();
+// 窗口内快捷键在桌面端与浏览器预览端均注册；没有全局快捷键插件。
+installShortcuts(isMacOS, (visible) => {
+  void applySetting("sendAreaVisible", visible);
+});
 if (isTauri) {
   void registerRelayEvents();
   void setupExitConfirmation();
+  void setupTrayExitListener();
   setupSettingsModalShortcut();
   setupWindowsWindowControls();
 }
