@@ -1,6 +1,6 @@
 {
   "name": "usopp",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "description": "TCP/UDP 数据中转工具 - Tauri v2 + 原型 HTML + Pinia + Vite+",
   "type": "module",
