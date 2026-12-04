@@ -1,7 +1,9 @@
 ﻿# usopp Windows 发布构建：NSIS setup.exe + .sig + 便携 zip 兜底。
 #
 # 参考 zoro 的 ci/win-build.ps1，差异点：
-#   - release 编译缓存目录 $env:USERPROFILE\.cache\usopp-target（zoro 为 zoro-target）；
+#   - release 编译缓存目录必须放在 Windows 系统目录之外（zoro 为 USERPROFILE 下的
+#     zoro-target）；SYSTEM 身份的 runner 上 USERPROFILE/TEMP 都在 C:\Windows 内，
+#     32 位 NSIS/WiX 会被 WOW64 重定向坑到，详见下方 CARGO_TARGET_DIR 段落；
 #   - 附件名 usopp-<ver>-windows-amd64-setup.exe / usopp-<ver>-windows-amd64.zip；
 #     便携 README 里的配置路径 identifier 改为 cool.usopp.desktop；
 #   - ⚠️ 所有 tauri build 必须走 `pnpm tauri build`（scripts/tauri.js 包装器），
@@ -49,10 +51,50 @@ $UserPath = [Environment]::GetEnvironmentVariable("PATH", "User")
 if ($UserPath) { $env:PATH = "$env:PATH;$UserPath" }
 Write-Host "node: $(node -v)"
 
-# 与 Mac 节点同理：宿主 USERPROFILE 持久，把 release 编译产物放在固定目录，
-# 跨构建复用；cargo 按指纹增量编译，commit 变化只会重编变动的 crate
-$env:CARGO_TARGET_DIR = "$env:USERPROFILE\.cache\usopp-target"
-$TargetRoot = $env:CARGO_TARGET_DIR
+# 与 Mac 节点同理：把 release 编译产物放在固定目录，跨构建复用；cargo 按指纹
+# 增量编译，commit 变化只会重编变动的 crate。
+# ⚠️ 但该目录绝不能落在 Windows 系统目录内：本 runner 以 SYSTEM 身份运行，
+#    USERPROFILE = C:\Windows\system32\config\systemprofile，TEMP = C:\Windows\TEMP。
+#    NSIS/WiX 是 32 位程序，WOW64 文件系统重定向会让它们找不到系统目录里
+#    target\release\.tauri 下的打包工具，tauri 直接报 "the bundler tools directory
+#    is inside the Windows system directory"。因此按优先级挑一个可写、且不在
+#    %WINDIR% 下的目录：固定持久缓存 → CI workspace → 脚本所在仓库根。
+function Test-InWindowsDir {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $true }
+    try {
+        $Full = [System.IO.Path]::GetFullPath($Path)
+        $WinDirRaw = if ($env:WINDIR) { $env:WINDIR } else { "C:\Windows" }
+        $Win = [System.IO.Path]::GetFullPath($WinDirRaw)
+        return $Full.StartsWith($Win + [System.IO.Path]::DirectorySeparatorChar,
+                                [System.StringComparison]::OrdinalIgnoreCase)
+    } catch { return $true }
+}
+
+$CandidateTargets = @("C:\ci-cache\usopp-target")
+if ($env:CNB_WORKSPACE) { $CandidateTargets += (Join-Path $env:CNB_WORKSPACE ".cache\usopp-target") }
+$CandidateTargets += (Join-Path (Split-Path -Parent $PSScriptRoot) ".cache\usopp-target")
+
+$TargetRoot = $null
+foreach ($candidate in $CandidateTargets) {
+    if (Test-InWindowsDir $candidate) {
+        Write-Host "跳过系统目录内的 target 候选: $candidate" -ForegroundColor Yellow
+        continue
+    }
+    try {
+        New-Item -ItemType Directory -Path $candidate -Force -ErrorAction Stop | Out-Null
+        $TargetRoot = $candidate
+        break
+    } catch {
+        Write-Host "target 候选不可写: $candidate，尝试下一个" -ForegroundColor Yellow
+    }
+}
+if (-not $TargetRoot) {
+    Write-Host "== FAIL: 找不到可写的非系统目录作为 CARGO_TARGET_DIR（NSIS/WiX 无法在系统目录内打包）" -ForegroundColor Red
+    exit 1
+}
+$env:CARGO_TARGET_DIR = $TargetRoot
+Write-Host "CARGO_TARGET_DIR: $TargetRoot"
 
 # ---------- 1. 版本一致性 ----------
 $Version = node -p "require('./src-tauri/tauri.conf.json').version"
@@ -102,12 +144,20 @@ Write-Host ("编译耗时: {0}s" -f ([int]([DateTime]::Now - $StartAt).TotalSeco
 #   2. PS 5.1 向原生命令传含双引号的参数有引号转义坑，JSON 内嵌引号会被
 #      拼坏；文件路径无空格无引号，天然安全。
 # 注意：--config 与路径必须作为两个独立参数传（不能用
-# $UpdaterConfig = "--config xxx" 拼接——PS 5.1 会把含空格的字符串变量当作
+# $BuildConfigPath = "--config xxx" 拼接——PS 5.1 会把含空格的字符串变量当作
 # 单个参数加引号传给原生命令，tauri 收到 flag 与值粘连的参数直接报错）。
+#
+# useLocalToolsDir=true：把 NSIS/WiX 工具缓存固定到 target\.tauri。默认缓存目录
+# （SYSTEM 用户下为 C:\Windows\system32\config\systemprofile\AppData\Local）在
+# 系统目录内，32 位打包工具在 WOW64 重定向下找不到自己的文件；target 已移到
+# 非系统目录，工具随之落到可访问位置。普通 nsis、updater nsis 及失败重试
+# 三条命令统一走这份配置。
+$BuildConfigPath = ".tauri-updater-config.json"
 if ($env:TAURI_SIGNING_PRIVATE_KEY) {
-    Set-Content -Path .tauri-updater-config.json -Value '{"bundle":{"createUpdaterArtifacts":true}}' -Encoding ascii
+    Set-Content -Path $BuildConfigPath -Value '{"bundle":{"createUpdaterArtifacts":true,"useLocalToolsDir":true}}' -Encoding ascii
     Write-Host "检测到签名密钥，开启应用内更新产物"
 } else {
+    Set-Content -Path $BuildConfigPath -Value '{"bundle":{"useLocalToolsDir":true}}' -Encoding ascii
     Write-Host "未配置 TAURI_SIGNING_PRIVATE_KEY，跳过更新包签名（应用内更新将无 Windows 条目）"
 }
 
@@ -137,11 +187,14 @@ function Repair-ToolDir {
     # 扩展名，是杀软的重点误删对象（zoro v0.1.9 实测 makensis.exe 完整但 Stubs
     # 目录整个被删，报 reading stub zlib-amd64-unicode）。目录缺失时把
     # NSIS 本体与 share 一起删掉，tauri 会重新下载完整副本。
-    $StubsDir = Join-Path $env:LOCALAPPDATA "tauri\share\nsis\Stubs"
+    # 工具根目录随 useLocalToolsDir 变化（target\.tauri 或 %LOCALAPPDATA%\tauri），
+    # 从 ToolDir 的父目录推导，避免新布局下检查到旧位置而漏修复。
+    $ToolsRoot = Split-Path -Parent $ToolDir
+    $StubsDir = Join-Path $ToolsRoot "share\nsis\Stubs"
     if ($MainExe -eq "makensis.exe" -and -not (Test-Path (Join-Path $StubsDir "*"))) {
         Write-Host "检测到 NSIS Stubs 目录缺失（杀软误删），删除工具目录强制重新下载..." -ForegroundColor Yellow
         Remove-Item -Recurse -Force $ToolDir -ErrorAction SilentlyContinue
-        Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA "tauri\share\nsis") -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force (Join-Path $ToolsRoot "share\nsis") -ErrorAction SilentlyContinue
         return $true
     }
     Write-Host "解除 $ToolDir 的 MOTW 标记后重试..." -ForegroundColor Yellow
@@ -150,18 +203,21 @@ function Repair-ToolDir {
     return $true
 }
 
-if ($env:TAURI_SIGNING_PRIVATE_KEY) {
-    pnpm tauri build --bundles nsis --config .tauri-updater-config.json
-} else {
-    pnpm tauri build --bundles nsis
-}
+pnpm tauri build --bundles nsis --config $BuildConfigPath
 if ($LASTEXITCODE -eq 0) {
     $HasNsis = $true
 } else {
     # tauri 只报一句 "Failed to bundle app with makensis"，真实报错被吞掉。
     # 打三行诊断进 CI 日志：工具目录内容（看 makensis 是否被杀软截断/疫苗化）、
-    # MOTW 标记、直接调用 makensis 的退出码。
-    $NsisToolDir = Join-Path $env:LOCALAPPDATA "tauri\NSIS"
+    # MOTW 标记、直接调用 makensis 的退出码。工具目录必须在这里（打包之后）
+    # 探测：useLocalToolsDir=true 时落在 target\.tauri 或 target\release\.tauri
+    # （tauri-bundler 版本间路径略有差异），旧的 %LOCALAPPDATA%\tauri 也一并兼容。
+    $NsisToolDir = @(
+        (Join-Path $TargetRoot "release\.tauri\NSIS"),
+        (Join-Path $TargetRoot ".tauri\NSIS"),
+        (Join-Path $env:LOCALAPPDATA "tauri\NSIS")
+    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (-not $NsisToolDir) { $NsisToolDir = Join-Path $TargetRoot "release\.tauri\NSIS" }
     Write-Host "WARN: nsis 打包失败，诊断信息：" -ForegroundColor Yellow
     if (Test-Path $NsisToolDir) {
         Get-ChildItem $NsisToolDir -File -ErrorAction SilentlyContinue |
@@ -182,16 +238,12 @@ if ($LASTEXITCODE -eq 0) {
     }
     # 自修复重试：截断 → 删目录让 tauri 重新下载；MOTW → 解除标记
     if (Repair-ToolDir -ToolDir $NsisToolDir -MainExe "makensis.exe" -MinSize 100KB) {
-        if ($env:TAURI_SIGNING_PRIVATE_KEY) {
-            pnpm tauri build --bundles nsis --config .tauri-updater-config.json
-        } else {
-            pnpm tauri build --bundles nsis
-        }
+        pnpm tauri build --bundles nsis --config $BuildConfigPath
         if ($LASTEXITCODE -eq 0) { $HasNsis = $true }
     }
     if (-not $HasNsis) {
         Write-Host "WARN: 跳过 nsis 安装包。若需恢复安装包产物，请在构建机安全软件中" -ForegroundColor Yellow
-        Write-Host "      把 $env:LOCALAPPDATA\tauri 目录加入信任/白名单。" -ForegroundColor Yellow
+        Write-Host "      把 $TargetRoot\.tauri 目录加入信任/白名单。" -ForegroundColor Yellow
     }
 }
 
@@ -234,10 +286,7 @@ if ($Assets.Count -eq 0) {
         exit 1
     }
     Write-Host ("  主程序: {0} ({1:N1} MB)" -f $MainExe.FullName, ($MainExe.Length / 1MB))
-    $Stage = Join-Path $env:TEMP "usopp-portable"
-    if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
-    New-Item -ItemType Directory $Stage | Out-Null
-    Copy-Item $MainExe.FullName (Join-Path $Stage "usopp.exe")
+    # 暂存目录与压缩逻辑见下方重试循环（唯一 GUID 目录 + .NET ZipFile）。
     $Readme = @"
 Usopp ${Version} (Windows 便携版)
 
@@ -250,11 +299,53 @@ Usopp ${Version} (Windows 便携版)
     如缺失请安装 https://go.microsoft.com/fwlink/p/?LinkId=2124703 ）；
   - 首次运行后，配置文件位于 %APPDATA%\cool.usopp.desktop\config.json。
 "@
-    $Readme | Out-File (Join-Path $Stage "README.txt") -Encoding utf8
     $ZipName = "usopp-${Version}-windows-amd64.zip"
-    Compress-Archive -Path (Join-Path $Stage "*") -DestinationPath (Join-Path $AssetDir $ZipName) -Force
+    $ZipPath = Join-Path $AssetDir $ZipName
+
+    # 直接调 .NET ZipFile，而非 Compress-Archive：后者在 PS 5.1 下用通配符展开
+    # 源目录，刚写完、仍被 Defender / 残留进程短暂锁定的 exe 会抛
+    # "文件 ...\usopp.exe 正由另一进程使用"；固定同名 Stage 还会撞上上次残留。
+    # 每次重试换一个 GUID 暂存目录 + 短退避，锁一般几百毫秒内释放。Stage 放在
+    # 已验证可写且非系统目录的 $TargetRoot 下（本 runner 的 TEMP 是 C:\Windows\TEMP）。
+    foreach ($asm in @("System.IO.Compression.FileSystem", "System.IO.Compression.ZipFile")) {
+        Add-Type -AssemblyName $asm -ErrorAction SilentlyContinue
+    }
+    $ZipOk = $false
+    for ($Attempt = 1; $Attempt -le 5 -and -not $ZipOk; $Attempt++) {
+        $Stage = Join-Path $TargetRoot ("portable-" + [guid]::NewGuid().ToString("N"))
+        try {
+            New-Item -ItemType Directory -Path $Stage -Force -ErrorAction Stop | Out-Null
+            Copy-Item -LiteralPath $MainExe.FullName -Destination (Join-Path $Stage "usopp.exe") -ErrorAction Stop
+            $Readme | Out-File (Join-Path $Stage "README.txt") -Encoding utf8
+            # CreateFromDirectory 不接受已存在的目标文件；重试前清掉半成品
+            if (Test-Path -LiteralPath $ZipPath) {
+                Remove-Item -LiteralPath $ZipPath -Force -ErrorAction Stop
+            }
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($Stage, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+            $ZipOk = $true
+            Write-Host ("产物: {0}（便携版，暂存 {1}）" -f $ZipName, $Stage)
+        } catch {
+            Write-Host ("便携 zip 第 {0}/5 次失败: {1}" -f $Attempt, $_.Exception.Message) -ForegroundColor Yellow
+            if ($Attempt -lt 5) { Start-Sleep -Milliseconds 1500 }
+        } finally {
+            # 清理失败不能拖垮兜底产物：被占用就留到下次，最多试三次不致死。
+            for ($Cleanup = 1; $Cleanup -le 3; $Cleanup++) {
+                try {
+                    if (Test-Path -LiteralPath $Stage) {
+                        Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction Stop
+                    }
+                    break
+                } catch {
+                    if ($Cleanup -lt 3) { Start-Sleep -Milliseconds 500 }
+                }
+            }
+        }
+    }
+    if (-not $ZipOk) {
+        Write-Host "== FAIL: 便携 zip 兜底多次重试后仍失败" -ForegroundColor Red
+        exit 1
+    }
     $Assets += $ZipName
-    Write-Host "产物: $ZipName（便携版）"
 }
 
 # sha256 指纹留档，格式与 shasum -a 256 输出对齐（小写哈希 + 两个空格 + 文件名）
