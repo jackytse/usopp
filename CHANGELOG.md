@@ -6,6 +6,22 @@
 
 暂无未发布变更。
 
+## [0.1.8] - 2026-12-06
+
+### Added
+
+- Windows TCP 异常终端结构化日志：记录原因码、Windows WSA/OS 原始错误码与变更前后连接状态，异常事件经 `relay://error`（code=5002 AnomalyStop）进入既有数据区；日志以 JSONL 追加到 `app_config_dir/usopp-anomaly.log`，与快照同目录，4MiB 超限自动轮转 `.old`，同实例 1 秒内同类事件限流并补记摘要。
+
+### Changed
+
+- 合并 main 的 CI / 发布改造：新增 GitHub Actions CI 与 Release 工作流，GitHub Actions 升级至 Node 24，发布脚本与更新清单生成逻辑同步。
+
+### Fixed
+
+- 合并后 10 个互斥用例全部通过，消除并行合并引入的测试冲突。
+- 修复 channel 镜像键为 `undefined` 的缺陷，确保前后端通道映射稳定。
+- 补齐用户停止路径（TCP_STOP_USER）的 `next_state` 证据链，停止后状态正确落为 IDLE。
+
 ## [0.1.7] - 2026-12-05
 
 ### Added
@@ -72,7 +88,8 @@
 
 - 首个可用版本：TCP/UDP 双向中转、单实例、配置持久化与日志导出，打通 CNB 三端构建与 Release。
 
-[Unreleased]: https://github.com/jackytse/usopp/compare/v0.1.7...main
+[Unreleased]: https://github.com/jackytse/usopp/compare/v0.1.8...main
+[0.1.8]: https://github.com/jackytse/usopp/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/jackytse/usopp/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/jackytse/usopp/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/jackytse/usopp/compare/v0.1.4...v0.1.5
