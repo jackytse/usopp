@@ -1,20 +1,27 @@
 #!/usr/bin/env bash
-# GitHub Actions 发布收尾：上传三端附件到版本 Release，并从 .sig 生成
-# 应用内更新清单上传到固定 tag「updater-manifest」。
+# GitHub Actions 发布收尾：上传三端普通安装包到版本 Release。
+#
+# 与 zoro 的 GitHub 流水线对齐：应用内更新（updater）**不走 GitHub**。
+# tauri.conf.json 的 updater endpoints 指向 CNB，更新包签名与 latest.json /
+# latest-beta.json 由 CNB 的 tag 流水线（ci/upload-release.sh）生成维护。
+# 因此 GitHub 流水线只产出普通安装包，无需配置任何签名密钥。
 #
 # 与 ci/upload-release.sh 的分工：
-#   - upload-release.sh 走 CNB API（CNB_TOKEN），供 .cnb.yml 的三端构建脚本调用；
+#   - upload-release.sh 走 CNB API（CNB_TOKEN），供 .cnb.yml 的三端构建脚本调用，
+#     负责签名更新包 + 更新清单；
 #   - 本脚本走 GitHub CLI（GH_TOKEN / GITHUB_TOKEN），供 .github/workflows/release.yml
-#     在三个 build job 完成后统一调用。构建脚本本身不感知 GitHub。
+#     在三个 build job 完成后统一调用，只负责把安装包传到 GitHub Release。
+#     构建脚本本身不感知 GitHub。
+#
+# 兼容保留：若三端产物里确实带了 .sig（例如将来切换更新源到 GitHub），
+# 仍会顺带生成清单并上传到 updater-manifest；没有 .sig 则跳过该步，
+# 「无签名」不影响版本 Release 发布成功。
 #
 # 用法（在仓库根目录、GitHub Actions 环境）：
 #   bash ci/gh-publish.sh <版本tag> [stable|beta]
 #
 # 输入：actions/download-artifact@v4 把三端附件下载到 artifacts/ 下的
 # assets-linux / assets-macos / assets-windows 子目录，本脚本合并到一处。
-#
-# 更新清单里的下载 URL 指向 **GitHub Release 附件**，因此「更新源 = GitHub」
-# 从 GitHub 读清单、也从 GitHub 下载更新包，与 CNB 源完全独立。
 set -euo pipefail
 
 TAG="${1:-}"
@@ -75,7 +82,14 @@ for sig in "$ASSET_ROOT"/*.sig; do
   esac
   ARGS+=(--platform "$platform" --url "$DOWNLOAD_BASE/$name" --signature "@$sig")
 done
-[[ ${#ARGS[@]} -gt 0 ]] || die "没有找到任何 .sig 更新包签名，无法生成更新清单"
+if [[ ${#ARGS[@]} -eq 0 ]]; then
+  # 与 zoro 项目一致：GitHub 流水线只产出普通安装包，应用内更新走 CNB
+  # （tauri.conf.json 的 updater endpoints 指向 CNB，签名与清单由 CNB 生成）。
+  # 没有 .sig 时跳过清单生成，安装包上传已完成，发布仍算成功。
+  echo "未找到 .sig 更新包签名：跳过 GitHub 更新清单生成（应用内更新继续走 CNB）"
+  echo "✓ 发布完成: $TAG（安装包已上传，无更新清单）"
+  exit 0
+fi
 
 MANIFEST="latest.json"
 if [[ "$CHANNEL" == "beta" ]]; then
