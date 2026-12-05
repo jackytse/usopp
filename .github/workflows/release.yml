@@ -76,6 +76,10 @@ jobs:
     name: Build Linux (deb + AppImage)
     needs: prepare
     runs-on: ubuntu-latest
+    env:
+      # 脚本据此判定 tag 构建并产出 release-assets/；GitHub 无 CNB_TOKEN，
+      # 脚本会跳过 CNB 上传，产物由下方 publish job 统一发到 GitHub Release。
+      CNB_BRANCH: ${{ needs.prepare.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -137,6 +141,9 @@ jobs:
     name: Build macOS (arm64 app + dmg)
     needs: prepare
     runs-on: macos-latest
+    env:
+      # 同 Linux：注入 tag 供脚本产出 release-assets/；上传由 publish job 负责。
+      CNB_BRANCH: ${{ needs.prepare.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5

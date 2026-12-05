@@ -39,8 +39,10 @@ normalize_asset_name() {
 
 # ---------- 1. 版本一致性 ----------
 VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-# tag_push 事件里 CNB_BRANCH 就是 tag 名；分支触发时是分支名
-REF="${CNB_BRANCH:-unknown}"
+# tag_push 事件里 CNB_BRANCH 就是 tag 名；GitHub Actions 下回退到 GITHUB_REF_NAME。
+# GitHub 的 workflow_dispatch 由 release.yml 显式注入 CNB_BRANCH=needs.prepare.outputs.tag，
+# 因此这里两种平台都能拿到真正的 tag（vX.Y.Z），走发布分支。
+REF="${CNB_BRANCH:-${GITHUB_REF_NAME:-unknown}}"
 echo "构建引用: $REF / 应用版本: $VERSION"
 
 # updater-manifest 是热更新清单承载 tag（见 upload-release.sh finalize），
@@ -152,9 +154,17 @@ if [[ "$REF" == v* ]]; then
     cp "${APPIMAGE}.sig" "$ASSET_DIR/$ASSET_IMAGE.sig"
     echo "更新包: $ASSET_IMAGE (+ .sig)"
   fi
-  bash ci/upload-release.sh "$ASSET_DIR"/*
+  # GitHub Actions 环境只产出 release-assets/，上传交给 release.yml 的 publish job
+  # （ci/gh-publish.sh）——那里用 secrets.GITHUB_TOKEN 传 GitHub Release。
+  # CNB 环境（无 GITHUB_ACTIONS、有 CNB_TOKEN）保持原样，仍走 CNB OpenAPI 上传。
+  # 用 ${CNB_TOKEN:-} 判定而非 GITHUB_ACTIONS：语义直接对齐“有无 CNB 上传凭据”。
+  if [[ -n "${CNB_TOKEN:-}" ]]; then
+    bash ci/upload-release.sh "$ASSET_DIR"/*
+  else
+    echo "GitHub Actions: 产物已收集到 $ASSET_DIR/，上传交给 GH publish job"
+  fi
 else
-  echo "非 tag 构建（$REF），跳过 release 上传"
+  echo "非 tag 构建（${REF}），跳过 release 上传"
 fi
 
 echo "✓ 发布测试通过（Linux deb 链路）"

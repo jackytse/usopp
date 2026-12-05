@@ -55,8 +55,10 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/usopp-target}"
 
 # ---------- 1. 版本一致性 ----------
 VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-REF="${CNB_BRANCH:-unknown}"
-echo "构建引用: $REF / 应用版本: $VERSION / 主机: $(uname -m)"
+# GitHub Actions 下回退到 GITHUB_REF_NAME；workflow_dispatch 时由 release.yml
+# 显式注入 CNB_BRANCH=needs.prepare.outputs.tag，两种平台都能拿到真正 tag。
+REF="${CNB_BRANCH:-${GITHUB_REF_NAME:-unknown}}"
+echo "构建引用: ${REF} / 应用版本: $VERSION / 主机: $(uname -m)"
 
 # updater-manifest 是热更新清单承载 tag（见 upload-release.sh finalize），
 # 不是版本 tag——CI 维护清单时若触发了 tag_push 流水线，直接跳过构建
@@ -223,9 +225,15 @@ if [[ "$REF" == v* ]]; then
   else
     echo "WARN: 未找到应用内更新包签名（$UPDATER_TAR.sig），跳过 macOS 更新条目" >&2
   fi
-  bash ci/upload-release.sh "$ASSET_DIR"/*
+  # GitHub Actions 环境只产出 release-assets/，上传交给 release.yml 的 publish job。
+  # CNB 环境（有 CNB_TOKEN）保持原样，仍走 CNB OpenAPI 上传。
+  if [[ -n "${CNB_TOKEN:-}" ]]; then
+    bash ci/upload-release.sh "$ASSET_DIR"/*
+  else
+    echo "GitHub Actions: 产物已收集到 $ASSET_DIR/，上传交给 GH publish job"
+  fi
 else
-  echo "非 tag 构建（$REF），跳过 release 上传"
+  echo "非 tag 构建（${REF}），跳过 release 上传"
 fi
 
 echo "✓ macOS 发布测试通过（.app / .dmg）"
