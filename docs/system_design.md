@@ -1,7 +1,7 @@
 # USOPP 系统设计：Vue 真正上线（一次性切换 + 原型退役）
 
 > 架构师：高见远（software-architect）
-> 基线：`/Users/megadron/Projects/usopp`（Tauri v2 + Vue 3 + Nuxt UI v4 + Pinia + Vite+，pnpm，vitest）
+> 基线：`<repo-root>`（Tauri v2 + Vue 3 + Nuxt UI v4 + Pinia + Vite+，pnpm，vitest）
 > 输入：产品经理定稿 PRD「Vue 真正上线迁移」+ 主理人转达的**用户四项已拍板决策**（一次性切换 / 归档保留 / 保留浏览器预览 / 双轨检查立即退役）
 > 性质：**接线 + 摘除**型迁移。Vue 组件树（App.vue + RelayPanel.vue + 20+ 组件）与 appState/settings store、IPC 层**已完整存在且经过测试**；本设计不重建 UI、不重写 IPC，只做「把 index.html 入口换成 Vue 挂载点 + 移除 prototypeBridge 运行时 + 补齐 bridge 独占的 3 项能力 + 退役双轨检查」。
 > 硬约束：命令名 / 事件名 / payload / `PersistedConfig` 字段结构全不变；`usopp-config.txt` 可读；原型备份与冻结原型只归档、不删除、不改动。

@@ -291,7 +291,7 @@ pub fn respond_close_choice(app: AppHandle, mode: String) -> ApiResponse<()> {
 
 > 所有命令沿用 `{code, data, message}`（`error.rs:118-175`）；非法 mode 用 `RelayError::invalid_param` 包装，**不返回裸 Result**。
 
-### 2. 文件清单（相对 `/Users/megadron/Projects/usopp`）
+### 2. 文件清单（相对 `<repo-root>`）
 
 | 文件 | 改动类型 | 说明 |
 |---|---|---|

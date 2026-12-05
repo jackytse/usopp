@@ -1,7 +1,7 @@
 # 10 · Relay 异常停止日志计划（Windows 场景）
 
 > **状态：计划稿，暂不开发。** 本文档只产出排查与实施计划，不产生任何代码、原型、词表或测试改动。
-> 调查基线：`/Users/megadron/Projects/usopp`，Tauri v2 + Rust（`src-tauri/src/relay/`）+ classic IIFE 原型前端（根 `index.html` + `src/prototypeBridge.ts`），版本 0.1.5。
+> 调查基线：`<repo-root>`，Tauri v2 + Rust（`src-tauri/src/relay/`）+ classic IIFE 原型前端（根 `index.html` + `src/prototypeBridge.ts`），版本 0.1.5。
 > 用户原话：「Windows 下运行中的终端任务，经常自动停掉，但是没有日志记录，加一个日志功能，记录这类异常操作。」
 
 ---
