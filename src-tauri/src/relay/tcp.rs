@@ -10,10 +10,11 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
+use super::recorder::AnomalyEvent;
 use super::{lock_mutex, resolve_socket_addr, FrameSplitter, RelayContext};
 use crate::error::RelayError;
 use crate::models::config::TcpConfig;
-use crate::models::events::{ConnState, Direction, RelayDataEvent};
+use crate::models::events::{ConnState, Direction, InstanceStatus, RelayDataEvent};
 
 pub type TcpWriterHandle = Arc<tokio::sync::Mutex<Option<OwnedWriteHalf>>>;
 
@@ -48,9 +49,55 @@ pub(crate) fn update_status(
     ctx.sink.emit_status(snapshot);
 }
 
+/// 取变更前的状态快照。所有异常埋点必须在 `update_status()` 之前调用它，
+/// 否则 prev_* 会被新状态覆盖，失去「异常前后连接位」这条证据链。
+fn capture_prev(ctx: &RelayContext) -> InstanceStatus {
+    lock_mutex(&ctx.status).clone()
+}
+
+/// 上报一条 TCP 异常：prev 为变更前快照，next 取当前共享状态。
+/// 只加可观测性，不改变任何 stop/abort/watchdog/重连行为。
+fn emit_tcp_anomaly(
+    ctx: &RelayContext,
+    prev: &InstanceStatus,
+    reason_code: &str,
+    source: &str,
+    endpoint: &str,
+    os_error: Option<i32>,
+    message: &str,
+) {
+    let next = lock_mutex(&ctx.status).clone();
+    let event = AnomalyEvent::new(
+        &ctx.instance_id,
+        reason_code,
+        source,
+        "TCP",
+        endpoint,
+        os_error,
+        message,
+        prev,
+        &next,
+    );
+    ctx.sink.emit_anomaly(event);
+}
+
+/// 平台链路断开时的收尾：清活跃标记 + 释放写半流。
+///
+/// 必须在 reader 检测到 EOF/错误时同步调用。若只上报状态而保留这两项，
+/// 终端侧数据会持续写入已死的 socket，Windows 上每次都报 os error 10053
+/// （WSAECONNABORTED），且新终端接入会被误判为 Running「双向透传」。
+/// 释放写半流后，写入任务拿不到 stream 会静默丢弃，不再刷屏报错；
+/// 重新 connect_platform 会重建写半流并重置活跃标记。
+async fn clear_platform_link(active: &AtomicBool, writer: &TcpWriterHandle) {
+    active.store(false, Ordering::Relaxed);
+    *writer.lock().await = None;
+}
+
 #[derive(Clone)]
 pub struct TcpRelay {
     cfg: TcpConfig,
+    /// 保留 ctx 供 Drop 记录 TCP_DROP_ABORT（实例销毁时的被动中止）。
+    ctx: RelayContext,
     platform_writer: TcpWriterHandle,
     terminal_writer: TcpWriterHandle,
     platform_tx: mpsc::UnboundedSender<Vec<u8>>,
@@ -78,10 +125,16 @@ impl TcpRelay {
                 let mut guard = writer.lock().await;
                 if let Some(stream) = guard.as_mut() {
                     if let Err(err) = stream.write_all(&bytes).await {
-                        writer_ctx.sink.emit_error(RelayError::io_error(
-                            &writer_ctx.instance_id,
+                        let prev = capture_prev(&writer_ctx);
+                        emit_tcp_anomaly(
+                            &writer_ctx,
+                            &prev,
+                            "TCP_PLATFORM_WRITE_ERROR",
+                            "error",
+                            "platform",
+                            err.raw_os_error(),
                             &format!("写入平台失败: {err}"),
-                        ));
+                        );
                     }
                 }
             }
@@ -94,10 +147,16 @@ impl TcpRelay {
                 let mut guard = writer.lock().await;
                 if let Some(stream) = guard.as_mut() {
                     if let Err(err) = stream.write_all(&bytes).await {
-                        writer_ctx.sink.emit_error(RelayError::io_error(
-                            &writer_ctx.instance_id,
+                        let prev = capture_prev(&writer_ctx);
+                        emit_tcp_anomaly(
+                            &writer_ctx,
+                            &prev,
+                            "TCP_TERMINAL_WRITE_ERROR",
+                            "error",
+                            "terminal",
+                            err.raw_os_error(),
                             &format!("写入终端失败: {err}"),
-                        ));
+                        );
                     }
                 }
             }
@@ -105,6 +164,7 @@ impl TcpRelay {
 
         Self {
             cfg,
+            ctx: ctx.clone(),
             platform_writer,
             terminal_writer,
             platform_tx,
@@ -147,6 +207,10 @@ impl TcpRelay {
 
         let reader_ctx = ctx.clone();
         let terminal_tx = self.terminal_tx.clone();
+        // 断连清理需要这两个句柄：只上报状态而不清活跃位/写半流，会让后续终端数据
+        // 继续写进已死的 socket，Windows 上反复刷 os error 10053（WSAECONNABORTED）。
+        let platform_active = self.platform_active.clone();
+        let platform_writer = self.platform_writer.clone();
         let task = tokio::spawn(async move {
             let mut buffer = vec![0u8; 65_536];
             // TCP 字节流按 808 帧边界拆帧：转发仍发原始读取块，显示事件按完整帧逐条上报。
@@ -161,11 +225,23 @@ impl TcpRelay {
                                 &pending,
                             ));
                         }
+                        // EOF 没有 io::Error，os_error 记 None；变更前状态必须在 update_status 前取。
+                        let prev = capture_prev(&reader_ctx);
+                        clear_platform_link(&platform_active, &platform_writer).await;
                         update_status(
                             &reader_ctx,
                             ConnState::Error,
                             Some(false),
                             None,
+                            None,
+                            "服务器端 … 已经断开",
+                        );
+                        emit_tcp_anomaly(
+                            &reader_ctx,
+                            &prev,
+                            "TCP_PLATFORM_EOF",
+                            "error",
+                            "platform",
                             None,
                             "服务器端 … 已经断开",
                         );
@@ -185,10 +261,8 @@ impl TcpRelay {
                         }
                     }
                     Err(err) => {
-                        reader_ctx.sink.emit_error(RelayError::io_error(
-                            &reader_ctx.instance_id,
-                            &format!("平台读取失败: {err}"),
-                        ));
+                        let prev = capture_prev(&reader_ctx);
+                        clear_platform_link(&platform_active, &platform_writer).await;
                         update_status(
                             &reader_ctx,
                             ConnState::Error,
@@ -196,6 +270,15 @@ impl TcpRelay {
                             None,
                             None,
                             "平台连接异常，读取失败",
+                        );
+                        emit_tcp_anomaly(
+                            &reader_ctx,
+                            &prev,
+                            "TCP_PLATFORM_READ_ERROR",
+                            "error",
+                            "platform",
+                            err.raw_os_error(),
+                            &format!("平台读取失败: {err}"),
                         );
                         break;
                     }
@@ -219,9 +302,31 @@ impl TcpRelay {
         let listener = match TcpListener::bind(("0.0.0.0", port)).await {
             Ok(listener) => listener,
             Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
-                return Err(RelayError::port_in_use(&ctx.instance_id))
+                let prev = capture_prev(ctx);
+                emit_tcp_anomaly(
+                    ctx,
+                    &prev,
+                    "TCP_PORT_IN_USE",
+                    "error",
+                    "listener",
+                    err.raw_os_error(),
+                    &format!("本地监听端口 {port} 已被占用"),
+                );
+                return Err(RelayError::port_in_use(&ctx.instance_id));
             }
-            Err(err) => return Err(RelayError::io_error(&ctx.instance_id, &err.to_string())),
+            Err(err) => {
+                let prev = capture_prev(ctx);
+                emit_tcp_anomaly(
+                    ctx,
+                    &prev,
+                    "TCP_BIND_ERROR",
+                    "error",
+                    "listener",
+                    err.raw_os_error(),
+                    &format!("本地监听端口 {port} 绑定失败: {err}"),
+                );
+                return Err(RelayError::io_error(&ctx.instance_id, &err.to_string()));
+            }
         };
         self.listening.store(true, Ordering::Relaxed);
         // 端口绑定成功即上报独立监听位，无需等终端 accept 才让前端得知监听已开启。
@@ -262,10 +367,18 @@ impl TcpRelay {
                         }
                         let (mut reader, writer) = stream.into_split();
                         *terminal_writer.lock().await = Some(writer);
-                        let state = if platform_active.load(Ordering::Relaxed) {
+                        let platform_up = platform_active.load(Ordering::Relaxed);
+                        let state = if platform_up {
                             ConnState::Running
                         } else {
                             ConnState::Listening
+                        };
+                        // 平台已断开时不能说「开始双向透传」——此时数据无处可去，
+                        // 用户会误以为链路正常（日志里 10053 刷屏即源于此误判）。
+                        let message = if platform_up {
+                            "终端已接入，开始双向透传"
+                        } else {
+                            "终端已接入，等待平台连接"
                         };
                         update_status(
                             &accept_ctx,
@@ -273,7 +386,7 @@ impl TcpRelay {
                             None,
                             Some(true),
                             None,
-                            "终端已接入，开始双向透传",
+                            message,
                         );
 
                         let reader_ctx = accept_ctx.clone();
@@ -292,11 +405,22 @@ impl TcpRelay {
                                                 &pending,
                                             ));
                                         }
+                                        // 用户所说「异常终端」的高频场景：只记录，不改任何行为。
+                                        let prev = capture_prev(&reader_ctx);
                                         update_status(
                                             &reader_ctx,
                                             ConnState::Listening,
                                             None,
                                             Some(false),
+                                            None,
+                                            "终端连接已断开，等待重新接入",
+                                        );
+                                        emit_tcp_anomaly(
+                                            &reader_ctx,
+                                            &prev,
+                                            "TCP_TERMINAL_EOF",
+                                            "error",
+                                            "terminal",
                                             None,
                                             "终端连接已断开，等待重新接入",
                                         );
@@ -316,10 +440,7 @@ impl TcpRelay {
                                         }
                                     }
                                     Err(err) => {
-                                        reader_ctx.sink.emit_error(RelayError::io_error(
-                                            &reader_ctx.instance_id,
-                                            &format!("终端读取失败: {err}"),
-                                        ));
+                                        let prev = capture_prev(&reader_ctx);
                                         update_status(
                                             &reader_ctx,
                                             ConnState::Error,
@@ -327,6 +448,15 @@ impl TcpRelay {
                                             Some(false),
                                             None,
                                             "终端连接异常，读取失败",
+                                        );
+                                        emit_tcp_anomaly(
+                                            &reader_ctx,
+                                            &prev,
+                                            "TCP_TERMINAL_READ_ERROR",
+                                            "error",
+                                            "terminal",
+                                            err.raw_os_error(),
+                                            &format!("终端读取失败: {err}"),
                                         );
                                         break;
                                     }
@@ -336,10 +466,17 @@ impl TcpRelay {
                         *lock_mutex(&terminal_reader) = Some(reader_task.abort_handle());
                     }
                     Err(err) => {
-                        accept_ctx.sink.emit_error(RelayError::io_error(
-                            &accept_ctx.instance_id,
+                        // accept 失败此前是「假活」盲点：任务在跑但已无法接入新终端。
+                        let prev = capture_prev(&accept_ctx);
+                        emit_tcp_anomaly(
+                            &accept_ctx,
+                            &prev,
+                            "TCP_ACCEPT_ERROR",
+                            "error",
+                            "listener",
+                            err.raw_os_error(),
                             &format!("监听终端失败: {err}"),
-                        ));
+                        );
                         break;
                     }
                 }
@@ -352,6 +489,9 @@ impl TcpRelay {
     }
 
     pub fn disconnect_platform(&self, ctx: &RelayContext) {
+        // source=user：与被动异常区分，便于排查「用户主动停止」不是故障。
+        // prev 必须在任何状态变更前取；emit 放到 update_status 之后，next 才是真实终态。
+        let prev = capture_prev(ctx);
         if let Some(handle) = lock_mutex(&self.platform_reader).take() {
             handle.abort();
         }
@@ -369,9 +509,20 @@ impl TcpRelay {
             None,
             "服务器端 … 已经断开",
         );
+        emit_tcp_anomaly(
+            ctx,
+            &prev,
+            "TCP_STOP_USER",
+            "user",
+            "platform",
+            None,
+            "用户主动断开平台连接",
+        );
     }
 
     pub fn stop_listen(&self, ctx: &RelayContext) {
+        // 同上：prev 先取，emit 在 update_status 之后，保证 prev/next 证据链真实。
+        let prev = capture_prev(ctx);
         if let Some(handle) = lock_mutex(&self.listener_task).take() {
             handle.abort();
         }
@@ -391,10 +542,21 @@ impl TcpRelay {
             Some(false),
             "服务器套接字连接已经关闭.",
         );
+        emit_tcp_anomaly(
+            ctx,
+            &prev,
+            "TCP_STOP_USER",
+            "user",
+            "listener",
+            None,
+            "用户主动关闭本地监听",
+        );
     }
 
     /// 停止全部链路并释放端口（写入任务随实例销毁自然结束）。
     pub async fn stop(&self, ctx: &RelayContext) {
+        // 同上：prev 先取，emit 在 update_status 之后，保证 prev/next 证据链真实。
+        let prev = capture_prev(ctx);
         let handles: Vec<AbortHandle> = lock_mutex(&self.tasks).drain(..).collect();
         for handle in handles {
             handle.abort();
@@ -413,6 +575,15 @@ impl TcpRelay {
             Some(false),
             None,
             "中转实例已停止，端口已释放",
+        );
+        emit_tcp_anomaly(
+            ctx,
+            &prev,
+            "TCP_STOP_USER",
+            "user",
+            "process",
+            None,
+            "用户主动停止中转实例",
         );
     }
 
@@ -448,9 +619,160 @@ impl TcpRelay {
 
 impl Drop for TcpRelay {
     fn drop(&mut self) {
+        // source=system：实例被回收时任务被动中止，区别于用户显式停止。
+        let prev = capture_prev(&self.ctx);
+        emit_tcp_anomaly(
+            &self.ctx,
+            &prev,
+            "TCP_DROP_ABORT",
+            "system",
+            "process",
+            None,
+            "实例销毁，转发任务被中止",
+        );
         let handles: Vec<AbortHandle> = lock_mutex(&self.tasks).drain(..).collect();
         for handle in handles {
             handle.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod qa_anomaly_tests {
+    use super::*;
+    use crate::relay::recorder::{ANOMALY_LOG_FILE, RUNTIME_FILE, RuntimeRecorder};
+    use crate::relay::EventSink;
+    use std::sync::atomic::AtomicBool;
+
+    /// 构造带真实 recorder 的 sink（无 AppHandle 亦可验证落盘证据链）。
+    fn sink_with_recorder(dir: &std::path::Path) -> (EventSink, Arc<RuntimeRecorder>) {
+        let recorder = Arc::new(RuntimeRecorder::new(dir.join(RUNTIME_FILE)));
+        let sink = EventSink {
+            app: None,
+            pending: Arc::new(Mutex::new(Vec::new())),
+            recorder: Some(recorder.clone()),
+            status_log: None,
+        };
+        (sink, recorder)
+    }
+
+    fn test_ctx(id: &str, sink: EventSink) -> RelayContext {
+        RelayContext {
+            instance_id: id.to_string(),
+            sink,
+            status: Arc::new(Mutex::new(InstanceStatus::new(id.to_string()))),
+            forward_flag: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    fn temp_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("usopp-tcp-qa-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    /// 埋点验证：端口占用分支必须产出结构化 anomaly（原因码/协议/端点/OS 原始码），
+    /// 并立即写入 app_config_dir 派生的 JSONL；返回码仍是既有 4001。
+    #[tokio::test]
+    async fn port_in_use_writes_anomaly_evidence_and_log() {
+        let dir = temp_dir();
+        let (sink, recorder) = sink_with_recorder(&dir);
+        let ctx = test_ctx("qa-port-in-use", sink);
+
+        let blocker = std::net::TcpListener::bind("0.0.0.0:0").expect("占用端口应成功");
+        let port = blocker.local_addr().expect("读取端口应成功").port();
+        let cfg = TcpConfig {
+            local_listen_port: port,
+            ..TcpConfig::default()
+        };
+        let mut relay = TcpRelay::new(cfg, &ctx);
+
+        let err = relay
+            .listen_terminal(port, &ctx)
+            .await
+            .expect_err("端口被占用应返回错误");
+        assert_eq!(err.code, crate::error::ErrorCode::PortInUse.as_i32());
+
+        let snapshot = recorder.snapshot();
+        let anomalies = &snapshot
+            .instances
+            .get("qa-port-in-use")
+            .expect("端口占用应创建实例异常记录")
+            .anomaly_events;
+        let hit = anomalies
+            .iter()
+            .find(|event| event.reason_code == "TCP_PORT_IN_USE")
+            .expect("端口占用必须留下 TCP_PORT_IN_USE anomaly 证据");
+        assert_eq!(hit.protocol, "TCP");
+        assert_eq!(hit.endpoint, "listener");
+        assert_eq!(hit.source, "error");
+        assert!(hit.os_error.is_some(), "应保留 WSA/errno 原始错误码");
+        assert_eq!(hit.prev_state, "IDLE");
+        assert_eq!(hit.next_state, "IDLE", "该分支不改状态，前后应一致");
+
+        let log_path = dir.join(ANOMALY_LOG_FILE);
+        assert!(log_path.exists(), "异常日志应写在快照同目录");
+        let log = std::fs::read_to_string(&log_path).expect("读取 JSONL 应成功");
+        assert!(log.contains("TCP_PORT_IN_USE"), "JSONL 应含原因码");
+
+        drop(relay);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 埋点验证：用户主动停止与实例销毁必须分别产出 user/system 来源的 anomaly，
+    /// 且「前后状态/连接位」反映真实迁移（prev=Running/已连接，next=Idle/已断开）。
+    #[tokio::test]
+    async fn user_stop_and_drop_record_before_after_state() {
+        let dir = temp_dir();
+        let (sink, recorder) = sink_with_recorder(&dir);
+        let ctx = test_ctx("qa-user-stop", sink);
+
+        update_status(
+            &ctx,
+            ConnState::Running,
+            Some(true),
+            Some(true),
+            None,
+            "双向透传中",
+        );
+
+        {
+            let relay = TcpRelay::new(TcpConfig::default(), &ctx);
+            relay.stop(&ctx).await;
+
+            let anomalies = recorder
+                .snapshot()
+                .instances
+                .get("qa-user-stop")
+                .expect("停止后实例应保留异常证据")
+                .anomaly_events
+                .clone();
+            let hit = anomalies
+                .iter()
+                .find(|event| event.reason_code == "TCP_STOP_USER" && event.endpoint == "process")
+                .expect("用户停止必须留下 TCP_STOP_USER anomaly 证据");
+            assert_eq!(hit.source, "user");
+            assert_eq!(hit.prev_state, "RUNNING");
+            assert!(hit.prev_platform && hit.prev_terminal);
+            assert_eq!(hit.next_state, "IDLE", "停止后的状态应为 IDLE");
+            assert!(!hit.next_platform && !hit.next_terminal, "停止后连接位应全清");
+        }
+
+        // TcpRelay 销毁：被动中止需单独留痕，source=system。
+        let anomalies = recorder
+            .snapshot()
+            .instances
+            .get("qa-user-stop")
+            .expect("实例销毁后异常证据应仍在")
+            .anomaly_events
+            .clone();
+        let dropped = anomalies
+            .iter()
+            .find(|event| event.reason_code == "TCP_DROP_ABORT")
+            .expect("实例销毁必须留下 TCP_DROP_ABORT anomaly 证据");
+        assert_eq!(dropped.source, "system");
+        assert_eq!(dropped.endpoint, "process");
+        assert_eq!(dropped.protocol, "TCP");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

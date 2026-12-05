@@ -19,11 +19,18 @@
  * - wiredTaskIds 只存内存，不进 PersistedConfig；seed 任务默认不接线；
  * - 命令名 / 事件名 / payload / 持久化字段结构全部沿用既有实现；
  * - 浏览器预览（非 Tauri）下 IPC 返回可预期错误，checkUpdate 回落到原型演示文案。
+ * - 自动更新闭环委托给 src/autoUpdate.ts：运行时注入右上角确认浮层，
+ *   启动时按持久化开关静默检查，用户确认后才下载安装；本文件只负责接线。
  */
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { createPinia, setActivePinia } from "pinia";
 
-import type { ApiResponse, RelayDataEventPayload } from "@/types/events";
+import type {
+  ApiResponse,
+  CloseBehaviorPayload,
+  CloseMode,
+  RelayDataEventPayload,
+} from "@/types/events";
 import type { RuntimeSnapshotPayload } from "@/types/runtime";
 import type { SystemEventKind } from "@/types/views";
 import type {
@@ -33,8 +40,11 @@ import type {
   UiSettingsSnapshot,
 } from "@/types/relay";
 import {
+  APP_EVENTS,
+  isFinalCloseMode,
   mapDataEvent,
   mapInstanceStatus,
+  normalizeCloseMode,
   RELAY_EVENTS,
   type InstanceStatusPayload,
   type RelayErrorPayload,
@@ -63,6 +73,7 @@ import {
 } from "@/utils/settings";
 import { applyVisualAll } from "@/utils/visualSettings";
 import { installShortcuts } from "@/utils/shortcuts";
+import { AUTO_CHECK_STORAGE_KEY, AutoUpdateController, UPDATE_CHANNEL_KEY } from "@/autoUpdate";
 
 /**
  * Tauri 桌面窗口采用 Overlay 标题栏，原生提供红黄绿窗口按钮；
@@ -74,6 +85,29 @@ import { installShortcuts } from "@/utils/shortcuts";
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const isMacOS =
   typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+/** i18n 引擎的运行时接口（head 同步脚本注入；node DOM stub 单测可缺省）。 */
+interface RuntimeI18nApi {
+  t(key: string): string;
+  applyLocale(root?: unknown): void;
+}
+
+/** 读取当前 i18n 引擎；bridge 的所有运行时 DOM 文案都经此入口翻译。 */
+function getRuntimeI18n(): RuntimeI18nApi | null {
+  if (typeof window === "undefined") return null;
+  const api = (window as Window & { USOPP_I18N?: RuntimeI18nApi }).USOPP_I18N;
+  return api && typeof api.t === "function" ? api : null;
+}
+
+/** 运行时文案：命中词表走译文，未注入引擎时回退中文原文（浏览器预览 / 单测安全）。 */
+function trUi(key: string): string {
+  return getRuntimeI18n()?.t(key) ?? key;
+}
+
+/** 懒创建节点在 open() 时按当前语言重算，避免切换语言后再次打开仍是旧语言。 */
+function applyI18nTo(root: unknown): void {
+  getRuntimeI18n()?.applyLocale(root);
+}
 
 /** 在 Tauri 运行时适配原生窗口按钮；重复执行（如 HMR）不会重复注入。 */
 function hidePrototypeWindowDots(): void {
@@ -131,7 +165,7 @@ function setupTauriTitlebarDrag(): void {
  * Windows 专属：在应用标题栏右侧绘制最小化 / 最大化（还原）/ 关闭按钮。
  * 冻结原型与 index.html 不写入任何平台相关 DOM/CSS，只由 Tauri Windows 运行时注入；
  * macOS 保留系统 traffic lights，浏览器预览与其他桌面平台完全不变。
- * 关闭按钮沿用 bridge 的 close-requested 拦截，因此仍会弹出退出确认。
+ * 关闭按钮走 appWindow.close()，与系统 X 一样由 Rust 的 CloseRequested 统一决策。
  */
 const WIN_CONTROLS_MARKER = "data-usopp-win-controls";
 
@@ -165,11 +199,12 @@ function setupWindowsWindowControls(): void {
   controls.setAttribute("data-tauri-drag-region", "false");
   controls.innerHTML = [
     '<span class="win-sep" aria-hidden="true"></span>',
-    '<button type="button" data-win-action="minimize" title="最小化窗口" aria-label="最小化窗口"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6h9"/></svg></button>',
-    '<button type="button" data-win-action="maximize" title="最大化窗口" aria-label="最大化窗口"><svg class="win-max" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.6" y="1.6" width="8.8" height="8.8"/></svg><svg class="win-restore" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.6 1.6h6.8v6.8"/><path d="M1.6 3.6h6.8v6.8"/></svg></button>',
-    '<button type="button" data-win-action="close" title="关闭窗口" aria-label="关闭窗口"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5 10.5 10.5M10.5 1.5 1.5 10.5"/></svg></button>',
+    `<button type="button" data-win-action="minimize" title="${trUi("最小化窗口")}" aria-label="${trUi("最小化窗口")}" data-i18n-title="最小化窗口" data-i18n-aria-label="最小化窗口"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6h9"/></svg></button>`,
+    `<button type="button" data-win-action="maximize" title="${trUi("最大化窗口")}" aria-label="${trUi("最大化窗口")}" data-i18n-title="最大化窗口" data-i18n-aria-label="最大化窗口"><svg class="win-max" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.6" y="1.6" width="8.8" height="8.8"/></svg><svg class="win-restore" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.6 1.6h6.8v6.8"/><path d="M1.6 3.6h6.8v6.8"/></svg></button>`,
+    `<button type="button" data-win-action="close" title="${trUi("关闭窗口")}" aria-label="${trUi("关闭窗口")}" data-i18n-title="关闭窗口" data-i18n-aria-label="关闭窗口"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5 10.5 10.5M10.5 1.5 1.5 10.5"/></svg></button>`,
   ].join("");
   titlebar.appendChild(controls);
+  applyI18nTo(controls);
 
   const maximizeButton = controls.querySelector<HTMLButtonElement>('[data-win-action="maximize"]');
   const appWindowPromise = import("@tauri-apps/api/window")
@@ -182,9 +217,13 @@ function setupWindowsWindowControls(): void {
     try {
       const maximized = await appWindow.isMaximized();
       controls.dataset.maximized = String(maximized);
-      const label = maximized ? "还原" : "最大化";
-      maximizeButton.title = `${label}窗口`;
-      maximizeButton.setAttribute("aria-label", `${label}窗口`);
+      // 词表 key 始终是简体原文，译文按当前 locale 即时计算；属性标记让 setLocale 后自动跟随。
+      const key = maximized ? "还原窗口" : "最大化窗口";
+      const label = trUi(key);
+      maximizeButton.title = label;
+      maximizeButton.setAttribute("aria-label", label);
+      maximizeButton.setAttribute("data-i18n-title", key);
+      maximizeButton.setAttribute("data-i18n-aria-label", key);
     } catch {
       controls.dataset.maximized = "false";
     }
@@ -232,54 +271,62 @@ function setupWindowsWindowControls(): void {
 }
 
 /**
- * 退出二次确认弹窗（仅 Tauri 桌面端）：
- * - DOM/CSS 在 bridge 中运行时注入，冻结原型与 index.html 保持逐字节不变；
- * - 复用原型的 .modal-mask/.modal/.btn 等类与 CSS 变量，scoped 覆盖窄宽度；
- * - 浏览器预览（非 Tauri）不注入任何 DOM/CSS，也不注册关闭拦截。
+ * 关闭行为询问弹窗（仅 Tauri 桌面端）：
+ * - Rust 在 CloseRequested 时先 prevent_close，再发 app://close-behavior-request；
+ * - 本文件只负责弹窗与 IPC，不再用 JS onCloseRequested 拦截（避免与 Rust 双弹窗）；
+ * - DOM/CSS 运行时注入，冻结原型与 index.html 保持逐字节不变；
+ * - 浏览器预览（非 Tauri）不注入任何 DOM/CSS、不注册监听、不接线 IPC。
  */
-const EXIT_CONFIRM_MARKER = "data-usopp-exit-confirm";
-const EXIT_CONFIRM_STYLE_ID = "usopp-exit-confirm-style";
+const CLOSE_BEHAVIOR_MARKER = "data-usopp-close-behavior";
+const CLOSE_BEHAVIOR_STYLE_ID = "usopp-close-behavior-style";
+const CLOSE_BEHAVIOR_SETTING_SELECTOR = '#settingsModal [data-setting="minimizeToTray"]';
 
-interface ExitConfirmDialog {
+interface CloseBehaviorDialog {
   mask: HTMLElement;
-  confirmButton: HTMLButtonElement;
   open: () => void;
   close: () => void;
+  isOpen: () => boolean;
 }
 
-/** 运行时构造退出确认弹窗；取消按钮、右上 X、遮罩点击与 Esc 均取消。 */
-function createExitConfirmDialog(): ExitConfirmDialog | null {
+/** 运行时构造关闭询问弹窗；右上 X、遮罩点击与 Esc 都只关窗、不写偏好。 */
+function createCloseBehaviorDialog(
+  onChoice: (mode: "tray" | "exit", remember: boolean) => void,
+): CloseBehaviorDialog | null {
   if (typeof document === "undefined" || !document.body) return null;
   // HMR 重入保护：已有注入则不再重复创建。
-  if (document.querySelector(`[${EXIT_CONFIRM_MARKER}]`)) return null;
+  if (document.querySelector(`[${CLOSE_BEHAVIOR_MARKER}]`)) return null;
 
   const style = document.createElement("style");
-  style.id = EXIT_CONFIRM_STYLE_ID;
-  style.setAttribute(EXIT_CONFIRM_MARKER, "");
+  style.id = CLOSE_BEHAVIOR_STYLE_ID;
+  style.setAttribute(CLOSE_BEHAVIOR_MARKER, "");
   style.textContent = [
-    `[${EXIT_CONFIRM_MARKER}] .modal { width: min(420px, 100%); }`,
-    `[${EXIT_CONFIRM_MARKER}] .modal-head { padding: 16px 18px; }`,
-    `[${EXIT_CONFIRM_MARKER}] .modal-body { padding: 18px 18px 20px; }`,
-    `[${EXIT_CONFIRM_MARKER}] .modal-body p { font-size: 12.5px; color: var(--muted); line-height: 1.7; margin: 0; }`,
-    `[${EXIT_CONFIRM_MARKER}] .modal-actions { justify-content: flex-end; margin-top: 18px; }`,
+    `[${CLOSE_BEHAVIOR_MARKER}] .modal { width: min(460px, 100%); }`,
+    `[${CLOSE_BEHAVIOR_MARKER}] .modal-head { padding: 16px 18px; }`,
+    `[${CLOSE_BEHAVIOR_MARKER}] .modal-body { padding: 18px 18px 20px; }`,
+    `[${CLOSE_BEHAVIOR_MARKER}] .modal-body p { font-size: 12.5px; color: var(--muted); line-height: 1.7; margin: 0; }`,
+    `[${CLOSE_BEHAVIOR_MARKER}] .modal-actions { justify-content: space-between; align-items: center; margin-top: 18px; gap: 8px; }`,
+    `[${CLOSE_BEHAVIOR_MARKER}] .modal-actions label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; cursor: pointer; }`,
+    `[${CLOSE_BEHAVIOR_MARKER}] .modal-actions label input { accent-color: var(--accent); margin: 0; }`,
+    `[${CLOSE_BEHAVIOR_MARKER}] .button-group { display: flex; gap: 8px; }`,
   ].join("\n");
 
   const mask = document.createElement("div");
   mask.className = "modal-mask";
-  mask.setAttribute(EXIT_CONFIRM_MARKER, "");
+  mask.setAttribute(CLOSE_BEHAVIOR_MARKER, "");
 
   const modal = document.createElement("div");
   modal.className = "modal";
   modal.setAttribute("role", "dialog");
   modal.setAttribute("aria-modal", "true");
-  modal.setAttribute("aria-labelledby", "usopp-exit-confirm-title");
+  modal.setAttribute("aria-labelledby", "usopp-close-behavior-title");
 
   const head = document.createElement("div");
   head.className = "modal-head";
 
   const title = document.createElement("h2");
-  title.id = "usopp-exit-confirm-title";
-  title.textContent = "退出应用？";
+  title.id = "usopp-close-behavior-title";
+  title.textContent = trUi("关闭 Usopp");
+  title.setAttribute("data-i18n", "关闭 Usopp");
 
   const grow = document.createElement("span");
   grow.className = "grow";
@@ -287,8 +334,11 @@ function createExitConfirmDialog(): ExitConfirmDialog | null {
   const closeButton = document.createElement("button");
   closeButton.type = "button";
   closeButton.className = "icon-btn";
-  closeButton.title = "关闭";
-  closeButton.setAttribute("aria-label", "关闭");
+  // 词表里裸「关闭」译为 Off（下拉开关语义），按钮用「关闭#按钮」消歧。
+  closeButton.title = trUi("关闭#按钮");
+  closeButton.setAttribute("aria-label", trUi("关闭#按钮"));
+  closeButton.setAttribute("data-i18n-title", "关闭#按钮");
+  closeButton.setAttribute("data-i18n-aria-label", "关闭#按钮");
   closeButton.innerHTML = '<svg class="icon"><use href="#i-x"/></svg>';
 
   head.append(title, grow, closeButton);
@@ -297,22 +347,39 @@ function createExitConfirmDialog(): ExitConfirmDialog | null {
   body.className = "modal-body";
 
   const description = document.createElement("p");
-  description.textContent = "确定要退出 Usopp 吗？未保存的参数更改可能会丢失。";
+  description.textContent = trUi("关闭窗口后希望 Usopp 如何处理？");
+  description.setAttribute("data-i18n", "关闭窗口后希望 Usopp 如何处理？");
 
   const actions = document.createElement("div");
   actions.className = "row modal-actions";
 
-  const cancelButton = document.createElement("button");
-  cancelButton.type = "button";
-  cancelButton.className = "btn sm";
-  cancelButton.textContent = "取消";
+  // 「不再询问」默认勾选：勾选时记住本次选择，不勾选则下次仍询问。
+  const rememberLabel = document.createElement("label");
+  const rememberCheckbox = document.createElement("input");
+  rememberCheckbox.type = "checkbox";
+  rememberCheckbox.checked = true;
+  const rememberText = document.createElement("span");
+  rememberText.textContent = trUi("不再询问");
+  rememberText.setAttribute("data-i18n", "不再询问");
+  rememberLabel.append(rememberCheckbox, rememberText);
 
-  const confirmButton = document.createElement("button");
-  confirmButton.type = "button";
-  confirmButton.className = "btn sm primary";
-  confirmButton.textContent = "退出应用";
+  const buttons = document.createElement("div");
+  buttons.className = "row button-group";
 
-  actions.append(cancelButton, confirmButton);
+  const trayButton = document.createElement("button");
+  trayButton.type = "button";
+  trayButton.className = "btn sm primary";
+  trayButton.textContent = trUi("最小化到托盘（后台运行）");
+  trayButton.setAttribute("data-i18n", "最小化到托盘（后台运行）");
+
+  const exitButton = document.createElement("button");
+  exitButton.type = "button";
+  exitButton.className = "btn sm";
+  exitButton.textContent = trUi("退出应用");
+  exitButton.setAttribute("data-i18n", "退出应用");
+
+  buttons.append(trayButton, exitButton);
+  actions.append(rememberLabel, buttons);
   body.append(description, actions);
   modal.append(head, body);
   mask.append(modal);
@@ -328,6 +395,7 @@ function createExitConfirmDialog(): ExitConfirmDialog | null {
   };
 
   function open(): void {
+    // 连点系统 X 只弹一次：Rust 每次都会 emit，这里做前端重入守卫。
     if (isOpen) return;
     isOpen = true;
     lastFocused =
@@ -335,9 +403,11 @@ function createExitConfirmDialog(): ExitConfirmDialog | null {
         ? document.activeElement
         : null;
     mask.classList.add("open");
+    // 弹窗是 close 事件到达时懒创建的，不走启动时全局 applyLocale；每次打开按当前语言重算。
+    applyI18nTo(mask);
     document.addEventListener("keydown", onKeyDown);
-    // 破坏性操作默认聚焦「取消」，键盘用户不会误触退出。
-    cancelButton.focus();
+    // 默认聚焦安全项（后台运行），避免键盘用户误触退出。
+    trayButton.focus();
   }
 
   function close(): void {
@@ -349,74 +419,109 @@ function createExitConfirmDialog(): ExitConfirmDialog | null {
     lastFocused = null;
   }
 
-  cancelButton.addEventListener("click", close);
+  const choose = (mode: "tray" | "exit"): void => {
+    if (!isOpen) return;
+    // 先关窗再发 IPC：exit 分支进程会立刻退出，Promise 可能来不及 resolve。
+    close();
+    onChoice(mode, rememberCheckbox.checked);
+  };
+
   closeButton.addEventListener("click", close);
+  trayButton.addEventListener("click", () => choose("tray"));
+  exitButton.addEventListener("click", () => choose("exit"));
   mask.addEventListener("click", (event) => {
     if (event.target === mask) close();
   });
 
   document.head.appendChild(style);
   document.body.appendChild(mask);
-  return { mask, confirmButton, open, close };
+  return { mask, open, close, isOpen: () => isOpen };
+}
+
+/** 关闭行为 IPC 封装：非 Tauri / 非法 mode 一律静默降级，绝不抛未捕获异常。 */
+export async function getCloseBehavior(): Promise<CloseMode> {
+  if (!isTauri) return "ask";
+  try {
+    const response = await invokeCommand<CloseBehaviorPayload>("get_close_behavior");
+    return normalizeCloseMode(response.data?.mode) ?? "ask";
+  } catch {
+    return "ask";
+  }
+}
+
+export async function setCloseBehavior(mode: CloseMode): Promise<void> {
+  if (!isTauri || normalizeCloseMode(mode) === null) return;
+  try {
+    await invokeCommand<null>("set_close_behavior", { mode });
+  } catch {
+    // 浏览器预览 / 后端异常均静默降级。
+  }
+}
+
+export async function respondCloseChoice(mode: "tray" | "exit", remember = true): Promise<void> {
+  if (!isTauri || !isFinalCloseMode(mode)) return;
+  try {
+    await invokeCommand<null>("respond_close_choice", { mode, remember });
+  } catch {
+    // exit 分支进程立即退出，invoke 的 Promise 可能 reject；弹窗已先行关闭。
+  }
+}
+
+let closeBehaviorDialog: CloseBehaviorDialog | null = null;
+
+/** 懒创建弹窗：事件到达时 DOM 必定就绪，且 HMR 重入不会重复注入。 */
+function ensureCloseBehaviorDialog(): CloseBehaviorDialog | null {
+  if (closeBehaviorDialog) return closeBehaviorDialog;
+  closeBehaviorDialog = createCloseBehaviorDialog((mode, remember) => {
+    void respondCloseChoice(mode, remember);
+  });
+  return closeBehaviorDialog;
 }
 
 /** unlisten 保留在模块生命周期内（bridge 与页面同生命周期，不主动卸载）。 */
-let _exitConfirmationUnlisten: UnlistenFn | null = null;
+let _closeBehaviorUnlisten: UnlistenFn | null = null;
+let closeRequestListening = false;
 
-/** 注册 Tauri 关闭请求拦截；非 Tauri 直接返回，浏览器关闭行为完全不变。 */
-async function setupExitConfirmation(): Promise<void> {
-  if (!isTauri || typeof document === "undefined") return;
-  if (document.querySelector(`[${EXIT_CONFIRM_MARKER}]`)) return;
-
-  let windowApi: typeof import("@tauri-apps/api/window") | null = null;
+/**
+ * 尽早注册 Rust → 前端关闭询问事件；非 Tauri 完全不注册。
+ * 顶层调用（不 await 其它初始化）以缩小 emit 早于 listen 的竞态窗口。
+ */
+async function listenCloseRequest(): Promise<void> {
+  if (!isTauri || closeRequestListening) return;
+  closeRequestListening = true;
   try {
-    windowApi = await import("@tauri-apps/api/window");
-  } catch (error) {
-    console.warn("[usopp] 退出确认：加载 Tauri window API 失败:", error);
-    return;
-  }
-  if (!windowApi) return;
-  const { getCurrentWindow } = windowApi;
-
-  const dialog = createExitConfirmDialog();
-  if (!dialog) return;
-
-  // 用户确认后再次触发的 close-requested 直接放行，避免递归弹窗。
-  let exitConfirmed = false;
-
-  dialog.confirmButton.addEventListener("click", () => {
-    if (exitConfirmed) return;
-    exitConfirmed = true;
-    dialog.close();
-    void getCurrentWindow()
-      .close()
-      .catch((error: unknown) => {
-        exitConfirmed = false;
-        console.warn("[usopp] 退出应用失败:", error);
-      });
-  });
-
-  try {
-    _exitConfirmationUnlisten = await getCurrentWindow().onCloseRequested((event) => {
-      if (exitConfirmed) return;
-      event.preventDefault();
-      // minimizeToTray=on：直接隐藏并跳过退出确认；off：保留既有确认后 close() 链路。
-      if (settings.minimizeToTray) {
-        void getCurrentWindow()
-          .hide()
-          .catch((error: unknown) => {
-            console.warn("[usopp] 隐藏窗口失败:", error);
-          });
-        return;
-      }
-      dialog.open();
+    _closeBehaviorUnlisten = await listen(APP_EVENTS.CLOSE_BEHAVIOR_REQUEST, () => {
+      ensureCloseBehaviorDialog()?.open();
     });
   } catch (error) {
-    dialog.close();
-    dialog.mask.remove();
-    document.getElementById(EXIT_CONFIRM_STYLE_ID)?.remove();
-    console.warn("[usopp] 退出确认：注册 close-requested 监听失败:", error);
+    closeRequestListening = false;
+    console.warn("[usopp] 关闭询问事件监听注册失败:", error);
   }
+}
+void _closeBehaviorUnlisten;
+
+/** 设置页下拉与偏好同步：把后端的 ask/tray/exit 回填到下拉框，不主动写盘。 */
+async function syncSettingToggle(): Promise<void> {
+  if (!isTauri || typeof document === "undefined") return;
+  const mode = await getCloseBehavior();
+  const select = document.querySelector<HTMLSelectElement>(CLOSE_BEHAVIOR_SETTING_SELECTOR);
+  if (select) select.value = mode;
+}
+
+/** 委托监听设置下拉：index.html 的 settingsChange 只写原型内存，落盘由这里负责。 */
+function setupCloseBehaviorSetting(): void {
+  if (!isTauri || typeof document === "undefined") return;
+  document.addEventListener(
+    "change",
+    (event) => {
+      const target = event.target as HTMLElement | null;
+      if (!target || target.getAttribute?.("data-setting") !== "minimizeToTray") return;
+      const value = (target as HTMLSelectElement).value;
+      if (isFinalCloseMode(value)) void setCloseBehavior(value);
+      else if (value === "ask") void setCloseBehavior("ask");
+    },
+    true,
+  );
 }
 
 /**
@@ -439,6 +544,46 @@ function setupSettingsModalShortcut(): void {
   );
 }
 
+/**
+ * Cmd+,（macOS）/ Ctrl+,（Windows/Linux）打开设置弹窗。
+ *
+ * - 纯前端冒泡监听：当前无原生菜单项占用该键，原型自身的 keydown 也不消费它；
+ * - 在 isTauri 块外无条件注册，浏览器预览同样生效；
+ * - code 兜底中文输入法（此时 event.key 可能不再是逗号）；
+ * - 弹窗已 open 则忽略，避免重复 renderSettings() 重置用户正在编辑的控件。
+ * 与 setupSettingsModalShortcut()（Cmd+W 守卫、捕获阶段）键位与阶段都不同，互不干扰。
+ */
+function setupOpenSettingsShortcut(): void {
+  if (typeof document === "undefined") return;
+  document.addEventListener("keydown", (event: KeyboardEvent) => {
+    if (!(event.metaKey || event.ctrlKey)) return;
+    if (event.key !== "," && event.code !== "Comma") return;
+    const modal = document.getElementById("settingsModal");
+    if (modal?.classList.contains("open")) return;
+    event.preventDefault();
+    // 复用 index.html 的 railSettings 打开入口（内部含 renderSettings()）。
+    document.getElementById("railSettings")?.click();
+  });
+}
+
+/**
+ * 关于页源码链接：Tauri webview 里 <a target="_blank"> 不会打开系统浏览器，
+ * 拦截后改走 Rust 白名单命令；浏览器预览保留默认跳转。
+ */
+function setupSourceLinks(): void {
+  if (!isTauri || typeof document === "undefined") return;
+  document.querySelectorAll<HTMLAnchorElement>("a[data-source-link]").forEach((link) => {
+    link.addEventListener("click", (event) => {
+      const url = link.getAttribute("href");
+      if (!url) return;
+      event.preventDefault();
+      void invokeCommand<void>("open_source_repo", { url }).then((response) => {
+        if (response.code !== 0) console.warn("[usopp] 打开源码仓库失败:", response.message);
+      });
+    });
+  });
+}
+
 hidePrototypeWindowDots();
 setupTauriTitlebarDrag();
 
@@ -455,8 +600,6 @@ const PROTOCOL_VALUES = new Set([
   "ta200",
   "bsj2929",
 ]);
-const UPDATE_CHANNEL_KEY = "usopp.update-channel";
-
 /** 原型 IIFE 中任务对象的最小结构（只读它暴露的字段，不反向改造原型）。 */
 export interface PrototypeEvent {
   t: number;
@@ -495,10 +638,12 @@ export interface PrototypeTaskLike {
   protocol: string;
   startedAt: number;
   stoppedMs: number;
-  /** 概览「收发报文」独立累计计数（原型任务字段，不参与后端配置映射）。 */
+  /** 概览「收发报文 / 转发流量」独立累计计数（原型任务字段，不参与后端配置映射）。 */
   msgRR?: number;
   msgLR?: number;
   msgBytes?: number;
+  msgRRBytes?: number;
+  msgLRBytes?: number;
   events: PrototypeEvent[];
   history: PrototypeHistory[];
   /** 预置 seed 任务标记；仅非 demo 任务进入 localStorage 自动保存。 */
@@ -532,12 +677,6 @@ export interface WireResult {
   message: string;
 }
 
-interface UpdateInfo {
-  version: string;
-  currentVersion: string;
-  notes: string | null;
-}
-
 export interface UsoppBridge {
   appState: ReturnType<typeof useAppState>;
   settings: ReturnType<typeof useSettingsStore>;
@@ -567,6 +706,11 @@ export interface UsoppBridge {
   syncSleepInhibition(): Promise<void>;
   /** 原型任务快照落盘（托盘退出前调用）。 */
   persistPrototypeTasks(): void;
+  /** 关闭行为偏好：读取 / 写入 / 首次询问后的最终响应。 */
+  getCloseBehavior(): Promise<CloseMode>;
+  setCloseBehavior(mode: CloseMode): Promise<void>;
+  respondCloseChoice(mode: "tray" | "exit"): Promise<void>;
+  syncSettingToggle(): Promise<void>;
   perform(task: PrototypeTaskLike, action: WireAction, payload?: unknown): Promise<WireResult>;
 }
 
@@ -582,6 +726,9 @@ declare global {
     /** 高频报文专用：数据区置脏 + 状态栏，不重绘概览（概览统一 1s 刷新）。 */
     __usoppRenderData?: () => void;
     __usoppRenderCharts?: () => void;
+    /** 终端地址自动回填后局部刷新配置卡片/概览。 */
+    __usoppRenderConfig?: () => void;
+    __usoppRenderOverview?: () => void;
     __usoppSampleMemory?: () => void;
     /** 启动时把持久化的自动滚动偏好同步到原型 checkbox / appSettings。 */
     __usoppApplyAutoScroll?: (enabled: boolean) => void;
@@ -596,6 +743,8 @@ declare global {
     };
     /** 由 Vite 在 HTML 转换阶段注入，与 package.json 的 version 保持一致。 */
     USOPP_VERSION?: string;
+    /** i18n 引擎在 head 同步注入；bridge 写快照时读取语言偏好，避免整包覆盖抹掉它。 */
+    USOPP_I18N?: { getLocale: () => string };
   }
 }
 
@@ -702,6 +851,8 @@ interface PersistedPrototypeTask {
   msgRR?: number;
   msgLR?: number;
   msgBytes?: number;
+  msgRRBytes?: number;
+  msgLRBytes?: number;
   sendContents: { platform: string; terminal: string };
   sendChecked: { platform: boolean; terminal: boolean };
 }
@@ -713,6 +864,8 @@ interface PersistedPrototypeSnapshot {
   wiredIds: string[];
   /** 自动滚动勾选状态，与其他偏好一样跨刷新保留。 */
   autoScroll?: boolean;
+  /** 界面语言偏好，与 i18n.js 共用 usopp.prototype.v1（读-改-写互不覆盖）。 */
+  language?: string;
 }
 
 /** 读取并校验本地快照；坏数据 / 旧版本 / localStorage 不可用一律回退 seed。 */
@@ -933,6 +1086,8 @@ function persistPrototypeTasks(): void {
       msgRR: toNumber(task.msgRR),
       msgLR: toNumber(task.msgLR),
       msgBytes: toNumber(task.msgBytes),
+      msgRRBytes: toNumber(task.msgRRBytes),
+      msgLRBytes: toNumber(task.msgLRBytes),
       sendContents: {
         platform: task.sendContents?.platform ?? "",
         terminal: task.sendContents?.terminal ?? "",
@@ -948,6 +1103,7 @@ function persistPrototypeTasks(): void {
     activeId,
     wiredIds: [...wiredTaskIds],
     autoScroll: settings.autoScroll,
+    language: window.USOPP_I18N?.getLocale(),
   };
   try {
     const json = JSON.stringify(snapshot);
@@ -1180,11 +1336,12 @@ async function bootstrapSettings(): Promise<void> {
 
   restoreWiredTaskIds();
   void syncSleepInhibition();
-  if (isTauri && settings.autoCheckUpdate) {
-    void checkUpdate().catch((error: unknown) => {
-      console.warn("[usopp] 自动检查更新失败:", error);
-    });
-  }
+  // 启动真源是持久化配置里的 channel：先同步本地镜像供更新控制器读取，
+  // 再由 AutoUpdateController 统一执行一次静默检查，不再调用 checkUpdate() 造成双检。
+  syncChannelMirror(settings.channel);
+  void autoUpdate.runStartupCheck().catch((error: unknown) => {
+    console.warn("[usopp] 自动检查更新失败:", error);
+  });
 }
 
 /** 捕获阶段接管恢复默认按钮：零 index.html 结构性改动。 */
@@ -1228,6 +1385,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   window.setInterval(() => {
     persistPrototypeTasks();
     void refreshActivePrototypeStatuses();
+    expireUdpTerminalTargets();
     // 推进桶序列：补当前秒空桶、裁剪超过 30 个的旧桶。停止转发后没有新数据事件，
     // 也必须靠这个 tick 让曲线随时间滚动，否则图表冻结在停止时刻而 x 轴时间继续走。
     appState.tickCharts();
@@ -1304,11 +1462,15 @@ function syncTask(task: PrototypeTaskLike): void {
   const status = appState.instances[task.id];
   const state = status?.state;
   const platformUp = status?.platformConnected ?? false;
-  // 后端未上报终端连接时，仅 RUNNING 视为终端已接入；LISTENING 仍应等待终端。
-  const terminalUp = status?.terminalConnected ?? state === "RUNNING";
+  // UDP 无连接：终端是否接入只能由后端上报的 terminalConnected 决定，
+  // 不能用 state === RUNNING 兜底（RUNNING 只表示本地监听已开启）。
+  // TCP 保留旧兜底：旧后端缺字段时按 RUNNING 推断。
+  const terminalUp =
+    status?.terminalConnected ?? (task.mode === "UDP" ? false : state === "RUNNING");
   // LISTENING/RUNNING 表示本地监听端口已开启，按钮切换为「停止监听」。
   // 后端独立上报 terminal_listening：平台断开后 state 可能回到 IDLE，但监听端口仍在，
   // 因此以该字段为准；仅字段缺省（旧后端）时才回退按 state 推断。
+  // UDP 绑定本地 socket 时后端会显式上报该位，配置页与 TCP 共用同一套状态判定。
   // ERROR 只反映真实链路错误（例如终端读取失败），监听端口仍在运行；
   // 此时保留原 terminalListening，绝不冒充「未开启监听」而回退灰色。
   const fallbackListening = state === "LISTENING" || state === "RUNNING";
@@ -1355,14 +1517,17 @@ function syncTask(task: PrototypeTaskLike): void {
   task.events = [...dataEvents, ...systemEvents].sort((a, b) => a.t - b.t);
   // 概览累计计数来自 store 的独立计数器，不随 1000 条展示裁剪回退。
   const counts = appState.messageCountsByTab[task.id];
-  task.msgRR = counts ? counts.rr : dataEvents.filter((event) => event.dir === "RR").length;
-  task.msgLR = counts ? counts.lr : dataEvents.filter((event) => event.dir === "LR").length;
+  const bytesOf = (event: PrototypeEvent): number =>
+    event.hex ? event.hex.replace(/\s+/g, "").length / 2 : 0;
+  const rrEvents = dataEvents.filter((event) => event.dir === "RR");
+  const lrEvents = dataEvents.filter((event) => event.dir === "LR");
+  task.msgRR = counts ? counts.rr : rrEvents.length;
+  task.msgLR = counts ? counts.lr : lrEvents.length;
   task.msgBytes = counts
     ? counts.bytes
-    : dataEvents.reduce(
-        (sum, event) => sum + (event.hex ? event.hex.replace(/\s+/g, "").length / 2 : 0),
-        0,
-      );
+    : dataEvents.reduce((sum, event) => sum + bytesOf(event), 0);
+  task.msgRRBytes = counts?.rrBytes ?? rrEvents.reduce((sum, event) => sum + bytesOf(event), 0);
+  task.msgLRBytes = counts?.lrBytes ?? lrEvents.reduce((sum, event) => sum + bytesOf(event), 0);
   task.history = appState.sendHistory
     .filter((entry) => entry.instanceId === task.id)
     .map((entry) => ({ target: entry.target, content: entry.content, t: entry.timestampMs }))
@@ -1445,22 +1610,55 @@ function createTask(mode: RelayMode, task: PrototypeTaskLike): string {
   const tabId = appState.addTab(mode);
   task.id = tabId;
   appState.renameTab(tabId, task.name);
+  // 新建任务以 store 的「默认十六进制显示」为准，避免原型空白模板的 hex=false
+  // 经 copyConfigToStore 反向覆盖 store 默认值。
+  const freshTab = appState.tabs.find((item) => item.tabId === tabId);
+  if (freshTab) {
+    task.hex = mode === "UDP" ? freshTab.udpConfig.hexDisplay : freshTab.tcpConfig.hexDisplay;
+  }
   copyConfigToStore(task);
   markWired(tabId);
   syncTask(task);
   return tabId;
 }
 
+/**
+ * 读取持久化配置中的「自动检查更新」开关。
+ * Tauri 下以 Rust 端 usopp-config.txt 为准（旧配置缺字段时 Rust 已兜底 true）；
+ * 浏览器预览 / IPC 不可用时依次退回本地偏好与 settings store 默认值。
+ */
+async function readAutoCheckEnabled(): Promise<boolean> {
+  if (isTauri) {
+    const response = await invokeCommand<{ global?: { autoCheckUpdate?: boolean } }>("load_config");
+    const value = response.code === 0 ? response.data?.global?.autoCheckUpdate : undefined;
+    if (typeof value === "boolean") return value;
+  }
+  try {
+    const stored = localStorage.getItem(AUTO_CHECK_STORAGE_KEY);
+    if (stored === "false" || stored === "0") return false;
+    if (stored === "true" || stored === "1") return true;
+  } catch {
+    // localStorage 不可用（隐私模式 / 测试桩）时退回内存默认值。
+  }
+  return settings.autoCheckUpdate !== false;
+}
+
+/** 全局唯一的自动更新控制器；UI / 状态机 / 降级策略全部封装在 src/autoUpdate.ts。 */
+const autoUpdate = new AutoUpdateController({
+  isTauri,
+  appVersion:
+    typeof window !== "undefined" && typeof window.USOPP_VERSION === "string"
+      ? window.USOPP_VERSION
+      : "0.0.0",
+  readAutoCheckEnabled,
+});
+
+/**
+ * 保留旧 bridge 契约：返回值与改造前逐字一致（"发现新版本 vX" / "已是最新版本" /
+ * 错误信息），发现新版本时额外弹出右上角确认浮层；下载安装由浮层按钮显式触发。
+ */
 async function checkUpdate(): Promise<string> {
-  const appVersion = window.USOPP_VERSION ?? "0.0.0";
-  if (!isTauri) return `已是最新版本 v${appVersion}`;
-  // 更新渠道真源是 settings.channel；localStorage 只作兼容镜像并双向校正。
-  const channel = settings.channel === "beta" ? "beta" : "stable";
-  syncChannelMirror(channel);
-  const response = await invokeCommand<UpdateInfo>("updater_check", { channel });
-  if (response.code !== 0) return `检测更新失败：${response.message}`;
-  if (!response.data) return "已是最新版本";
-  return `发现新版本 v${response.data.version}`;
+  return autoUpdate.checkUpdateText();
 }
 
 /**
@@ -1500,9 +1698,17 @@ async function perform(
   let ok = true;
   /** 成功但需覆盖原型默认提示时使用（如「已取消导出」）。 */
   let successMessage = "";
+  /**
+   * 命令结果驱动的乐观修正。必须等所有 syncTask 结束后再执行：重新开启转发时
+   * shouldResetRun 会在末尾再同步一次，若提前修正会被 store 的旧状态覆盖回去。
+   */
+  let optimisticUpdate: (() => void) | null = null;
   /** 转发控制动作：记录操作前是否已在运行，用于检测「重新开启」翻转。 */
   const relayControl = action === "toggleRun" || action === "connect" || action === "listen";
   const wasRunning = relayControl ? task.running : false;
+  // UDP 的「开始监听」一步绑定端口并启动整条链路，等价于概览的「启动转发」：
+  // 命令成功即视为新一轮开始，清空旧事件并重算本轮统计，两个入口行为保持一致。
+  const isUdpListenStart = action === "listen" && task.mode === "UDP";
 
   // 需要后端实例的动作统一先补齐实例，避免「参数无效，实例不存在」。
   if (
@@ -1522,10 +1728,16 @@ async function perform(
   const preclearBackendHistory =
     ok &&
     !wasRunning &&
-    (action === "toggleRun" || ((action === "connect" || action === "listen") && task.running));
+    (action === "toggleRun" ||
+      isUdpListenStart ||
+      ((action === "connect" || action === "listen") && task.running));
   if (preclearBackendHistory) {
     appState.resetForNewRun(task.id);
     clearDerivedEventDedupe(task.id);
+    // UDP 新一轮转发前清空终端转发目标：旧地址属于上一轮，设备需重新上报才接入。
+    if (isUdpListenStart || (action === "toggleRun" && task.mode === "UDP")) {
+      clearUdpTerminalTarget(task.id);
+    }
     await invokeCommand("clear_instance_history", { instanceId: task.id, keepTiming: false });
   }
 
@@ -1533,6 +1745,8 @@ async function perform(
     case "toggleRun": {
       appState.switchTab(task.id);
       ok = await appState.toggleActiveRun();
+      // 概览「停止转发」：UDP 停止即终端断开，立即清空转发目标。
+      if (ok && wasRunning && task.mode === "UDP") clearUdpTerminalTarget(task.id);
       syncTask(task);
       break;
     }
@@ -1540,25 +1754,36 @@ async function perform(
       const tab = appState.tabs.find((item) => item.tabId === task.id);
       ok = tab ? await appState.startTcp(task.id, { ...tab.tcpConfig }) : false;
       syncTask(task);
-      if (ok) optimisticPlatformState(task, true);
+      if (ok) optimisticUpdate = () => optimisticPlatformState(task, true);
       break;
     }
     case "disconnect": {
       ok = await appState.stopTcp(task.id);
       syncTask(task);
-      if (ok) optimisticPlatformState(task, false);
+      if (ok) optimisticUpdate = () => optimisticPlatformState(task, false);
       break;
     }
     case "listen": {
-      ok = await appState.startListen(task.id, toNumber(task.localPort));
+      if (task.mode === "UDP") {
+        // UDP 没有独立监听命令：绑定本地端口即启动整条链路（udp_start），
+        // 与概览「启动转发」共用同一后端入口，避免两处各自维护监听状态。
+        copyConfigToStore(task);
+        const tab = appState.tabs.find((item) => item.tabId === task.id);
+        ok = tab ? await appState.startUdp(task.id, { ...tab.udpConfig }) : false;
+      } else {
+        ok = await appState.startListen(task.id, toNumber(task.localPort));
+      }
       syncTask(task);
-      if (ok) optimisticListenState(task, true);
+      if (ok) optimisticUpdate = () => optimisticListenState(task, true);
       break;
     }
     case "stoplisten": {
-      ok = await appState.stopListen(task.id);
+      ok =
+        task.mode === "UDP" ? await appState.stopUdp(task.id) : await appState.stopListen(task.id);
+      // 停止转发后终端必然已断开，立即清空转发目标（不等 1 分钟超时）。
+      if (ok && task.mode === "UDP") clearUdpTerminalTarget(task.id);
       syncTask(task);
-      if (ok) optimisticListenState(task, false);
+      if (ok) optimisticUpdate = () => optimisticListenState(task, false);
       break;
     }
     case "setProtocol": {
@@ -1681,11 +1906,14 @@ async function perform(
   // toggleRun 从停止→启动的意图是明确的，命令成功即重置——不能等 task.running，
   // 因为 TCP 连平台→开监听是异步 IPC，status 事件往往在 syncTask 之后才到达，
   // 等它会导致重置漏触发、后端旧起点回填。
-  // connect/listen 是单端补齐操作，仍要求 task.running 成立才算完整启动。
+  // TCP 的 connect/listen 是单端补齐操作，仍要求 task.running 成立才算完整启动；
+  // UDP 的 listen 一步启动整条链路，命令成功即计入新一轮。
   const shouldResetRun =
     ok &&
     !wasRunning &&
-    (action === "toggleRun" || ((action === "connect" || action === "listen") && task.running));
+    (action === "toggleRun" ||
+      isUdpListenStart ||
+      ((action === "connect" || action === "listen") && task.running));
   if (shouldResetRun) {
     // 旧事件已在 switch 前清空；这里只补本轮起点与图表清零。
     // 后端 status 事件可能尚未到达（TCP 连平台→开监听异步），立即写新起点，
@@ -1715,6 +1943,8 @@ async function perform(
   ) {
     void syncSleepInhibition();
   }
+  // 所有 syncTask 完成后再落地乐观修正，避免被本轮重置的同步覆盖。
+  if (ok) optimisticUpdate?.();
   if (ok) return { ok: true, message: successMessage };
   const latestError = appState.lastError;
   const hasFreshError = latestError != null && latestError.sequence > previousErrorSequence;
@@ -1722,6 +1952,65 @@ async function perform(
     ok: false,
     message: hasFreshError ? latestError.message : "操作失败，请检查当前任务状态",
   };
+}
+
+/**
+ * UDP 收到终端上报（LR）且事件带 peer_addr 时，自动回填「终端（转发目标）」。
+ * 只在地址真正变化时写 store 与原型，避免每条报文都触发更新；TCP 任务忽略。
+ */
+/** UDP 终端最后上报时刻（仅内存）：用于 1 分钟未上报自动置未连接。 */
+const udpTerminalLastSeen = new Map<string, number>();
+const UDP_TERMINAL_TIMEOUT_MS = 60_000;
+
+function applyPeerAsTerminalTarget(instanceId: string, peerAddr?: string): void {
+  if (!peerAddr) return;
+  const tab = appState.tabs.find((item) => item.tabId === instanceId);
+  if (!tab || tab.mode !== "UDP") return;
+  // SocketAddr 形如 "192.168.1.10:5000"；IPv6 为 "[::1]:5000"，按最后一个冒号拆分。
+  const splitAt = peerAddr.lastIndexOf(":");
+  if (splitAt <= 0) return;
+  const ip = peerAddr.slice(0, splitAt).replace(/^\[|\]$/g, "");
+  const port = Number.parseInt(peerAddr.slice(splitAt + 1), 10);
+  if (!ip || !Number.isInteger(port) || port <= 0 || port > 65535) return;
+  udpTerminalLastSeen.set(instanceId, Date.now());
+  const cfg = tab.udpConfig;
+  if (cfg.terminalIp === ip && cfg.terminalPort === port) return;
+  appState.updateUdpConfig(instanceId, { terminalIp: ip, terminalPort: port });
+  window.__usoppTasks?.forEach((task) => {
+    if (task?.id === instanceId && isWired(instanceId)) {
+      task.terminalIp = ip;
+      task.terminalPort = port;
+    }
+  });
+  // 转发目标卡片随地址刷新；实时数据页无需重建 DOM。
+  window.__usoppRenderConfig?.();
+  window.__usoppRenderOverview?.();
+}
+
+/** 清空 UDP 终端转发目标（store + 原型 + UI），仅 UDP 生效。 */
+function clearUdpTerminalTarget(instanceId: string): void {
+  udpTerminalLastSeen.delete(instanceId);
+  const tab = appState.tabs.find((item) => item.tabId === instanceId);
+  if (!tab || tab.mode !== "UDP") return;
+  if (!tab.udpConfig.terminalIp && !tab.udpConfig.terminalPort) return;
+  appState.updateUdpConfig(instanceId, { terminalIp: "", terminalPort: 0 });
+  window.__usoppTasks?.forEach((task) => {
+    if (task?.id === instanceId && isWired(instanceId)) {
+      task.terminalIp = "";
+      task.terminalPort = 0;
+    }
+  });
+  window.__usoppRenderConfig?.();
+  window.__usoppRenderOverview?.();
+}
+
+/** 1s 时钟兜底：UDP 终端超过 1 分钟未上报则清空转发目标（后端也会独立清除，双保险）。 */
+function expireUdpTerminalTargets(): void {
+  const now = Date.now();
+  for (const [instanceId, lastSeen] of udpTerminalLastSeen) {
+    if (now - lastSeen < UDP_TERMINAL_TIMEOUT_MS) continue;
+    clearUdpTerminalTarget(instanceId);
+  }
 }
 
 function toneFor(state: string, message: string): "ok" | "off" | "warn" {
@@ -1734,7 +2023,8 @@ function resultFor(state: string, message: string): string {
   if (state === "ERROR" || message.includes("异常") || message.includes("失败")) return "异常";
   if (message.includes("断开")) return "断开";
   if (message.includes("关闭") || message.includes("停止")) return "关闭";
-  if (message.includes("监听")) return "监听";
+  // UDP 启动消息是「已开启，等待终端上报」——语义是本地监听，不是泛化的运行。
+  if (message.includes("监听") || message.includes("UDP 已开启")) return "监听";
   if (state === "IDLE") return "关闭";
   if (state === "CONNECTED" || message.includes("连接")) return "连接";
   return "运行";
@@ -1742,6 +2032,10 @@ function resultFor(state: string, message: string): string {
 
 function addressFor(tabId: string, message: string): string {
   const tab = appState.tabs.find((item) => item.tabId === tabId);
+  // 后端在「终端已接入」等消息里直接带出 IP:Port，优先用它——避免 STATUS
+  // 与 DATA(peer_addr 回填) 事件顺序不确定导致地址显示为「—」。
+  const inlineAddr = message.match(/\b(\d{1,3}(?:\.\d{1,3}){3}:\d{1,5})\b/);
+  if (inlineAddr) return inlineAddr[1];
   if (!tab) return "—";
   const mentionsTerminal = /终端|本地|监听|端口/.test(message);
   if (tab.mode === "TCP") {
@@ -1755,6 +2049,12 @@ function addressFor(tabId: string, message: string): string {
         : "—";
   }
   const cfg = tab.udpConfig;
+  // UDP 启动消息（「已开启，等待终端上报」）描述的是本地监听，显示本地端口；
+  // 终端接入/断开消息才显示终端地址。
+  if (/UDP 已开启|本地|监听/.test(message)) {
+    // UDP 启动事件的地址列显示实际本地监听端口。
+    return cfg.localPort ? `:${cfg.localPort}` : "—";
+  }
   if (mentionsTerminal) {
     return cfg.terminalIp ? `${cfg.terminalIp}:${cfg.terminalPort || "—"}` : "—";
   }
@@ -1772,7 +2072,11 @@ function appendDerivedEvent(
     instanceId: tabId,
     timestampMs: Date.now(),
     kind,
-    label: message.trim() || state || "状态更新",
+    // 消息里内嵌的 IP:Port 只作地址来源，label 里去掉避免与地址列重复。
+    label:
+      message.replace(/\s*\b\d{1,3}(?:\.\d{1,3}){3}:\d{1,5}\b\s*/g, " ").trim() ||
+      state ||
+      "状态更新",
     address: addressFor(tabId, message),
     result: resultFor(state, message),
     tone: toneFor(state, message),
@@ -1870,6 +2174,8 @@ function syncPrototypeDataFromEvent(instanceId: string): void {
       task.msgRR = counts.rr;
       task.msgLR = counts.lr;
       task.msgBytes = counts.bytes;
+      task.msgRRBytes = counts.rrBytes;
+      task.msgLRBytes = counts.lrBytes;
     }
     synced = true;
   }
@@ -1888,7 +2194,12 @@ async function registerRelayEvents(): Promise<void> {
       await listen<RelayDataEventPayload | RelayDataEventPayload[]>(RELAY_EVENTS.DATA, (event) => {
         const payloads = Array.isArray(event.payload) ? event.payload : [event.payload];
         // 先把整批数据写入 store，再统一同步原型并只重绘一次。
-        for (const payload of payloads) appState.appendData(mapDataEvent(payload));
+        for (const payload of payloads) {
+          appState.appendData(mapDataEvent(payload));
+          // UDP 终端上报（LR）带 peer_addr 时自动回填「终端（转发目标）」。
+          if (payload.direction === "LR")
+            applyPeerAsTerminalTarget(payload.instance_id, payload.peer_addr);
+        }
         const last = payloads.at(-1);
         if (last) syncPrototypeDataFromEvent(last.instance_id);
       }),
@@ -1896,6 +2207,12 @@ async function registerRelayEvents(): Promise<void> {
         const status = mapInstanceStatus(event.payload);
         appState.updateStatus(status);
         appState.applyStatusForMetrics(status.instanceId, status);
+        // UDP 后端上报终端断开（超时未上报）时，立即清空转发目标——
+        // 概览页终端状态由地址字段驱动，只改 terminalUp 不会让状态回到「等待上报」。
+        const statusTab = appState.tabs.find((item) => item.tabId === status.instanceId);
+        if (statusTab?.mode === "UDP" && status.terminalConnected === false) {
+          clearUdpTerminalTarget(status.instanceId);
+        }
         // 终端连接/断开是反复发生的事件（每次接入/掉线都应出现在实时数据里），
         // 不能和其它一次性状态一样永久去重——否则同名消息第二次起全被吞掉。
         // 用 1s 时间窗：保留同一事件的去抖，同时允许下次连接/断开重新记录。
@@ -1952,10 +2269,19 @@ const bridge: UsoppBridge = {
   },
   syncSleepInhibition,
   persistPrototypeTasks,
+  getCloseBehavior,
+  setCloseBehavior,
+  respondCloseChoice,
+  syncSettingToggle,
   perform,
 };
 
 window.__usopp = bridge;
+// 自动更新闭环：运行时注入右上角确认浮层、接管手动检查按钮、安排 1s 后的启动静默检查。
+// 与运行时无关（浏览器预览同样初始化，只是启动检查静默跳过、安装走模拟进度）。
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  autoUpdate.init();
+}
 // 内存采样由原型的 1s 时钟驱动（概览活动页可见时），避免占用 bridge 状态刷新 IPC 通道。
 window.__usoppSampleMemory = () => void refreshMemoryChart();
 setupResetCapture();
@@ -1965,10 +2291,18 @@ installShortcuts(isMacOS, (visible) => {
 });
 if (isTauri) {
   void registerRelayEvents();
-  void setupExitConfirmation();
+  // 关闭询问监听尽早注册，避免首次点 X 的 emit 早于 listen。
+  void listenCloseRequest();
+  void syncSettingToggle();
+  setupCloseBehaviorSetting();
+  // 托盘退出：Rust 只发事件，前端先落盘原型任务与配置再 destroy 窗口。
   void setupTrayExitListener();
   setupSettingsModalShortcut();
   setupWindowsWindowControls();
 }
+
+// 打开设置快捷键与运行时无关：浏览器预览与 Tauri 桌面端都无条件注册。
+setupOpenSettingsShortcut();
+setupSourceLinks();
 
 export default bridge;

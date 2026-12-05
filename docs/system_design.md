@@ -2,7 +2,7 @@
 
 > 架构师：高见远（software-architect）
 > 输入：产品经理定稿「设置页全功能」增量 PRD + 主理人转达的已拍板决策
-> 基线工作区：`C:/Users/Administrator/Projects/usopp`（Tauri v2 + 经典 IIFE `index.html` + `src/prototypeBridge.ts` 为真实桌面入口；Pinia store 仅预览/测试；pnpm + vitest + cargo test）
+> 基线：`<repo-root>`（Tauri v2 + 经典 IIFE `index.html` + `src/prototypeBridge.ts` 为真实桌面入口；Pinia store 仅预览/测试；pnpm + vitest + cargo test）
 > 性质：**增量接线**，不换入口、不重写原型、不改命令名/事件名/持久化文件结构。
 > 硬约束：`vite.config.ts` 现有未提交改动**原样保留**；Vitest 157 例 + Rust 32 单测 / 5 集成保持绿；不回退任何既有功能。
 > 配套图：`docs/class-diagram.mermaid`、`docs/sequence-diagram.mermaid`（均已按本期设计重写）。

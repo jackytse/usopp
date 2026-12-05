@@ -55,7 +55,11 @@ function loadFactories(snapshot?: Defaults): Factory {
   ) as Factory;
 }
 
-const TEXTS = [
+/**
+ * 冻结原型保留改造前的本地文案；运行入口 index.html 的静态区按远端 main 的
+ * i18n 指纹基线（sha256 1141c2…）定稿，两者文案不同是预期结果，不能互相套用。
+ */
+const FROZEN_TEXTS = [
   "本界面可直接操作；生产版本已隐藏模拟数据开关。",
   "选择应用显示语言，切换后立即生效",
   "即时缩放界面，第 2 档为默认",
@@ -66,6 +70,17 @@ const TEXTS = [
   "偏好会保存到本机配置；受平台限制的项目以文字说明为准。",
   "锁屏运行为记录偏好；Windows 下防休眠在转发中保持唤醒",
   "Windows 下转发任务运行时保持唤醒；macOS / Linux 记录偏好不生效",
+];
+
+/** 远端 i18n 基线静态文案：只校验运行入口，冻结原型不参与。 */
+const STATIC_TEXTS = [
+  "选择应用显示语言，立即生效",
+  "第 3 档为默认；原型中仅演示档位选择",
+  "网络异常时可切换连接方式，修改后立即生效",
+  "链路异常断开后自动尝试恢复连接",
+  "原型固定为浅色主题，深色仅记录选项",
+  "选择锁屏后的运行方式，保障转发链路持续工作",
+  "转发任务运行时保持电脑唤醒状态",
 ];
 
 describe("新建任务消费默认设置与原型接线", () => {
@@ -112,11 +127,19 @@ describe("新建任务消费默认设置与原型接线", () => {
     expect(hooks).toContain("window.__usoppToast = function");
   });
 
-  it("9 组文案在 index.html 与冻结原型中逐字一致", () => {
-    for (const text of TEXTS) {
-      expect(html).toContain(text);
+  it("运行入口与冻结原型各自保持自己的文案基线", () => {
+    for (const text of FROZEN_TEXTS) {
       expect(frozenPrototype).toContain(text);
     }
+    for (const text of STATIC_TEXTS) {
+      expect(html).toContain(text);
+    }
+    // 远端基线移除了 3 处本地提示语，运行入口不得再出现。
+    expect(html).not.toContain("本界面可直接操作；生产版本已隐藏模拟数据开关。");
+    expect(html).not.toContain(
+      "快捷键在当前窗口内生效；输入框/弹窗聚焦时不触发。Windows/Linux 用 Ctrl，macOS 用 ⌘",
+    );
+    expect(html).not.toContain("偏好会保存到本机配置；受平台限制的项目以文字说明为准。");
     expect(html).not.toContain("本原型界面保持中文演示");
     expect(frozenPrototype).not.toContain("修改后立即生效");
   });

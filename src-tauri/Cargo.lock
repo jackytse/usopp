@@ -4500,7 +4500,7 @@ dependencies = [
 
 [[package]]
 name = "usopp"
-version = "0.1.4"
+version = "0.1.7"
 dependencies = [
  "chrono",
  "futures",

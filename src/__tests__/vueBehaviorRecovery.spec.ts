@@ -51,7 +51,13 @@ describe("概览累计计数", () => {
 
     expect(state.dataByTab[tabId]).toHaveLength(1205);
     expect(state.dataByTab[tabId][0].timestampMs).toBe(BASE_TIME);
-    expect(state.activeMessageCounts).toEqual({ rr: 803, lr: 402, bytes: 1205 });
+    expect(state.activeMessageCounts).toEqual({
+      rr: 803,
+      lr: 402,
+      bytes: 1205,
+      rrBytes: 803,
+      lrBytes: 402,
+    });
     expect(state.activeTotalBytes).toBe(1205);
 
     // 清空显示区不动累计口径；删除任务才清理。

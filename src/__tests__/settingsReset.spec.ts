@@ -135,17 +135,21 @@ async function importBridge(options: { saveFails?: boolean } = {}) {
 
   const bridge = (await import("../prototypeBridge")).default;
   await new Promise((resolve) => setTimeout(resolve, 20));
-  const resetHandler = listeners.find((item) => item.type === "click" && item.capture)?.fn;
-  return { bridge, root, win, store, tasks, resetHandler };
+  // 远端 autoUpdate.init() 也注册捕获 click（检查更新按钮），不能按「第一个」猜 handler。
+  // 按行为识别：把所有捕获 click 都派发给假事件，只有 reset 守卫会消费 #resetSettings。
+  const resetHandlers = listeners
+    .filter((item) => item.type === "click" && item.capture)
+    .map((item) => item.fn);
+  return { bridge, root, win, store, tasks, resetHandlers };
 }
 
-function clickReset(handler: ((event: unknown) => void) | undefined) {
+function clickReset(handlers: Array<(event: unknown) => void>) {
   const event = {
     target: { closest: vi.fn((selector: string) => (selector === "#resetSettings" ? {} : null)) },
     preventDefault: vi.fn(),
     stopImmediatePropagation: vi.fn(),
   };
-  handler?.(event);
+  for (const handler of handlers) handler(event);
   return event;
 }
 
@@ -157,9 +161,9 @@ describe("设置恢复默认与单一写入入口", () => {
   });
 
   it("捕获阶段接管 reset：一次落盘 20 字段默认并同步视觉/原型，已有任务不变", async () => {
-    const { bridge, root, win, store, tasks, resetHandler } = await importBridge();
-    expect(typeof resetHandler).toBe("function");
-    const event = clickReset(resetHandler);
+    const { bridge, root, win, store, tasks, resetHandlers } = await importBridge();
+    expect(resetHandlers.length).toBeGreaterThan(0);
+    const event = clickReset(resetHandlers);
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(event.preventDefault).toHaveBeenCalled();
@@ -171,7 +175,7 @@ describe("设置恢复默认与单一写入入口", () => {
     const savedGlobal = saves[0].args.cfg as { global: Record<string, unknown> };
     expect(Object.keys(savedGlobal.global)).toHaveLength(20);
     expect(savedGlobal.global).toMatchObject({
-      hexDisplayDefault: false,
+      hexDisplayDefault: true,
       forwardDefault: true,
       fontSize: 1,
       theme: "light",
@@ -189,8 +193,8 @@ describe("设置恢复默认与单一写入入口", () => {
   });
 
   it("落盘失败时只 toast 警告，不谎报恢复成功", async () => {
-    const { bridge, win, resetHandler } = await importBridge({ saveFails: true });
-    clickReset(resetHandler);
+    const { bridge, win, resetHandlers } = await importBridge({ saveFails: true });
+    clickReset(resetHandlers);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(bridge.getSettings().theme).toBe("light");
     expect(win.__usoppToast).toHaveBeenCalledWith(expect.stringContaining("保存失败"), true);

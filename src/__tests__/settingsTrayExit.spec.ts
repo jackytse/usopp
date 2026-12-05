@@ -1,18 +1,20 @@
-/** 关闭分流与托盘退出：on=隐藏不确认 / off=确认后 close 一次 / 托盘落盘后 destroy。 */
+/** 关闭分流与托盘退出：Rust prevent_close + 事件驱动确认 / respond_close_choice / 托盘落盘后 destroy。 */
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 const H = vi.hoisted(() => ({
   invoke: vi.fn(),
   listen: vi.fn(),
   getCurrentWindow: vi.fn(),
-  calls: [] as string[],
+  calls: [] as Array<{ command: string; args: Record<string, unknown> }>,
   closeHandlers: [] as Array<(event: CloseEventStub) => void>,
+  closeRequestListeners: [] as Array<() => void>,
   trayListeners: [] as Array<() => Promise<void>>,
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: H.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: (event: string, handler: () => Promise<void>) => {
+  listen: (event: string, handler: () => void) => {
+    if (event === "app://close-behavior-request") H.closeRequestListeners.push(handler);
     if (event === "usopp://tray-exit") H.trayListeners.push(handler);
     return Promise.resolve(() => {});
   },
@@ -164,10 +166,11 @@ async function importBridge(options: { minimizeToTray?: boolean } = {}) {
   vi.resetModules();
   H.calls.length = 0;
   H.closeHandlers.length = 0;
+  H.closeRequestListeners.length = 0;
   H.trayListeners.length = 0;
   H.invoke.mockReset();
-  H.invoke.mockImplementation((command: string) => {
-    H.calls.push(command);
+  H.invoke.mockImplementation((command: string, args: Record<string, unknown> = {}) => {
+    H.calls.push({ command, args });
     if (command === "load_config") {
       return Promise.resolve({
         code: 0,
@@ -191,15 +194,9 @@ async function importBridge(options: { minimizeToTray?: boolean } = {}) {
   return { bridge, winApi, created, store, doc };
 }
 
-async function fireClose(): Promise<CloseEventStub> {
-  const event = {
-    defaultPrevented: false,
-    preventDefault() {
-      this.defaultPrevented = true;
-    },
-  };
-  for (const handler of H.closeHandlers) await handler(event);
-  return event;
+/** Rust 在 CloseRequested 里 prevent_close 后发来的事件；前端只负责弹窗与 IPC。 */
+function fireCloseRequest(): void {
+  for (const handler of H.closeRequestListeners) handler();
 }
 
 describe("关闭分流与托盘退出", () => {
@@ -209,39 +206,55 @@ describe("关闭分流与托盘退出", () => {
     }
   });
 
-  it("minimizeToTray=on：close-requested 只 preventDefault + hide，不弹确认也不 close", async () => {
+  it("Rust 关闭询问事件到达后弹确认：选最小化到托盘只回传 mode/remember", async () => {
     const { bridge, winApi, created } = await importBridge({ minimizeToTray: true });
     expect(bridge.getSettings().minimizeToTray).toBe(true);
-    const event = await fireClose();
-    expect(event.defaultPrevented).toBe(true);
-    expect(winApi.hide).toHaveBeenCalledTimes(1);
-    expect(winApi.close).not.toHaveBeenCalled();
+    // 关闭分流由 Rust prevent_close + app://close-behavior-request 驱动，前端不再注册 onCloseRequested。
+    expect(H.closeHandlers).toHaveLength(0);
+    expect(H.closeRequestListeners).toHaveLength(1);
+    fireCloseRequest();
     const opened = created.some((element) =>
       (element.classList.add as ReturnType<typeof vi.fn>).mock.calls.some(
         (args: string[]) => args[0] === "open",
       ),
     );
-    expect(opened).toBe(false);
+    expect(opened).toBe(true);
+    const tray = created.find((element) => element.textContent === "最小化到托盘（后台运行）");
+    expect(tray).toBeDefined();
+    tray?.fire("click");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const respond = H.calls.find((call) => call.command === "respond_close_choice");
+    expect(respond?.args).toEqual({ mode: "tray", remember: true });
+    // hide/close 由 Rust 按持久化偏好执行，前端不直接操作窗口。
+    expect(winApi.hide).not.toHaveBeenCalled();
+    expect(winApi.close).not.toHaveBeenCalled();
   });
 
-  it("minimizeToTray=off：走确认弹窗，确认后 close() 恰好一次", async () => {
+  it("关闭询问选退出应用：回传 mode=exit，且不重复弹窗", async () => {
     const { bridge, winApi, created } = await importBridge({ minimizeToTray: false });
     expect(bridge.getSettings().minimizeToTray).toBe(false);
-    const event = await fireClose();
-    expect(event.defaultPrevented).toBe(true);
-    expect(winApi.hide).not.toHaveBeenCalled();
+    fireCloseRequest();
+    fireCloseRequest(); // 连点系统 X 只弹一次
+    const masks = created.filter((element) =>
+      (element.classList.add as ReturnType<typeof vi.fn>).mock.calls.some(
+        (args: string[]) => args[0] === "open",
+      ),
+    );
+    expect(masks).toHaveLength(1);
     const confirm = created.find((element) => element.textContent === "退出应用");
     expect(confirm).toBeDefined();
     confirm?.fire("click");
     await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(winApi.close).toHaveBeenCalledTimes(1);
+    const respond = H.calls.find((call) => call.command === "respond_close_choice");
+    expect(respond?.args).toEqual({ mode: "exit", remember: true });
+    expect(winApi.close).not.toHaveBeenCalled();
   });
 
   it("托盘退出事件先落盘配置与原型任务，再 destroy 一次", async () => {
     const { winApi, store } = await importBridge();
     expect(H.trayListeners).toHaveLength(1);
     await H.trayListeners[0]();
-    expect(H.calls.filter((command) => command === "save_config")).toHaveLength(1);
+    expect(H.calls.filter((call) => call.command === "save_config")).toHaveLength(1);
     expect(winApi.destroy).toHaveBeenCalledTimes(1);
     expect([...store.keys()]).toContain("usopp.prototype.v1");
   });

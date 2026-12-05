@@ -14,6 +14,8 @@ pub enum ErrorCode {
     AlreadyRunning = 4006,
     RecvLimitExceeded = 4007,
     IoError = 5001,
+    /// TCP/UDP 链路异常证据链事件：复用 relay://error 通道，不新增事件名。
+    AnomalyStop = 5002,
 }
 
 impl ErrorCode {

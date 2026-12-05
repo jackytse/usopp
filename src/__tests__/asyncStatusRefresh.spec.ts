@@ -8,6 +8,7 @@ const H = vi.hoisted(() => {
   const handlers = new Map<string, (event: { payload: unknown }) => void>();
   return {
     handlers,
+    tickCallbacks: [] as Array<() => void>,
     listen: vi.fn(async (name: string, cb: (event: { payload: unknown }) => void) => {
       handlers.set(name, cb);
       return () => {};
@@ -33,7 +34,11 @@ function installGlobals(): void {
   const win = {
     __TAURI_INTERNALS__: {},
     addEventListener: vi.fn(),
-    setInterval: vi.fn(() => 0),
+    // 捕获 1s 时钟回调，便于测试终端超时清理
+    setInterval: vi.fn((cb: () => void) => {
+      H.tickCallbacks.push(cb);
+      return 0;
+    }),
   };
   const element = () => ({
     ...dummyElement,
@@ -108,6 +113,7 @@ function stubTask(id: string): StubTask {
 }
 
 async function loadBridge() {
+  H.tickCallbacks.length = 0;
   installGlobals();
   vi.resetModules();
   const module = (await import("../prototypeBridge")) as {
@@ -361,6 +367,223 @@ describe("异步状态事件刷新原型 UI", () => {
     for (let i = 0; i < 1000; i += 1) expect(task.events[i]).toBe(oldRefs[i]);
     // 新增部分在尾部且内容正确
     expect((task.events[1005] as { hex?: string }).hex).toBeDefined();
+  });
+
+  it("UDP 终端上报 LR 带 peer_addr 时自动回填转发目标", async () => {
+    const bridge = await loadBridge();
+    const id = bridge.appState.addTab("UDP");
+    bridge.markWired(id);
+    const task = stubTask(id);
+    (window as unknown as Record<string, unknown>).__usoppTasks = [task];
+    const renderConfig = vi.fn();
+    const renderOverview = vi.fn();
+    (window as unknown as Record<string, unknown>).__usoppRenderConfig = renderConfig;
+    (window as unknown as Record<string, unknown>).__usoppRenderOverview = renderOverview;
+
+    expect(bridge.appState.tabs.find((t) => t.tabId === id)?.udpConfig.terminalIp).toBe("");
+
+    // 终端上报：LR 且带发送方地址
+    fire("relay://data", {
+      instance_id: id,
+      direction: "LR",
+      timestamp_ms: 1_700_000_000_000,
+      payload: [0x7e],
+      text_preview: "",
+      peer_addr: "192.168.4.22:6000",
+    });
+
+    const cfg = bridge.appState.tabs.find((t) => t.tabId === id)?.udpConfig;
+    expect(cfg?.terminalIp).toBe("192.168.4.22");
+    expect(cfg?.terminalPort).toBe(6000);
+    expect(task.terminalIp).toBe("192.168.4.22");
+    expect(task.terminalPort).toBe(6000);
+    expect(renderConfig).toHaveBeenCalled();
+
+    // 相同地址重复上报不再触发刷新
+    const callsBefore = renderConfig.mock.calls.length;
+    fire("relay://data", {
+      instance_id: id,
+      direction: "LR",
+      timestamp_ms: 1_700_000_000_001,
+      payload: [0x7e],
+      text_preview: "",
+      peer_addr: "192.168.4.22:6000",
+    });
+    expect(renderConfig.mock.calls.length).toBe(callsBefore);
+
+    // RR（平台下发）即使带 peer_addr 也不应覆盖终端目标
+    fire("relay://data", {
+      instance_id: id,
+      direction: "RR",
+      timestamp_ms: 1_700_000_000_002,
+      payload: [0x7e],
+      text_preview: "",
+      peer_addr: "10.0.8.12:5000",
+    });
+    expect(bridge.appState.tabs.find((t) => t.tabId === id)?.udpConfig.terminalIp).toBe(
+      "192.168.4.22",
+    );
+  });
+
+  it("UDP 终端超过 1 分钟未上报自动清空转发目标", async () => {
+    const nowSpy = vi.spyOn(Date, "now");
+    try {
+      const t0 = 1_800_000_000_000;
+      nowSpy.mockReturnValue(t0);
+      const bridge = await loadBridge();
+      const id = bridge.appState.addTab("UDP");
+      bridge.markWired(id);
+      const task = stubTask(id);
+      (window as unknown as Record<string, unknown>).__usoppTasks = [task];
+      const renderConfig = vi.fn();
+      (window as unknown as Record<string, unknown>).__usoppRenderConfig = renderConfig;
+
+      fire("relay://data", {
+        instance_id: id,
+        direction: "LR",
+        timestamp_ms: t0,
+        payload: [0x7e],
+        text_preview: "",
+        peer_addr: "192.168.4.22:6000",
+      });
+      expect(bridge.appState.tabs.find((t) => t.tabId === id)?.udpConfig.terminalIp).toBe(
+        "192.168.4.22",
+      );
+
+      // 时间推进 61 秒，触发捕获的 1s 时钟回调
+      nowSpy.mockReturnValue(t0 + 61_000);
+      H.tickCallbacks.forEach((cb) => cb());
+
+      const cfg = bridge.appState.tabs.find((t) => t.tabId === id)?.udpConfig;
+      expect(cfg?.terminalIp).toBe("");
+      expect(cfg?.terminalPort).toBe(0);
+      expect(task.terminalIp).toBe("");
+      expect(renderConfig).toHaveBeenCalled();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("UDP 运行中但终端未上报时终端状态保持未连接", async () => {
+    const bridge = await loadBridge();
+    const tcpId = bridge.appState.addTab("TCP");
+    const udpId = bridge.appState.addTab("UDP");
+    bridge.markWired(tcpId);
+    bridge.markWired(udpId);
+    const tcpTask = stubTask(tcpId);
+    const udpTask = stubTask(udpId);
+    (window as unknown as Record<string, unknown>).__usoppTasks = [tcpTask, udpTask];
+
+    // UDP 监听已开启（RUNNING）但终端未上报：terminalConnected 显式为 false
+    bridge.appState.updateStatus({
+      instanceId: udpId,
+      state: "RUNNING",
+      platformConnected: true,
+      terminalConnected: false,
+      message: "UDP 已开启，等待终端上报",
+    });
+    // TCP 同状态（旧后端语义）仍按 RUNNING 兜底为已接入
+    bridge.appState.updateStatus({
+      instanceId: tcpId,
+      state: "RUNNING",
+      platformConnected: true,
+      terminalConnected: false,
+      message: "双向透传中",
+    });
+    bridge.syncTask(udpTask);
+    bridge.syncTask(tcpTask);
+    expect(udpTask.terminalUp).toBe(false);
+    expect(tcpTask.terminalUp).toBe(false);
+
+    // 终端上报后上报 true → 状态变为已接入
+    bridge.appState.updateStatus({
+      instanceId: udpId,
+      state: "RUNNING",
+      platformConnected: true,
+      terminalConnected: true,
+      message: "终端已接入",
+    });
+    bridge.syncTask(udpTask);
+    expect(udpTask.terminalUp).toBe(true);
+  });
+
+  it("UDP 终端接入事件在消息里带出 IP:端口", async () => {
+    const bridge = await loadBridge();
+    const id = bridge.appState.addTab("UDP");
+    bridge.markWired(id);
+    const task = stubTask(id);
+    (window as unknown as Record<string, unknown>).__usoppTasks = [task];
+
+    // 后端 STATUS 消息内嵌终端地址（DATA 的 peer_addr 回填可能尚未到达）
+    fire("relay://status", {
+      instance_id: id,
+      state: "RUNNING",
+      platform_connected: true,
+      terminal_connected: true,
+      message: "终端已接入 192.168.4.22:6000",
+    });
+
+    const events = bridge.appState.systemEventsByTab[id] ?? [];
+    const joined = events.find((e) => e.label.includes("终端已接入"));
+    expect(joined).toBeDefined();
+    expect(joined?.address).toBe("192.168.4.22:6000");
+    expect(joined?.label).not.toContain("192.168.4.22");
+  });
+
+  it("UDP 后端上报终端断开时立即清空转发目标", async () => {
+    const bridge = await loadBridge();
+    const id = bridge.appState.addTab("UDP");
+    bridge.markWired(id);
+    const task = stubTask(id);
+    (window as unknown as Record<string, unknown>).__usoppTasks = [task];
+
+    // 先模拟终端上报，地址被回填
+    fire("relay://data", {
+      instance_id: id,
+      direction: "LR",
+      timestamp_ms: 1_700_000_000_000,
+      payload: [0x7e],
+      text_preview: "",
+      peer_addr: "192.168.4.22:6000",
+    });
+    expect(bridge.appState.tabs.find((t) => t.tabId === id)?.udpConfig.terminalIp).toBe(
+      "192.168.4.22",
+    );
+
+    // 后端超时上报 terminalConnected=false
+    fire("relay://status", {
+      instance_id: id,
+      state: "RUNNING",
+      platform_connected: true,
+      terminal_connected: false,
+      message: "终端超时未上报，已断开",
+    });
+
+    const cfg = bridge.appState.tabs.find((t) => t.tabId === id)?.udpConfig;
+    expect(cfg?.terminalIp).toBe("");
+    expect(cfg?.terminalPort).toBe(0);
+    expect(task.terminalIp).toBe("");
+  });
+
+  it("UDP 启动事件显示本地监听端口与监听动作", async () => {
+    const bridge = await loadBridge();
+    const id = bridge.appState.addTab("UDP");
+    bridge.markWired(id);
+    bridge.appState.updateUdpConfig(id, { localPort: 9002 });
+
+    fire("relay://status", {
+      instance_id: id,
+      state: "RUNNING",
+      platform_connected: true,
+      terminal_connected: false,
+      message: "UDP 已开启，等待终端上报",
+    });
+
+    const events = bridge.appState.systemEventsByTab[id] ?? [];
+    const started = events.find((e) => e.label.includes("UDP 已开启"));
+    expect(started).toBeDefined();
+    expect(started?.address).toBe(":9002");
+    expect(started?.result).toBe("监听");
   });
 
   it("ERROR 使状态回退并触发重绘", async () => {

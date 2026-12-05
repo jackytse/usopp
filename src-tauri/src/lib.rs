@@ -1,5 +1,6 @@
 //! Tauri 应用装配：单实例、插件、状态管理与命令注册。
 
+pub mod close_behavior;
 pub mod commands;
 pub mod error;
 pub mod memory;
@@ -15,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use tauri::{LogicalSize, Manager, WebviewWindow, WindowEvent};
+use tauri::{Emitter, LogicalSize, Manager, WebviewWindow, WindowEvent};
 
 use crate::relay::recorder::RUNTIME_FILE;
 use crate::relay::{EventSink, RelayManager};
@@ -165,6 +166,10 @@ pub fn run() {
             // 窗口尺寸记忆：可见前恢复历史值，再注册 Rust 侧写入者。
             // 原有 ConfigStore / RelayManager 装配保持完全不变。
             let window_store = WindowStateStore::new(base_dir.clone());
+            // 关闭行为偏好独立存储：不新增 PersistedConfig 字段。
+            let close_store = close_behavior::CloseBehaviorStore::new(base_dir.clone());
+            let close_store_for_event = close_store.clone();
+            let app_handle = app.handle().clone();
             restore_window_size(app.handle(), &window_store);
             let last_flush_ms = Arc::new(AtomicU64::new(0));
             if let Some(window) = app.get_webview_window("main") {
@@ -176,15 +181,35 @@ pub fn run() {
                         WindowEvent::Resized(_) => {
                             flush_window_size(&writer_window, &writer_store, &writer_last, false);
                         }
-                        WindowEvent::CloseRequested { .. } => {
-                            // 与前端退出确认链路并列运行，不拦截、不调用 close()。
+                        WindowEvent::CloseRequested { api, .. } => {
+                            // 顺序强约束：先 flush 尺寸（隐藏也是一次关闭），再拦截，再分派。
                             flush_window_size(&writer_window, &writer_store, &writer_last, true);
+                            api.prevent_close();
+                            match close_store_for_event.load().mode {
+                                close_behavior::CloseMode::Tray => {
+                                    tray::hide_main_window(&app_handle);
+                                }
+                                close_behavior::CloseMode::Exit => tray::exit_app(&app_handle),
+                                close_behavior::CloseMode::Ask => {
+                                    if let Err(err) = app_handle
+                                        .emit(close_behavior::CLOSE_BEHAVIOR_REQUEST_EVENT, ())
+                                    {
+                                        eprintln!("[usopp] 推送关闭询问失败: {err}");
+                                    }
+                                }
+                            }
                         }
                         _ => {}
                     });
                 }
             }
             app.manage(window_store);
+            app.manage(close_store);
+
+            // 系统托盘：初始化失败只记日志，不阻断主窗口与转发链路。
+            if let Err(err) = tray::create_tray(app.handle()) {
+                eprintln!("[usopp] 托盘初始化失败: {err}");
+            }
 
             // 运行时快照与配置同目录：sink 持有记录器，IPC 状态共享同一个 Arc。
             let runtime_path = base_dir.join(RUNTIME_FILE);
@@ -196,10 +221,8 @@ pub fn run() {
             let manager = Arc::new(RelayManager::new(store, sink));
             app.manage(manager);
 
-            // 系统托盘与防休眠状态：TrayIcon 必须进入 manage 保活，否则会在 setup 后被 drop。
-            let tray = tray::setup_tray(app.handle())
-                .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
-            app.manage(tray);
+            // 防休眠状态：原生命令按边沿调用，状态对象由 AppHandle 长期持有。
+            // 托盘已在 create_tray() 中 app.manage 保活，此处不重复初始化。
             app.manage(system_settings::SleepInhibitor::default());
             Ok(())
         })
@@ -226,6 +249,10 @@ pub fn run() {
             commands::shutdown_all,
             commands::export_log,
             commands::export_task_config,
+            commands::get_close_behavior,
+            commands::set_close_behavior,
+            commands::respond_close_choice,
+            commands::open_source_repo,
             updater::updater_check,
             updater::updater_download_and_install,
             system_settings::autostart_set,

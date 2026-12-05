@@ -1,6 +1,6 @@
 [package]
 name = "usopp"
-version = "0.1.4"
+version = "0.1.7"
 description = "TCP/UDP 数据中转工具"
 authors = ["usopp"]
 edition = "2021"
@@ -18,7 +18,8 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# tray-icon/image-png 不是 Tauri 2.13 默认 feature：托盘图标与 PNG 解码必须显式开启。
+# tray-icon：系统托盘图标与菜单；image-png：Tauri 2.13 的 Image::from_bytes 解码 PNG 所需
+# macOS 左键菜单/模板图标由 src/tray.rs 按平台处理
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 # 开机自启：仅 Rust 侧使用（前端经自定义命令访问，零 npm 依赖 / 零 ACL）。
 tauri-plugin-autostart = "2"

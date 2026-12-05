@@ -55,8 +55,10 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/usopp-target}"
 
 # ---------- 1. 版本一致性 ----------
 VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-REF="${CNB_BRANCH:-unknown}"
-echo "构建引用: $REF / 应用版本: $VERSION / 主机: $(uname -m)"
+# GitHub Actions 下回退到 GITHUB_REF_NAME；workflow_dispatch 时由 release.yml
+# 显式注入 CNB_BRANCH=needs.prepare.outputs.tag，两种平台都能拿到真正 tag。
+REF="${CNB_BRANCH:-${GITHUB_REF_NAME:-unknown}}"
+echo "构建引用: ${REF} / 应用版本: $VERSION / 主机: $(uname -m)"
 
 # updater-manifest 是热更新清单承载 tag（见 upload-release.sh finalize），
 # 不是版本 tag——CI 维护清单时若触发了 tag_push 流水线，直接跳过构建
@@ -196,36 +198,41 @@ du -h "$APP"
 du -h "$DMG"
 shasum -a 256 "$DMG"
 
-# ---------- 7. 发布：建 release 并上传附件 ----------
-# 仅 tag_push（tag 名形如 vX.Y.Z）时上传；非 tag 构建只验证链路。
-if [[ "$REF" == v* ]]; then
-  ASSET_DIR="release-assets"
-  rm -rf "$ASSET_DIR" && mkdir -p "$ASSET_DIR"
-  # 附件名加上操作系统标识（tauri 默认名只有架构）：dmg 名形如
-  # Usopp_0.1.0_aarch64.dmg → usopp-0.1.0-macos-aarch64.dmg（统一短横线连接）
-  DMG_BASE="$(basename "$DMG")"
-  ASSET_DMG="$(echo "$DMG_BASE" | sed -E 's/^[Uu]sopp/usopp/' | sed -E 's/_(aarch64|amd64|arm64)\.dmg$/-macos-\1.dmg/' | tr '_' '-')"
-  # zip 命名与 dmg 对齐（带版本 + OS + 架构），不再是笼统的 usopp.app.zip
-  ASSET_ZIP="usopp-${PLIST_VER}-macos-${MAC_ARCH}.app.zip"
-  # zip 用 ditto 打包：保留 macOS 元数据与代码签名，比 zip 命令更可靠
-  ditto -c -k --keepParent "$APP" "$ASSET_DIR/$ASSET_ZIP"
-  # dmg 与指纹文件一并收集到 ASSET_DIR，统一上传
-  cp "$DMG" "$ASSET_DIR/$ASSET_DMG"
-  ( cd "$ASSET_DIR" && shasum -a 256 "$ASSET_DMG" > "$ASSET_DMG.sha256" )
-  # 更新包（.app.tar.gz + .sig）一并上传，upload-release.sh 据此生成
-  # latest.json 的 darwin-aarch64 条目；仅开启 createUpdaterArtifacts 后才有。
-  # 附件名前缀统一 usopp 小写，但保留 .app.tar.gz 后缀供 finalize 识别平台。
-  if [[ -n "$UPDATER_TAR" && -f "${UPDATER_TAR}.sig" ]]; then
-    ASSET_TAR="usopp-${PLIST_VER}-macos-${MAC_ARCH}.app.tar.gz"
-    cp "$UPDATER_TAR" "$ASSET_DIR/$ASSET_TAR"
-    cp "${UPDATER_TAR}.sig" "$ASSET_DIR/$ASSET_TAR.sig"
-    echo "更新包: $ASSET_TAR (+ .sig)"
-  else
-    echo "WARN: 未找到应用内更新包签名（$UPDATER_TAR.sig），跳过 macOS 更新条目" >&2
-  fi
-  bash ci/upload-release.sh "$ASSET_DIR"/*
+# ---------- 7. 发布：收集产物并按需上传 ----------
+# 仿 win-build.ps1：无条件把产物收集到 release-assets/，仅上传环节判断 tag/平台。
+# GitHub Actions 无 CNB_TOKEN，只产出 release-assets/，上传交给 release.yml 的
+# publish job；CNB 环境有 CNB_TOKEN，tag 构建时仍照旧走 CNB OpenAPI 上传。
+ASSET_DIR="release-assets"
+rm -rf "$ASSET_DIR" && mkdir -p "$ASSET_DIR"
+# 附件名加上操作系统标识（tauri 默认名只有架构）：dmg 名形如
+# Usopp_0.1.0_aarch64.dmg → usopp-0.1.0-macos-aarch64.dmg（统一短横线连接）
+DMG_BASE="$(basename "$DMG")"
+ASSET_DMG="$(echo "$DMG_BASE" | sed -E 's/^[Uu]sopp/usopp/' | sed -E 's/_(aarch64|amd64|arm64)\.dmg$/-macos-\1.dmg/' | tr '_' '-')"
+# zip 命名与 dmg 对齐（带版本 + OS + 架构），不再是笼统的 usopp.app.zip
+ASSET_ZIP="usopp-${PLIST_VER}-macos-${MAC_ARCH}.app.zip"
+# zip 用 ditto 打包：保留 macOS 元数据与代码签名，比 zip 命令更可靠
+ditto -c -k --keepParent "$APP" "$ASSET_DIR/$ASSET_ZIP"
+# dmg 与指纹文件一并收集到 ASSET_DIR，统一上传
+cp "$DMG" "$ASSET_DIR/$ASSET_DMG"
+( cd "$ASSET_DIR" && shasum -a 256 "$ASSET_DMG" > "$ASSET_DMG.sha256" )
+# 更新包（.app.tar.gz + .sig）一并收集，upload-release.sh / gh-publish.sh 据此生成
+# latest.json 的 darwin-aarch64 条目；仅开启 createUpdaterArtifacts 后才有。
+# 附件名前缀统一 usopp 小写，但保留 .app.tar.gz 后缀供 finalize 识别平台。
+if [[ -n "$UPDATER_TAR" && -f "${UPDATER_TAR}.sig" ]]; then
+  ASSET_TAR="usopp-${PLIST_VER}-macos-${MAC_ARCH}.app.tar.gz"
+  cp "$UPDATER_TAR" "$ASSET_DIR/$ASSET_TAR"
+  cp "${UPDATER_TAR}.sig" "$ASSET_DIR/$ASSET_TAR.sig"
+  echo "更新包: $ASSET_TAR (+ .sig)"
 else
-  echo "非 tag 构建（$REF），跳过 release 上传"
+  echo "WARN: 未找到应用内更新包签名（$UPDATER_TAR.sig），跳过 macOS 更新条目" >&2
+fi
+# 仅 tag 构建上传：CNB（有 CNB_TOKEN）走 CNB OpenAPI；GitHub Actions 交给 publish job。
+if [[ "$REF" == v* && -n "${CNB_TOKEN:-}" ]]; then
+  bash ci/upload-release.sh "$ASSET_DIR"/*
+elif [[ "$REF" == v* ]]; then
+  echo "GitHub Actions: 产物已收集到 $ASSET_DIR/，上传交给 GH publish job"
+else
+  echo "非 tag 构建（${REF}）：产物已收集到 $ASSET_DIR/，跳过上传"
 fi
 
 echo "✓ macOS 发布测试通过（.app / .dmg）"

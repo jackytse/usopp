@@ -3,10 +3,10 @@
 //! 检测与下载安装都放在 Rust 端：JS 端 @tauri-apps/plugin-updater 的 check()
 //! 只能读 tauri.conf.json 的固定端点，无法按通道切换清单文件。这里用
 //! updater_builder().endpoints() 覆盖端点，公钥仍从配置读取：
-//!   - stable → https://cnb.cool/jackytse/usopp/-/releases/download/updater-manifest/latest.json
-//!   - beta   → https://cnb.cool/jackytse/usopp/-/releases/download/updater-manifest/latest-beta.json
+//!   - CNB 源（默认）：https://cnb.cool/jackytse/usopp/-/releases/download/updater-manifest/{latest.json|latest-beta.json}
+//!   - GitHub 源：https://github.com/jackytse/usopp/releases/download/updater-manifest/{latest.json|latest-beta.json}
 //! 两份清单托管在固定 tag「updater-manifest」的 Release 附件上（匿名可下载），
-//! 发版时覆盖上传同名附件，客户端端点永不变化。
+//! 发版时覆盖上传同名附件，客户端端点永不变化。source 未知时回落 CNB，兼容旧客户端。
 //!
 //! 检测结果（Update 对象）留在 PendingUpdate 全局状态里，前端只拿到只读摘要；
 //! 下载分块进度经 updater://progress 事件推回前端状态机。
@@ -38,15 +38,22 @@ pub struct UpdateInfo {
     notes: Option<String>,
 }
 
-/// 更新通道 → 清单 URL。beta 之外的任何值（含缺省、非法值）都回落到 stable，
-/// 前端误传参数不会 500，只是查不到 beta 内容。
-fn channel_endpoint(channel: &str) -> Result<url::Url, String> {
+/// 更新源 + 更新通道 → 清单 URL。
+/// - source：仅 "github" 走 GitHub releases，其余（含缺省、非法值）回落 CNB；
+/// - channel：仅 "beta" 走预览清单，其余（含缺省、非法值）回落 stable。
+/// 两端都做兜底，前端误传参数不会 500，只是查不到对应内容。
+pub fn manifest_endpoint(source: &str, channel: &str) -> Result<url::Url, String> {
     let file = if channel == "beta" {
         "latest-beta.json"
     } else {
         "latest.json"
     };
-    format!("https://cnb.cool/jackytse/usopp/-/releases/download/updater-manifest/{file}")
+    let base = if source == "github" {
+        "https://github.com/jackytse/usopp/releases/download/updater-manifest"
+    } else {
+        "https://cnb.cool/jackytse/usopp/-/releases/download/updater-manifest"
+    };
+    format!("{base}/{file}")
         .parse()
         .map_err(|e| format!("更新端点 URL 无效: {e}"))
 }
@@ -63,9 +70,16 @@ pub async fn updater_check(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
     channel: Option<String>,
+    source: Option<String>,
 ) -> Result<ApiResponse<Option<UpdateInfo>>, String> {
     Ok(ApiResponse::from_string_result(
-        check_update(&app, &*pending, channel.as_deref().unwrap_or("stable")).await,
+        check_update(
+            &app,
+            &*pending,
+            channel.as_deref().unwrap_or("stable"),
+            source.as_deref().unwrap_or("cnb"),
+        )
+        .await,
     ))
 }
 
@@ -74,8 +88,9 @@ async fn check_update(
     app: &AppHandle,
     pending: &PendingUpdate,
     channel: &str,
+    source: &str,
 ) -> Result<Option<UpdateInfo>, String> {
-    let url = channel_endpoint(channel)?;
+    let url = manifest_endpoint(source, channel)?;
 
     // endpoints() 覆盖 tauri.conf.json 的默认端点；公钥仍从配置读取。
     // build() 把配置固化为 Updater 实例（会先解析并校验公钥）。
@@ -140,4 +155,41 @@ async fn install_update(app: &AppHandle, pending: &PendingUpdate) -> Result<(), 
         )
         .await
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::manifest_endpoint;
+
+    #[test]
+    fn manifest_endpoint_covers_both_sources_and_channels() {
+        assert_eq!(
+            manifest_endpoint("cnb", "stable").unwrap().as_str(),
+            "https://cnb.cool/jackytse/usopp/-/releases/download/updater-manifest/latest.json"
+        );
+        assert_eq!(
+            manifest_endpoint("cnb", "beta").unwrap().as_str(),
+            "https://cnb.cool/jackytse/usopp/-/releases/download/updater-manifest/latest-beta.json"
+        );
+        assert_eq!(
+            manifest_endpoint("github", "stable").unwrap().as_str(),
+            "https://github.com/jackytse/usopp/releases/download/updater-manifest/latest.json"
+        );
+        assert_eq!(
+            manifest_endpoint("github", "beta").unwrap().as_str(),
+            "https://github.com/jackytse/usopp/releases/download/updater-manifest/latest-beta.json"
+        );
+    }
+
+    #[test]
+    fn manifest_endpoint_falls_back_to_cnb_for_unknown_values() {
+        assert_eq!(
+            manifest_endpoint("unknown", "stable").unwrap(),
+            manifest_endpoint("cnb", "stable").unwrap()
+        );
+        assert_eq!(
+            manifest_endpoint("", "beta").unwrap(),
+            manifest_endpoint("cnb", "beta").unwrap()
+        );
+    }
 }

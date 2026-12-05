@@ -245,7 +245,8 @@ describe("设置启动恢复顺序与启动应用", () => {
     });
     expect(bridge.getSettings().channel).toBe("beta");
     const updateCall = H.calls.find((call) => call.command === "updater_check");
-    expect(updateCall?.args).toEqual({ channel: "beta" });
+    // 远端 AutoUpdateController 同时按更新源选端点，payload 仍复用既有 updater_check 命令。
+    expect(updateCall?.args).toEqual({ channel: "beta", source: "cnb" });
   });
 
   it("磁盘语言偏好在启动恢复时下发到多语言渲染层", async () => {

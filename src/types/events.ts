@@ -8,6 +8,28 @@ export const RELAY_EVENTS = {
   ERROR: "relay://error",
 } as const;
 
+/** 应用生命周期事件：与 relay://* 命名空间隔离，仅 Rust → 前端。 */
+export const APP_EVENTS = {
+  CLOSE_BEHAVIOR_REQUEST: "app://close-behavior-request",
+} as const;
+
+/** 关闭窗口行为偏好：ask=每次询问，tray=隐藏到托盘，exit=直接退出。 */
+export type CloseMode = "ask" | "tray" | "exit";
+
+export interface CloseBehaviorPayload {
+  mode: CloseMode;
+}
+
+/** IPC 边界校验：只接受三种合法值，其余降级为 null 由调用方回退 ask。 */
+export function normalizeCloseMode(value: unknown): CloseMode | null {
+  return value === "ask" || value === "tray" || value === "exit" ? value : null;
+}
+
+/** 最终选择只允许 tray / exit；ask 仅表示"继续询问"，不能作为响应结果。 */
+export function isFinalCloseMode(value: unknown): value is "tray" | "exit" {
+  return value === "tray" || value === "exit";
+}
+
 export interface ApiResponse<T> {
   code: number;
   data: T | null;
@@ -20,6 +42,8 @@ export interface RelayDataEventPayload {
   timestamp_ms: number;
   payload: number[] | Uint8Array;
   text_preview?: string;
+  /** 报文发送方 IP:端口（UDP 终端上报时带出）。 */
+  peer_addr?: string;
 }
 
 export interface InstanceStatusPayload {
@@ -53,6 +77,7 @@ export function mapDataEvent(payload: RelayDataEventPayload): RelayDataEvent {
     timestampMs: payload.timestamp_ms,
     payload: bytes,
     textPreview: payload.text_preview ?? "",
+    peerAddr: payload.peer_addr,
   };
 }
 

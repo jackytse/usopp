@@ -165,6 +165,11 @@ async fn udp_relay_sends_to_platform_and_terminal_and_releases_port() {
     };
     let mut relay = UdpRelay::new(cfg.clone());
     relay.start(cfg, &ctx).await.expect("启动 UDP 应成功");
+    let listening_after_start = { ctx.status.lock().unwrap().terminal_listening };
+    assert!(
+        listening_after_start,
+        "UDP 绑定本地端口后应上报监听位，配置页才能显示监听中"
+    );
 
     relay.send_to_platform(b"LR".to_vec()).await.expect("发送至平台应成功");
     relay.send_to_terminal(b"RR".to_vec()).await.expect("发送至终端应成功");
@@ -182,6 +187,11 @@ async fn udp_relay_sends_to_platform_and_terminal_and_releases_port() {
     assert_eq!(&buffer[..size], b"RR");
 
     relay.stop(&ctx).await;
+    let listening_after_stop = { ctx.status.lock().unwrap().terminal_listening };
+    assert!(
+        !listening_after_stop,
+        "UDP 停止后监听位应清零，配置页按钮需回到「开始监听」"
+    );
     let rebound = std::net::UdpSocket::bind(("127.0.0.1", local_port));
     assert!(rebound.is_ok(), "UDP 关闭后端口应立即可复用");
 }

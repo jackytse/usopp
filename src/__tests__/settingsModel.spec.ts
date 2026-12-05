@@ -31,7 +31,8 @@ describe("设置数据模型与兼容归一", () => {
     expect(Object.keys(defaults)).toHaveLength(20);
     expect(defaults).toEqual(SETTING_DEFAULTS);
     expect(defaults).toEqual({
-      hexDisplayDefault: false,
+      // 现行真源：远端 main 把 hexDisplayDefault 默认值定为 true。
+      hexDisplayDefault: true,
       forwardDefault: true,
       autoScroll: true,
       sendAreaVisible: false,

@@ -39,8 +39,10 @@ normalize_asset_name() {
 
 # ---------- 1. 版本一致性 ----------
 VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-# tag_push 事件里 CNB_BRANCH 就是 tag 名；分支触发时是分支名
-REF="${CNB_BRANCH:-unknown}"
+# tag_push 事件里 CNB_BRANCH 就是 tag 名；GitHub Actions 下回退到 GITHUB_REF_NAME。
+# GitHub 的 workflow_dispatch 由 release.yml 显式注入 CNB_BRANCH=needs.prepare.outputs.tag，
+# 因此这里两种平台都能拿到真正的 tag（vX.Y.Z），走发布分支。
+REF="${CNB_BRANCH:-${GITHUB_REF_NAME:-unknown}}"
 echo "构建引用: $REF / 应用版本: $VERSION"
 
 # updater-manifest 是热更新清单承载 tag（见 upload-release.sh finalize），
@@ -129,32 +131,37 @@ dpkg-deb -c "$DEB" | grep -E 'usr/bin/|\.desktop' || {
 du -h "$DEB"
 sha256sum "$DEB"
 
-# ---------- 4. 发布：建 release 并上传附件 ----------
-# 仅 tag_push（tag 名形如 vX.Y.Z）时上传；手动 api_trigger_release 跑分支
-# 时不发布，只验证链路。脚本内部幂等：release 已存在则复用，附件同名覆盖。
-if [[ "$REF" == v* ]]; then
-  ASSET_DIR="release-assets"
-  rm -rf "$ASSET_DIR" && mkdir -p "$ASSET_DIR"
-  # 附件名加上操作系统标识（tauri 默认名只有架构）：同一 release 页里
-  # linux/macos 产物并排时一眼可辨。统一短横线连接：
-  # usopp_0.1.0_amd64.deb → usopp-0.1.0-linux-amd64.deb
-  DEB_BASE="$(basename "$DEB")"
-  ASSET_DEB="$(normalize_asset_name "$DEB_BASE" | sed -E 's/_(amd64|arm64|aarch64)\.deb$/-linux-\1.deb/' | tr '_' '-')"
-  cp "$DEB" "$ASSET_DIR/$ASSET_DEB"
-  # sha256 指纹文件与 deb 同名，方便下载后校验
-  ( cd "$ASSET_DIR" && sha256sum "$ASSET_DEB" > "$ASSET_DEB.sha256" )
-  # AppImage 与 .sig 一并上传（upload-release.sh 会据此生成更新清单 latest.json）
-  # 更新包文件名保留 .AppImage 后缀——finalize 阶段靠它识别 linux-x86_64 平台
-  if [[ -n "$APPIMAGE" ]]; then
-    AIMAGE_BASE="$(basename "$APPIMAGE")"
-    ASSET_IMAGE="$(normalize_asset_name "$AIMAGE_BASE" | sed -E 's/_(amd64|arm64|aarch64)\.AppImage$/-linux-\1.AppImage/' | tr '_' '-')"
-    cp "$APPIMAGE" "$ASSET_DIR/$ASSET_IMAGE"
-    cp "${APPIMAGE}.sig" "$ASSET_DIR/$ASSET_IMAGE.sig"
-    echo "更新包: $ASSET_IMAGE (+ .sig)"
-  fi
+# ---------- 4. 发布：收集产物并按需上传 ----------
+# 仿 win-build.ps1：无条件把产物收集到 release-assets/，仅上传环节判断 tag/平台。
+# GitHub Actions 无 CNB_TOKEN，只产出 release-assets/，上传交给 release.yml 的
+# publish job（ci/gh-publish.sh 用 secrets.GITHUB_TOKEN 传 GitHub Release）；
+# CNB 环境有 CNB_TOKEN，tag 构建时仍照旧走 CNB OpenAPI 上传，链路保持不变。
+ASSET_DIR="release-assets"
+rm -rf "$ASSET_DIR" && mkdir -p "$ASSET_DIR"
+# 附件名加上操作系统标识（tauri 默认名只有架构）：同一 release 页里
+# linux/macos 产物并排时一眼可辨。统一短横线连接：
+# usopp_0.1.0_amd64.deb → usopp-0.1.0-linux-amd64.deb
+DEB_BASE="$(basename "$DEB")"
+ASSET_DEB="$(normalize_asset_name "$DEB_BASE" | sed -E 's/_(amd64|arm64|aarch64)\.deb$/-linux-\1.deb/' | tr '_' '-')"
+cp "$DEB" "$ASSET_DIR/$ASSET_DEB"
+# sha256 指纹文件与 deb 同名，方便下载后校验
+( cd "$ASSET_DIR" && sha256sum "$ASSET_DEB" > "$ASSET_DEB.sha256" )
+# AppImage 与 .sig 一并收集（upload-release.sh / gh-publish.sh 据此生成更新清单）
+# 更新包文件名保留 .AppImage 后缀——finalize 阶段靠它识别 linux-x86_64 平台
+if [[ -n "$APPIMAGE" ]]; then
+  AIMAGE_BASE="$(basename "$APPIMAGE")"
+  ASSET_IMAGE="$(normalize_asset_name "$AIMAGE_BASE" | sed -E 's/_(amd64|arm64|aarch64)\.AppImage$/-linux-\1.AppImage/' | tr '_' '-')"
+  cp "$APPIMAGE" "$ASSET_DIR/$ASSET_IMAGE"
+  cp "${APPIMAGE}.sig" "$ASSET_DIR/$ASSET_IMAGE.sig"
+  echo "更新包: $ASSET_IMAGE (+ .sig)"
+fi
+# 仅 tag 构建上传：CNB（有 CNB_TOKEN）走 CNB OpenAPI；GitHub Actions 交给 publish job。
+if [[ "$REF" == v* && -n "${CNB_TOKEN:-}" ]]; then
   bash ci/upload-release.sh "$ASSET_DIR"/*
+elif [[ "$REF" == v* ]]; then
+  echo "GitHub Actions: 产物已收集到 $ASSET_DIR/，上传交给 GH publish job"
 else
-  echo "非 tag 构建（$REF），跳过 release 上传"
+  echo "非 tag 构建（${REF}）：产物已收集到 $ASSET_DIR/，跳过上传"
 fi
 
 echo "✓ 发布测试通过（Linux deb 链路）"

@@ -1,0 +1,36 @@
+sequenceDiagram
+    participant U as 用户/浏览器
+    participant H as head(i18n.js)
+    participant LS as localStorage(usopp.prototype.v1)
+    participant IIFE as index.html 内联 IIFE
+    participant DOM as DOM
+    participant BR as prototypeBridge.ts
+
+    Note over H,IIFE: 启动（同一同步任务，防中文闪）
+    U->>H: 解析 <head> / 同步执行 i18n.js
+    H->>LS: _readStoredLocale() 读 language
+    LS-->>H: 'en-US'（或 null/损坏→zh-CN）
+    H->>DOM: documentElement.lang='en-US'（不写 DOM 文本）
+    H->>H: window.USOPP_I18N 就绪
+    U->>IIFE: 解析 body 末尾 inline script
+    IIFE->>IIFE: tr = USOPP_I18N.t.bind(...)
+    IIFE->>IIFE: appSettings.language = getLocale()（WIRED END 之后）
+    IIFE->>DOM: renderAll() / setView() 生成动态 DOM
+    IIFE->>H: applyLocale(document)
+    H->>DOM: 静态[data-i18n] + 属性 + [data-i18n-scope] 批量替换
+    IIFE->>DOM: removeAttribute('data-i18n-boot') 解除隐藏
+    U->>BR: module script 加载
+    BR->>LS: savePrototypeSnapshot() 写入（language 从 getLocale() 取）
+
+    Note over U,BR: 用户切换语言
+    U->>IIFE: #setLanguage change（value='zh-TW'）
+    IIFE->>H: setLocale('zh-TW')
+    H->>H: 校验 SUPPORTED_LOCALES
+    H->>LS: 读整包 JSON → 改 language → 写回（保留 tasks）
+    H->>DOM: documentElement.lang='zh-TW'
+    H->>IIFE: onLocaleChange 回调（renderAll/renderSettings/重开解析框）
+    IIFE->>DOM: 重绘已打开区域
+    H->>DOM: applyLocale(document) 最终翻译
+    H-->>IIFE: true
+    IIFE->>IIFE: appSettings.language=getLocale(); tr('界面语言已设为 {name}')
+    IIFE->>DOM: toast(tr(...)) → sink 再 tr()（幂等）显示

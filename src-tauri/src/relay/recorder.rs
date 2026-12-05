@@ -8,6 +8,8 @@
 //! - 不新增任何定时器、不新增依赖、坏数据一律静默回退空快照。
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -37,6 +39,16 @@ pub const FLUSH_INTERVAL_MS: u64 = 1000;
 pub const MAX_RUNTIME_FILE_BYTES: usize = 128 * 1024 * 1024;
 /// 快照文件名，与 `usopp-config.txt` 同级。
 pub const RUNTIME_FILE: &str = "usopp-runtime.txt";
+/// 异常日志 JSONL：与快照同目录（app_config_dir 派生），绝不写源码/仓库。
+pub const ANOMALY_LOG_FILE: &str = "usopp-anomaly.log";
+/// JSONL 上限 4MiB；超限后先轮转为 .old 再写新文件。
+pub const MAX_ANOMALY_LOG_BYTES: u64 = 4 * 1024 * 1024;
+/// 每实例异常条数上限（FIFO），避免快照无限增长。
+pub const MAX_ANOMALY_EVENTS_PER_INSTANCE: usize = 500;
+/// 异常独立限流窗口：同 instance_id|reason_code|endpoint 1 秒内只写首条。
+pub const ANOMALY_DEDUPE_WINDOW_MS: i64 = 1000;
+/// 被抑制次数的摘要原因码。
+pub const ANOMALY_SUMMARY_REASON: &str = "ANOMALY_SUMMARY";
 
 const MS_PER_BUCKET: i64 = 1000;
 const UNKNOWN_ADDRESS: &str = "—";
@@ -53,7 +65,7 @@ fn default_direction() -> Direction {
     Direction::RR
 }
 
-fn state_name(state: ConnState) -> &'static str {
+pub(crate) fn state_name(state: ConnState) -> &'static str {
     match state {
         ConnState::Idle => "IDLE",
         ConnState::Connecting => "CONNECTING",
@@ -116,6 +128,9 @@ impl RuntimeSnapshot {
 pub struct InstanceRuntimeSnapshot {
     pub data_events: Vec<RecordedDataEvent>,
     pub system_events: Vec<RecordedSystemEvent>,
+    /// 结构化异常日志；旧快照缺该字段时反序列化为空。
+    #[serde(default)]
+    pub anomaly_events: Vec<AnomalyEvent>,
     pub last_status: Option<InstanceStatus>,
     pub started_at_ms: Option<i64>,
     pub accumulated_ms: i64,
@@ -153,6 +168,69 @@ pub struct RecordedSystemEvent {
     pub tone: String,
 }
 
+/// 结构化异常事件：阶段一「异常必有记录」的最小证据链。
+///
+/// `timestamp_ms` 由 recorder 覆盖为记录的时刻（调用方传 0）；
+/// `prev_*` / `next_*` 是变更前后状态与三个连接位，`os_error` 是 Windows WSA 原始码。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "snake_case", default)]
+pub struct AnomalyEvent {
+    pub instance_id: String,
+    pub timestamp_ms: i64,
+    pub reason_code: String,
+    /// user / system / error。
+    pub source: String,
+    /// TCP / UDP。
+    pub protocol: String,
+    /// platform / terminal / listener / process。
+    pub endpoint: String,
+    pub os_error: Option<i32>,
+    pub message: String,
+    pub prev_state: String,
+    pub next_state: String,
+    pub prev_platform: bool,
+    pub prev_terminal: bool,
+    pub prev_listening: bool,
+    pub next_platform: bool,
+    pub next_terminal: bool,
+    pub next_listening: bool,
+}
+
+impl AnomalyEvent {
+    /// 构造新异常；时间戳交给 recorder 统一填写，避免调用方时钟漂移。
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        instance_id: &str,
+        reason_code: &str,
+        source: &str,
+        protocol: &str,
+        endpoint: &str,
+        os_error: Option<i32>,
+        message: &str,
+        prev: &InstanceStatus,
+        next: &InstanceStatus,
+    ) -> Self {
+        Self {
+            instance_id: instance_id.to_string(),
+            timestamp_ms: 0,
+            reason_code: reason_code.to_string(),
+            source: source.to_string(),
+            protocol: protocol.to_string(),
+            endpoint: endpoint.to_string(),
+            os_error,
+            message: message.to_string(),
+            prev_state: state_name(prev.state).to_string(),
+            next_state: state_name(next.state).to_string(),
+            prev_platform: prev.platform_connected,
+            prev_terminal: prev.terminal_connected,
+            prev_listening: prev.terminal_listening,
+            next_platform: next.platform_connected,
+            next_terminal: next.terminal_connected,
+            next_listening: next.terminal_listening,
+        }
+    }
+}
+
 /// 1 秒图表桶，快照时由 data_events + connection_samples 聚合得到。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "snake_case", default)]
@@ -187,6 +265,10 @@ impl Default for AddressBookEntry {
 struct InstanceRuntimeState {
     data_events: VecDeque<RecordedDataEvent>,
     system_events: VecDeque<RecordedSystemEvent>,
+    /// 异常证据链：清历史不清除，只在 FIFO 超限时淘汰最旧记录。
+    anomaly_events: VecDeque<AnomalyEvent>,
+    /// instance_id|reason_code|endpoint → (窗口起点, 被抑制次数)。
+    anomaly_dedupe: HashMap<String, (i64, u32)>,
     last_status: Option<InstanceStatus>,
     started_at_ms: Option<i64>,
     accumulated_ms: i64,
@@ -224,6 +306,12 @@ impl InstanceRuntimeState {
         Self {
             data_events,
             system_events: snapshot.system_events.into_iter().collect(),
+            anomaly_events: snapshot
+                .anomaly_events
+                .into_iter()
+                .take(MAX_ANOMALY_EVENTS_PER_INSTANCE)
+                .collect(),
+            anomaly_dedupe: HashMap::new(),
             last_status: snapshot.last_status,
             started_at_ms: snapshot.started_at_ms,
             accumulated_ms: snapshot.accumulated_ms,
@@ -251,6 +339,8 @@ struct RecorderState {
 pub struct RuntimeRecorder {
     state: Mutex<RecorderState>,
     store: RuntimeSnapshotStore,
+    /// 异常 JSONL 路径，由快照父目录派生；disabled() 下为 None。
+    anomaly_log: Option<PathBuf>,
     dirty: AtomicBool,
     last_flush_ms: AtomicU64,
     enabled: bool,
@@ -263,6 +353,7 @@ impl Clone for RuntimeRecorder {
         Self {
             state: Mutex::new(lock_mutex(&self.state).clone()),
             store: self.store.clone(),
+            anomaly_log: self.anomaly_log.clone(),
             dirty: AtomicBool::new(self.dirty.load(Ordering::Acquire)),
             last_flush_ms: AtomicU64::new(self.last_flush_ms.load(Ordering::Acquire)),
             enabled: self.enabled,
@@ -277,6 +368,7 @@ impl std::fmt::Debug for RuntimeRecorder {
         formatter
             .debug_struct("RuntimeRecorder")
             .field("store", &self.store)
+            .field("anomaly_log", &self.anomaly_log)
             .field("dirty", &self.dirty.load(Ordering::Acquire))
             .field("last_flush_ms", &self.last_flush_ms.load(Ordering::Acquire))
             .field("enabled", &self.enabled)
@@ -296,10 +388,12 @@ impl RuntimeRecorder {
         path: PathBuf,
         clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     ) -> Self {
+        let anomaly_log = path.parent().map(|parent| parent.join(ANOMALY_LOG_FILE));
         let store = RuntimeSnapshotStore::with_path(path);
         let mut recorder = Self {
             state: Mutex::new(RecorderState::default()),
             store,
+            anomaly_log,
             dirty: AtomicBool::new(false),
             last_flush_ms: AtomicU64::new(0),
             enabled: true,
@@ -323,6 +417,7 @@ impl RuntimeRecorder {
         Self {
             state: Mutex::new(RecorderState::default()),
             store: RuntimeSnapshotStore::with_path(PathBuf::new()),
+            anomaly_log: None,
             dirty: AtomicBool::new(false),
             last_flush_ms: AtomicU64::new(0),
             enabled: false,
@@ -527,6 +622,120 @@ impl RuntimeRecorder {
         self.flush_now();
     }
 
+    /// 记录一条异常：完全绕开 seen_status_keys / last_error_dedupe。
+    ///
+    /// 同 `instance_id|reason_code|endpoint` 1 秒内只写首条，被抑制次数在
+    /// 下一条同类事件（或快照读取时）以摘要 anomaly 补记，既防风暴又不丢事实。
+    pub fn record_anomaly(&self, event: &AnomalyEvent) {
+        if !self.enabled || event.instance_id.is_empty() {
+            return;
+        }
+        let now = self.now_ms();
+        let key = format!(
+            "{}|{}|{}",
+            event.instance_id, event.reason_code, event.endpoint
+        );
+        let mut suppressed = 0;
+        let should_write;
+        {
+            let mut guard = lock_mutex(&self.state);
+            let instance = guard
+                .instances
+                .entry(event.instance_id.clone())
+                .or_default();
+            match instance.anomaly_dedupe.get(&key) {
+                Some((last_ms, count)) if (now - *last_ms).max(0) < ANOMALY_DEDUPE_WINDOW_MS => {
+                    let next = count.saturating_add(1);
+                    instance.anomaly_dedupe.insert(key.clone(), (now, next));
+                    should_write = false;
+                }
+                Some((_, count)) => {
+                    suppressed = *count;
+                    instance.anomaly_dedupe.insert(key.clone(), (now, 0));
+                    should_write = true;
+                }
+                None => {
+                    instance.anomaly_dedupe.insert(key.clone(), (now, 0));
+                    should_write = true;
+                }
+            }
+        }
+        if !should_write {
+            return;
+        }
+
+        let mut rows = Vec::with_capacity(2);
+        if suppressed > 0 {
+            let mut summary = event.clone();
+            summary.reason_code = ANOMALY_SUMMARY_REASON.to_string();
+            summary.message = format!(
+                "{} · 另有 {suppressed} 次同类事件被抑制",
+                event.reason_code
+            );
+            rows.push(summary);
+        }
+        let mut fresh = event.clone();
+        fresh.timestamp_ms = now;
+        rows.push(fresh);
+
+        for row in &rows {
+            self.append_anomaly_jsonl(row);
+        }
+        {
+            let mut guard = lock_mutex(&self.state);
+            let instance = guard
+                .instances
+                .entry(event.instance_id.clone())
+                .or_default();
+            for row in rows {
+                instance.anomaly_events.push_back(row);
+                if instance.anomaly_events.len() > MAX_ANOMALY_EVENTS_PER_INSTANCE {
+                    let overflow =
+                        instance.anomaly_events.len() - MAX_ANOMALY_EVENTS_PER_INSTANCE;
+                    instance.anomaly_events.drain(0..overflow);
+                }
+            }
+        }
+        self.mark_dirty();
+        self.flush_now();
+    }
+
+    /// 追加一行 JSONL 到 app_config_dir/usopp-anomaly.log；4MiB 超限轮转 .old。
+    /// 写失败只记录到 stderr，绝不中断转发链路。
+    fn append_anomaly_jsonl(&self, event: &AnomalyEvent) {
+        let Some(path) = &self.anomaly_log else {
+            return;
+        };
+        let line = match serde_json::to_string(event) {
+            Ok(line) => line,
+            Err(err) => {
+                eprintln!("[usopp] 异常日志序列化失败: {err}");
+                return;
+            }
+        };
+        if let Ok(metadata) = std::fs::metadata(path) {
+            if metadata.len().saturating_add(line.len() as u64 + 1) > MAX_ANOMALY_LOG_BYTES {
+                let old = path.with_file_name(format!("{ANOMALY_LOG_FILE}.old"));
+                if let Err(err) = std::fs::remove_file(&old) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("[usopp] 删除旧异常日志失败: {err}");
+                    }
+                }
+                if let Err(err) = std::fs::rename(path, &old) {
+                    eprintln!("[usopp] 异常日志轮转失败: {err}");
+                }
+            }
+        }
+        match OpenOptions::new().create(true).append(true).open(path) {
+            Ok(mut file) => {
+                if let Err(err) = writeln!(file, "{line}") {
+                    eprintln!("[usopp] 异常日志写入失败: {err}");
+                }
+            }
+            Err(err) => eprintln!("[usopp] 异常日志打开失败: {err}"),
+        }
+    }
+
     /// 连接位 true→false 时立即写盘；首次收到状态不算断开。
     fn connection_bit_dropped(&self, status: &InstanceStatus) -> bool {
         let guard = lock_mutex(&self.state);
@@ -611,7 +820,7 @@ impl RuntimeRecorder {
         {
             let mut guard = lock_mutex(&self.state);
             if keep_timing {
-                // 清空显示区：保留运行起点/累计时长，只清事件与计数。
+                // 清空显示区：保留运行起点/累计时长，只清普通事件与计数；异常证据链保留。
                 if let Some(state) = guard.instances.get_mut(instance_id) {
                     state.data_events.clear();
                     state.system_events.clear();
@@ -623,8 +832,26 @@ impl RuntimeRecorder {
                     state.last_error_dedupe = None;
                 }
             } else {
-                // 转发重启：连计时一起清，新一轮从零开始。
-                guard.instances.remove(instance_id);
+                // 转发重启：连计时一起清；但异常日志必须留档，不能随历史一起抹掉。
+                let has_anomalies = guard
+                    .instances
+                    .get(instance_id)
+                    .is_some_and(|state| !state.anomaly_events.is_empty());
+                if !has_anomalies {
+                    guard.instances.remove(instance_id);
+                } else if let Some(state) = guard.instances.get_mut(instance_id) {
+                    state.data_events.clear();
+                    state.system_events.clear();
+                    state.last_status = None;
+                    state.started_at_ms = None;
+                    state.accumulated_ms = 0;
+                    state.total_rr = 0;
+                    state.total_lr = 0;
+                    state.total_bytes = 0;
+                    state.connection_samples.clear();
+                    state.seen_status_keys.clear();
+                    state.last_error_dedupe = None;
+                }
             }
         }
         self.mark_dirty();
@@ -642,14 +869,81 @@ impl RuntimeRecorder {
 
     /// 克隆内存态并生成图表桶；IPC 与落盘共用同一份口径。
     pub fn snapshot(&self) -> RuntimeSnapshot {
-        let guard = lock_mutex(&self.state);
+        let mut guard = lock_mutex(&self.state);
+        let now = self.now_ms();
+        // 被抑制次数跨越窗口后仍未遇到同类事件：读取快照时补一条摘要，保证「发生过 N 次」不丢。
+        let mut pending_summaries: Vec<(String, AnomalyEvent)> = Vec::new();
+        for (instance_id, state) in guard.instances.iter_mut() {
+            let keys: Vec<String> = state
+                .anomaly_dedupe
+                .iter()
+                .filter(|(_, (last_ms, count))| {
+                    *count > 0 && (now - *last_ms).max(0) >= ANOMALY_DEDUPE_WINDOW_MS
+                })
+                .map(|(key, _)| key.clone())
+                .collect();
+            for key in keys {
+                if let Some((_, count)) = state.anomaly_dedupe.get(&key).copied() {
+                    state.anomaly_dedupe.insert(key.clone(), (now, 0));
+                    let reason = key.split('|').nth(1).unwrap_or("").to_string();
+                    let endpoint = key.split('|').nth(2).unwrap_or("").to_string();
+                    let status = state
+                        .last_status
+                        .clone()
+                        .unwrap_or_else(|| InstanceStatus::new(instance_id.clone()));
+                    let next = status.clone();
+                    let mut summary = AnomalyEvent::new(
+                        instance_id,
+                        ANOMALY_SUMMARY_REASON,
+                        "system",
+                        "TCP",
+                        &endpoint,
+                        None,
+                        &format!("{reason} · 另有 {count} 次同类事件被抑制"),
+                        &status,
+                        &next,
+                    );
+                    summary.timestamp_ms = now;
+                    pending_summaries.push((instance_id.clone(), summary));
+                }
+            }
+        }
+        for (instance_id, summary) in &pending_summaries {
+            self.append_anomaly_jsonl(summary);
+            if let Some(state) = guard.instances.get_mut(instance_id) {
+                state.anomaly_events.push_back(summary.clone());
+            }
+        }
+
         let mut instances = HashMap::new();
         for (instance_id, state) in guard.instances.iter() {
+            // 异常行映射成既有系统事件结构：零新增命令/事件/字段即可在数据区与 .log 中可见。
+            let mut system_events: Vec<RecordedSystemEvent> = state.system_events.iter().cloned().collect();
+            for anomaly in &state.anomaly_events {
+                system_events.push(RecordedSystemEvent {
+                    instance_id: instance_id.clone(),
+                    timestamp_ms: anomaly.timestamp_ms,
+                    kind: "anomaly".to_string(),
+                    label: if anomaly.message.trim().is_empty() {
+                        anomaly.reason_code.clone()
+                    } else {
+                        format!("{} [{}]", anomaly.message.trim(), anomaly.reason_code)
+                    },
+                    address: guard
+                        .address_book
+                        .get(instance_id)
+                        .map(|entry| address_for(entry, &anomaly.message))
+                        .unwrap_or_else(|| UNKNOWN_ADDRESS.to_string()),
+                    result: "异常".to_string(),
+                    tone: "warn".to_string(),
+                });
+            }
             instances.insert(
                 instance_id.clone(),
                 InstanceRuntimeSnapshot {
                     data_events: state.data_events.iter().cloned().collect(),
-                    system_events: state.system_events.iter().cloned().collect(),
+                    system_events,
+                    anomaly_events: state.anomaly_events.iter().cloned().collect(),
                     last_status: state.last_status.clone(),
                     started_at_ms: state.started_at_ms,
                     accumulated_ms: state.accumulated_ms,
@@ -1390,5 +1684,155 @@ mod tests {
         let recorder = RuntimeRecorder::new(path);
         assert!(recorder.load_snapshot().instances.contains_key("tab"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 构造一条带完整前后连接位的异常，供 anomaly 测试复用。
+    fn anomaly(instance_id: &str, reason: &str, os_error: Option<i32>) -> AnomalyEvent {
+        AnomalyEvent::new(
+            instance_id,
+            reason,
+            "error",
+            "TCP",
+            "terminal",
+            os_error,
+            "终端连接已断开，等待重新接入",
+            &status(instance_id, ConnState::Running, "双向透传中"),
+            &status(instance_id, ConnState::Listening, "终端连接已断开，等待重新接入"),
+        )
+    }
+
+    #[test]
+    fn anomaly_jsonl_written_to_temp_dir_with_reason_and_os_error() {
+        let dir = temp_dir();
+        let path = dir.join(RUNTIME_FILE);
+        let clock = Arc::new(AtomicI64::new(1_700_000_000_000));
+        let recorder = recorder_with_clock(path, clock);
+        recorder.record_anomaly(&anomaly("tab", "TCP_TERMINAL_READ_ERROR", Some(10053)));
+
+        let jsonl_path = dir.join(ANOMALY_LOG_FILE);
+        assert!(jsonl_path.exists(), "异常日志应写在快照同目录");
+        assert!(jsonl_path.starts_with(std::env::temp_dir()), "绝不能写源码/仓库目录");
+        let content = std::fs::read_to_string(&jsonl_path).expect("读取异常日志应成功");
+        let line = content.lines().next().expect("应有一行 JSONL");
+        let value: serde_json::Value = serde_json::from_str(line).expect("JSONL 应可解析");
+        assert_eq!(value["reason_code"], "TCP_TERMINAL_READ_ERROR");
+        assert_eq!(value["os_error"], 10053);
+        assert_eq!(value["protocol"], "TCP");
+        assert_eq!(value["endpoint"], "terminal");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn anomaly_record_flushes_immediately_without_waiting_for_ticker() {
+        // 异常必须在进程崩溃/退出前已落盘：record_anomaly 自身立即写，
+        // 不能依赖 32ms flusher + 1s 节流窗口。
+        let dir = temp_dir();
+        let path = dir.join(RUNTIME_FILE);
+        let recorder = recorder_with_clock(path.clone(), Arc::new(AtomicI64::new(1_700_000_000_000)));
+        assert_eq!(recorder.flush_count(), 0);
+
+        recorder.record_anomaly(&anomaly("tab", "TCP_TERMINAL_EOF", None));
+        assert_eq!(recorder.flush_count(), 1, "异常记录应立即落盘，不等 tick");
+        let on_disk = RuntimeSnapshotStore::with_path(path).load();
+        assert_eq!(
+            on_disk.instances["tab"].anomaly_events.len(),
+            1,
+            "磁盘快照应已含异常，无需后续 tick"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn legacy_snapshot_without_anomaly_events_parses() {
+        // 旧版本 usopp-runtime.txt 没有 anomaly_events 字段，必须能无损解析为空。
+        let json = r#"{"version":1,"instances":{"tab":{"data_events":[],"system_events":[],"last_status":null,"started_at_ms":null,"accumulated_ms":0,"chart_buckets":[],"last_connection_sample_ms":0,"total_rr":0,"total_lr":0,"total_bytes":0}}}"#;
+        let snapshot = RuntimeSnapshot::from_json(json);
+        let instance = snapshot.instances.get("tab").expect("旧快照应可解析");
+        assert!(instance.anomaly_events.is_empty());
+        let _ = serde_json::from_str::<AnomalyEvent>("{}").expect("AnomalyEvent 全字段可缺省");
+    }
+
+    #[test]
+    fn clear_instance_keeps_anomaly_evidence() {
+        let dir = temp_dir();
+        let path = dir.join(RUNTIME_FILE);
+        let clock = Arc::new(AtomicI64::new(1_700_000_000_000));
+        let recorder = recorder_with_clock(path, clock);
+        recorder.record_data(&data_event("tab", 0, &[1, 2, 3]));
+        recorder.record_anomaly(&anomaly("tab", "TCP_TERMINAL_EOF", None));
+
+        // 清空显示区：普通事件清零，异常证据链仍在。
+        recorder.clear_instance("tab", true);
+        let snapshot = recorder.snapshot();
+        let instance = snapshot.instances.get("tab").expect("实例应保留");
+        assert!(instance.data_events.is_empty());
+        assert_eq!(instance.anomaly_events.len(), 1);
+
+        // 转发重启：计时清零但异常仍留档，不随历史一起抹掉。
+        recorder.clear_instance("tab", false);
+        let instance = recorder.snapshot().instances.get("tab").cloned().unwrap();
+        assert_eq!(instance.started_at_ms, None);
+        assert_eq!(instance.accumulated_ms, 0);
+        assert_eq!(instance.anomaly_events.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn anomaly_dedupe_within_one_second_and_summary_on_read() {
+        let dir = temp_dir();
+        let path = dir.join(RUNTIME_FILE);
+        let base = 1_700_000_000_000;
+        let clock = Arc::new(AtomicI64::new(base));
+        let recorder = recorder_with_clock(path, clock.clone());
+        let event = anomaly("tab", "TCP_TERMINAL_EOF", None);
+
+        recorder.record_anomaly(&event);
+        clock.store(base + 500, Ordering::Relaxed);
+        recorder.record_anomaly(&event); // 抑制 1
+        clock.store(base + 800, Ordering::Relaxed);
+        recorder.record_anomaly(&event); // 抑制 2
+        let instance = recorder.snapshot().instances.get("tab").cloned().unwrap();
+        assert_eq!(instance.anomaly_events.len(), 1, "1 秒内同因只写首条");
+
+        // 窗口过后仍未遇到同类事件：读取快照时补一条摘要，保证「被抑制 N 次」不丢。
+        clock.store(base + 1_900, Ordering::Relaxed);
+        let instance = recorder.snapshot().instances.get("tab").cloned().unwrap();
+        assert_eq!(instance.anomaly_events.len(), 2);
+        assert_eq!(instance.anomaly_events[1].reason_code, ANOMALY_SUMMARY_REASON);
+        assert!(instance.anomaly_events[1].message.contains("2"));
+
+        // 摘要只补一次，不能每次 snapshot 都重复输出。
+        let again = recorder.snapshot().instances.get("tab").cloned().unwrap();
+        assert_eq!(again.anomaly_events.len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn anomaly_mapped_into_system_events() {
+        let dir = temp_dir();
+        let path = dir.join(RUNTIME_FILE);
+        let clock = Arc::new(AtomicI64::new(1_700_000_000_000));
+        let recorder = recorder_with_clock(path, clock);
+        recorder.record_anomaly(&anomaly("tab", "TCP_PLATFORM_EOF", None));
+
+        let instance = recorder.snapshot().instances.get("tab").cloned().unwrap();
+        let anomaly_event = instance
+            .system_events
+            .iter()
+            .find(|event| event.kind == "anomaly")
+            .expect("anomaly 应映射进 system_events");
+        assert_eq!(anomaly_event.result, "异常");
+        assert_eq!(anomaly_event.tone, "warn");
+        assert!(anomaly_event.label.contains("TCP_PLATFORM_EOF"));
+        assert_eq!(anomaly_event.instance_id, "tab");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn disabled_recorder_anomaly_never_writes_jsonl() {
+        let recorder = RuntimeRecorder::disabled();
+        recorder.record_anomaly(&anomaly("tab", "TCP_TERMINAL_EOF", None));
+        assert_eq!(recorder.flush_count(), 0);
+        assert!(recorder.snapshot().instances.is_empty());
     }
 }

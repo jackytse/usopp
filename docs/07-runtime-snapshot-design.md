@@ -1,7 +1,7 @@
 # USOPP 增量系统设计：控制台长文本不破版 + 运行时数据持久化与刷新恢复（P0-1 ~ P0-3）
 
 > 架构师：高见远（software-architect）
-> 基线：`C:/Users/Administrator/Projects/usopp`（Tauri v2 + Vue 3 + Pinia + Vite+，pnpm，vitest）
+> 基线：`<repo-root> (Windows)`（Tauri v2 + Vue 3 + Pinia + Vite+，pnpm，vitest）
 > 输入：team-lead 转达的**定稿 PRD**（控制台长文本不破版 / 后端记录运行时数据 / 前端刷新后自动同步）
 > 性质：**增量设计**。不重写既有架构，不回退工作区约 25+ 未提交改动，不改 lockfile / 依赖。所有结论基于对当前源码的只读核查。
 > 配套图：`docs/sequence-diagram.mermaid`、`docs/class-diagram.mermaid`

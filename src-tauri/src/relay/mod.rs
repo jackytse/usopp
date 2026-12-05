@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter};
 
-use crate::error::RelayError;
+use crate::error::{ErrorCode, RelayError};
 use crate::models::config::PersistedConfig;
 use crate::models::events::{
     InstanceStatus, RelayDataEvent, RelayErrorEvent, EVENT_DATA, EVENT_ERROR, EVENT_STATUS,
@@ -30,6 +30,7 @@ pub use tcp::TcpRelay;
 pub use udp::UdpRelay;
 
 use crate::models::config::RelayMode;
+use recorder::AnomalyEvent;
 
 /// 数据事件批量窗口：32ms / 每批最多 200 条，避免高频 IPC 淹没 WebView。
 pub const DATA_BATCH_WINDOW_MS: u64 = 32;
@@ -167,6 +168,24 @@ impl EventSink {
         }
         if let Some(app) = &self.app {
             let _ = app.emit(EVENT_ERROR, error);
+        }
+    }
+
+    /// 异常证据链出口：先由 recorder 独立记录（绕过普通错误去重），
+    /// 再复用 relay://error 与 {code,message,instance_id} payload 推送到既有数据区。
+    /// code=5002(AnomalyStop) 让前端能与普通错误区分，但不新增事件名/命令名/字段。
+    pub fn emit_anomaly(&self, event: AnomalyEvent) {
+        if let Some(recorder) = &self.recorder {
+            recorder.record_anomaly(&event);
+        }
+        let message = if event.message.trim().is_empty() {
+            event.reason_code.clone()
+        } else {
+            format!("{} [{}]", event.message.trim(), event.reason_code)
+        };
+        let payload = RelayError::new(ErrorCode::AnomalyStop, message, &event.instance_id);
+        if let Some(app) = &self.app {
+            let _ = app.emit(EVENT_ERROR, payload);
         }
     }
 }

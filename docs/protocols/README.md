@@ -4,14 +4,14 @@
 
 ## 文档清单
 
-| 协议 | 文件 | 来源路径 | SHA-256 |
+| 协议 | 文件 | 来源（内部归档，路径已脱敏） | SHA-256 |
 |---|---|---|---|
-| JT/T 808-2011 | `jt808/JTT 808-2011.pdf` | `~/Documents/工作/Guitu/_公司资料/技术文档/协议文档/JT808协议文档/` | `119635763ad2cd4c23da5551913a360f9ee4b730882b759b7bd83de05806b6f3` |
+| JT/T 808-2011 | `jt808/JTT 808-2011.pdf` | 协议原件（内部归档，路径已脱敏） | `119635763ad2cd4c23da5551913a360f9ee4b730882b759b7bd83de05806b6f3` |
 | JT/T 808-2013 | `jt808/JTT 808-2013.pdf` | 同上 | `9abe2a235b282023ee8f28c1f3c2020fb2e1cd4082bbf0afbad49f283ba90e7c` |
 | JT/T 808-2019 | `jt808/JTT 808-2019.pdf` | 同上 | `a616c6aade3a1b3577ffe4cd5c0f87a750eb044a703ce015166e6bbc3b98618b` |
 | JT/T 1078-2016 | `jt808/JTT 1078-2016.pdf` | 同上 | `478932271be2c208db15641a6ff7d920a17e2d5b53384b556b5bae6c6bc801e1` |
-| 归途 TA200 扩展协议 V1.3 | `yiwen/归途TA200扩展协议说明V1.3.docx` | `~/Documents/工作/Guitu/_公司资料/技术文档/协议文档/移文协议/扩展协议/` | `210b901000114fc30cdc6c972659978fe83175599e4f34467b84a2ef532428e4` |
-| 博实结 2929（超长待机） | `bsj/超长待机2929协议.pdf` | `~/Documents/工作/Guyin/_技术文档/协议对接/博实结/` | `909172ca82c0557e83b4f2e28c362708310902a63dcf8b5fb26f98234c533a27` |
+| 归途 TA200 扩展协议 V1.3 | `yiwen/归途TA200扩展协议说明V1.3.docx` | 协议原件（内部归档，路径已脱敏） | `210b901000114fc30cdc6c972659978fe83175599e4f34467b84a2ef532428e4` |
+| 博实结 2929（超长待机） | `bsj/超长待机2929协议.pdf` | 协议原件（内部归档，路径已脱敏） | `909172ca82c0557e83b4f2e28c362708310902a63dcf8b5fb26f98234c533a27` |
 
 ## 解析实现对应关系
 
@@ -26,7 +26,7 @@
 ## 校验方法
 
 ```bash
-cd /Users/megadron/Projects/usopp
+cd "$(git rev-parse --show-toplevel)"
 find docs/protocols -type f \( -name '*.pdf' -o -name '*.docx' \) -exec shasum -a 256 {} \;
 ```
 

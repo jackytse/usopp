@@ -163,6 +163,10 @@ pub(crate) fn reset_second_instance_for_test() {
     SECOND_INSTANCE.store(false, Ordering::SeqCst);
 }
 
+/// 并行单测翻转全局第二实例标志时共用此锁，避免跨模块用例互相干扰。
+#[cfg(test)]
+pub(crate) static SECOND_INSTANCE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,6 +320,9 @@ mod tests {
 
     #[test]
     fn second_instance_flag_guard() {
+        let _guard = SECOND_INSTANCE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         reset_second_instance_for_test();
         assert!(!is_second_instance());
         mark_second_instance();

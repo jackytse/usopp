@@ -49,6 +49,68 @@ function stableVersionedSourceModules(): Plugin {
 }
 
 /**
+ * 只替换 HTML 文本节点里的版本占位符，绝不触碰标签属性与 script/style 内容。
+ *
+ * 根因：历史上 `html.replaceAll("__USOPP_VERSION__", version)` 会把
+ * `data-i18n="v__USOPP_VERSION__ · TCP/UDP 数据中转工具"` 这样的属性值一起改成
+ * `v0.1.5 · ...`，词表 key（含占位符 token）随之失配，帮助 chip / 设置-关于 /
+ * 设置-更新三处回退中文。i18n 引擎的 t() 在运行时把占位符换成 window.USOPP_VERSION，
+ * 因此这里只需保证属性中的 token 原样保留，文本节点仍可显示真实版本号。
+ */
+export function replaceVersionInTextNodes(html: string, version: string): string {
+  let result = "";
+  let cursor = 0;
+  while (cursor < html.length) {
+    if (html[cursor] !== "<") {
+      const nextTag = html.indexOf("<", cursor);
+      const end = nextTag < 0 ? html.length : nextTag;
+      result += html.slice(cursor, end).replaceAll("__USOPP_VERSION__", version);
+      cursor = end;
+      continue;
+    }
+
+    // 注释整段原样保留（注释不是可见文本）。
+    if (html.startsWith("<!--", cursor)) {
+      const close = html.indexOf("-->", cursor + 4);
+      const end = close < 0 ? html.length : close + 3;
+      result += html.slice(cursor, end);
+      cursor = end;
+      continue;
+    }
+
+    // 扫描一个标签，兼容引号内的 '>'；标签内所有属性（含 data-i18n*）原样保留。
+    let tagEnd = cursor + 1;
+    let quote: string | null = null;
+    while (tagEnd < html.length) {
+      const char = html[tagEnd];
+      if (quote) {
+        if (char === quote) quote = null;
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === ">") {
+        tagEnd += 1;
+        break;
+      }
+      tagEnd += 1;
+    }
+    const rawTag = html.slice(cursor, tagEnd);
+    result += rawTag;
+    cursor = tagEnd;
+
+    // script/style 内容原样保留：里面的占位符常作为 tr() 的中文 key，替换后会失配。
+    const blockMatch = /^<(script|style)\b/i.exec(rawTag);
+    if (blockMatch && !rawTag.startsWith("</") && !/\/\s*>$/.test(rawTag)) {
+      const close = html.toLowerCase().indexOf(`</${blockMatch[1].toLowerCase()}`, cursor);
+      if (close >= 0) {
+        result += html.slice(cursor, close);
+        cursor = close;
+      }
+    }
+  }
+  return result;
+}
+
+/**
  * 运行时配置注入：版本号以 package.json 为唯一数据源，生产标志由构建命令决定。
  *
  * 历史问题：发版只同步 package.json / tauri.conf.json，src-tauri/Cargo.toml
@@ -79,12 +141,10 @@ function runtimeConfig(): Plugin {
           );
         }
       }
-      return html
-        .replaceAll("__USOPP_VERSION__", version)
-        .replace(
-          "</head>",
-          `  <script>window.USOPP_VERSION=${JSON.stringify(version)};window.USOPP_PROD=${isBuild ? "true" : "false"};</script>\n  </head>`,
-        );
+      return replaceVersionInTextNodes(html, version).replace(
+        "</head>",
+        `  <script>window.USOPP_VERSION=${JSON.stringify(version)};window.USOPP_PROD=${isBuild ? "true" : "false"};</script>\n  </head>`,
+      );
     },
   };
 }
