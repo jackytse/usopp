@@ -1,9 +1,15 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-i18n-boot>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Usopp · 布局重设计交互原型</title>
+<!-- i18n failsafe：IIFE 末尾解除 data-i18n-boot；脚本崩溃时 2s 后强制显示中文，避免白屏 -->
+<style id="i18n-failsafe">
+  @keyframes i18n-failsafe { to { visibility: visible; } }
+  html[data-i18n-boot] body { visibility: hidden; animation: i18n-failsafe 0s 2s forwards; }
+</style>
+<script src="/i18n.js"></script>
+<title data-i18n="Usopp · 布局重设计交互原型">Usopp · 布局重设计交互原型</title>
 <style>
   :root {
     --bg: #ffffff;
@@ -362,11 +368,7 @@
   .wide { grid-column: 1 / -1; }
   .option-row { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
   .accum { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-  /* 选项卡片：操作行 / 数值行分离，避免标签被窄列挤成两行 */
   .options-bar { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
-  .options-fields { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
-  .field.compact { flex: 0 0 140px; }
-  .field.compact label { white-space: nowrap; }
   .protocol-row { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 18px; align-items: end; }
   .protocol-row .input { width: 100%; }
   .protocol-note { min-width: 0; }
@@ -376,6 +378,7 @@
   .send-card { max-width: 980px; }
   .send-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.15fr); gap: 18px; }
   .target-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px; margin-bottom: 10px; }
+  .target-label { font-size: 12.5px; color: var(--text-2); white-space: nowrap; min-width: 84px; }
   .target-row .hint { font-size: 11px; color: var(--subtle); font-family: var(--mono); }
   .target-row .input { flex: 1; min-width: 0; height: 30px; }
   .history-preview { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 14px; }
@@ -422,7 +425,6 @@
   .help-steps { margin: 6px 0 0; padding-left: 20px; font-size: 12.5px; color: var(--text-2); line-height: 1.9; }
   .help-steps li { margin-bottom: 3px; }
   .help-steps b { color: var(--text); font-weight: 600; }
-  .help-callout { border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 8px 8px 0; padding: 10px 13px; font-size: 12.5px; line-height: 1.8; color: var(--text-2); margin-top: 10px; }
   .help-faq { border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; margin-bottom: 8px; font-size: 12.5px; }
   .help-faq summary { cursor: pointer; font-weight: 600; color: var(--text); }
   .help-faq p { margin: 8px 0 0; color: var(--muted); line-height: 1.75; }
@@ -431,6 +433,8 @@
   .setting-row > .setting-info { flex: 1; min-width: 0; }
   .setting-title { font-size: 13px; font-weight: 550; }
   .setting-desc { font-size: 11.5px; color: var(--subtle); margin-top: 3px; line-height: 1.5; }
+  .source-link { color: var(--accent); text-decoration: none; word-break: break-all; }
+  .source-link:hover { text-decoration: underline; }
   .switch { position: relative; width: 36px; height: 20px; flex: none; display: inline-block; }
   .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
   .switch .track { position: absolute; inset: 0; background: var(--border-strong); border-radius: 999px; transition: background .18s; cursor: pointer; }
@@ -447,6 +451,10 @@
   /* 设置窗口：左侧分类导航 + 右侧分组卡片（参考 WorkBuddy 设置页） */
   #settingsModal .modal { width: min(980px, 100%); height: min(660px, 88vh); max-height: 88vh; overflow: hidden; display: flex; flex-direction: column; }
   #settingsModal .modal-body { padding: 0; display: flex; min-height: 0; flex: 1; overflow: hidden; }
+  /* 帮助弹窗：滚动条只挂在正文区，标题栏固定不滚（与设置弹窗同一套 flex 布局） */
+  #helpModal .modal { overflow: hidden; display: flex; flex-direction: column; }
+  #helpModal .modal-head { position: static; flex: none; }
+  #helpModal .modal-body { min-height: 0; flex: 1; overflow-y: auto; }
   .settings-side { width: 218px; flex: none; background: #f8fafc; border-right: 1px solid var(--border); padding: 14px 12px; overflow-y: auto; }
   .settings-search { position: relative; margin-bottom: 14px; }
   .settings-search .icon { position: absolute; left: 9px; top: 7px; color: var(--subtle); }
@@ -560,67 +568,67 @@
   <header class="titlebar">
     <div class="lights"><i class="light r"></i><i class="light y"></i><i class="light g"></i></div>
     <span class="app-name">Usopp</span>
-    <span class="app-sub">TCP/UDP 数据中转工具</span>
+    <span class="app-sub" data-i18n="TCP/UDP 数据中转工具">TCP/UDP 数据中转工具</span>
     <span class="spacer"></span>
-    <button class="chip sim-toggle" id="simToggle" aria-pressed="false" title="开启后显示模拟报文与图表数据"><span class="switch-track"><i></i></span>模拟数据</button>
+    <button class="chip sim-toggle" id="simToggle" aria-pressed="false" title="开启后显示模拟报文与图表数据" data-i18n="模拟数据" data-i18n-title="开启后显示模拟报文与图表数据"><span class="switch-track"><i></i></span>模拟数据</button>
     <span class="chip">v__USOPP_VERSION__</span>
-    <button class="chip accent" id="quickUpdateBtn" title="检测是否有新版本"><svg class="icon sm"><use href="#i-download"/></svg><span id="quickCheckLabel">检测更新</span></button>
+    <button class="chip accent" id="quickUpdateBtn" title="检测是否有新版本" data-i18n-title="检测是否有新版本"><svg class="icon sm"><use href="#i-download"/></svg><span id="quickCheckLabel" data-i18n="检测更新">检测更新</span></button>
   </header>
   <div class="update-popover" id="updatePopover">
-    <h3>检测更新</h3>
-    <div class="update-result" id="updateResult">正在检测更新…</div>
+    <h3 data-i18n="检测更新">检测更新</h3>
+    <div class="update-result" id="updateResult" data-i18n="正在检测更新…">正在检测更新…</div>
   </div>
 
   <div class="app">
-    <nav class="rail" aria-label="功能导航">
+    <nav class="rail" aria-label="功能导航" data-i18n-aria-label="功能导航">
       <div class="rail-logo">U</div>
-      <button class="rail-btn toggle active" id="railTasks" title="显示 / 隐藏任务栏"><svg class="icon"><use href="#i-boxes"/></svg></button>
-      <button class="rail-btn" data-rail-view="overview" title="运行概览"><svg class="icon"><use href="#i-activity"/></svg></button>
-      <button class="rail-btn" data-rail-view="data" title="实时数据"><svg class="icon"><use href="#i-terminal"/></svg></button>
-      <button class="rail-btn" data-rail-view="config" title="转发配置"><svg class="icon"><use href="#i-sliders"/></svg></button>
-      <button class="rail-btn" data-rail-view="send" title="手动发送"><svg class="icon"><use href="#i-send"/></svg></button>
-      <button class="rail-btn" data-rail-view="history" title="发送历史"><svg class="icon"><use href="#i-history"/></svg></button>
+      <button class="rail-btn toggle active" id="railTasks" title="显示 / 隐藏任务栏" data-i18n-title="显示 / 隐藏任务栏"><svg class="icon"><use href="#i-boxes"/></svg></button>
+      <button class="rail-btn" data-rail-view="overview" title="运行概览" data-i18n-title="运行概览"><svg class="icon"><use href="#i-activity"/></svg></button>
+      <button class="rail-btn" data-rail-view="data" title="实时数据" data-i18n-title="实时数据"><svg class="icon"><use href="#i-terminal"/></svg></button>
+      <button class="rail-btn" data-rail-view="config" title="转发配置" data-i18n-title="转发配置"><svg class="icon"><use href="#i-sliders"/></svg></button>
+      <button class="rail-btn" data-rail-view="send" title="手动发送" data-i18n-title="手动发送"><svg class="icon"><use href="#i-send"/></svg></button>
+      <button class="rail-btn" data-rail-view="history" title="发送历史" data-i18n-title="发送历史"><svg class="icon"><use href="#i-history"/></svg></button>
       <div class="grow"></div>
-      <button class="rail-btn" id="railNotes" title="使用帮助"><svg class="icon"><use href="#i-help"/></svg></button>
-      <button class="rail-btn" id="railSettings" title="设置"><svg class="icon"><use href="#i-settings"/></svg></button>
+      <button class="rail-btn" id="railNotes" title="使用帮助" data-i18n-title="使用帮助"><svg class="icon"><use href="#i-help"/></svg></button>
+      <button class="rail-btn" id="railSettings" title="设置" data-i18n-title="设置"><svg class="icon"><use href="#i-settings"/></svg></button>
     </nav>
 
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-inner">
         <div class="sidebar-head">
-          <h2>中转任务</h2><span class="count-pill" id="taskCount">6</span>
+          <h2 data-i18n="中转任务">中转任务</h2><span class="count-pill" id="taskCount">6</span>
           <span class="grow"></span>
-          <button class="icon-btn" id="collapseBtn" title="收起侧栏"><svg class="icon sm"><use href="#i-panel"/></svg></button>
-          <button class="icon-btn" id="sideAdd" title="新建任务"><svg class="icon sm"><use href="#i-plus"/></svg></button>
+          <button class="icon-btn" id="collapseBtn" title="收起侧栏" data-i18n-title="收起侧栏"><svg class="icon sm"><use href="#i-panel"/></svg></button>
+          <button class="icon-btn" id="sideAdd" title="新建任务" data-i18n-title="新建任务"><svg class="icon sm"><use href="#i-plus"/></svg></button>
         </div>
         <div class="filter-wrap">
           <svg class="icon sm"><use href="#i-search"/></svg>
-          <input class="filter-input" id="filterInput" placeholder="筛选任务名称 / 地址 / 协议" autocomplete="off">
-          <button class="icon-btn filter-clear" id="filterClear" title="清除筛选"><svg class="icon sm"><use href="#i-x"/></svg></button>
+          <input class="filter-input" id="filterInput" placeholder="筛选任务名称 / 地址 / 协议" autocomplete="off" data-i18n-placeholder="筛选任务名称 / 地址 / 协议">
+          <button class="icon-btn filter-clear" id="filterClear" title="清除筛选" data-i18n-title="清除筛选"><svg class="icon sm"><use href="#i-x"/></svg></button>
         </div>
-        <div class="tree" id="taskTree"></div>
+        <div class="tree" id="taskTree" data-i18n-scope=""></div>
         <div class="sidebar-foot">
-          <span class="status-dot on"></span><span id="sideRunning">2 个运行中</span>
+          <span class="status-dot on"></span><span id="sideRunning" data-i18n="2 个运行中">2 个运行中</span>
         </div>
       </div>
     </aside>
-    <div class="sidebar-resizer" id="sidebarResizer" title="拖动调整任务栏宽度 · 双击复位"></div>
+    <div class="sidebar-resizer" id="sidebarResizer" title="拖动调整任务栏宽度 · 双击复位" data-i18n-title="拖动调整任务栏宽度 · 双击复位"></div>
 
     <main class="main">
       <div class="tabbar">
         <div class="view-tabs" id="viewTabs">
-          <button class="view-tab active" data-view="overview"><svg class="icon sm"><use href="#i-grid"/></svg>概览</button>
-          <button class="view-tab" data-view="data"><svg class="icon sm"><use href="#i-terminal"/></svg>实时数据<span class="unread" id="unreadDot" style="display:none"></span></button>
-          <button class="view-tab" data-view="config"><svg class="icon sm"><use href="#i-sliders"/></svg>转发配置</button>
-          <button class="view-tab" data-view="send"><svg class="icon sm"><use href="#i-send"/></svg>手动发送</button>
-          <button class="view-tab" data-view="history"><svg class="icon sm"><use href="#i-history"/></svg>发送历史</button>
+          <button class="view-tab active" data-view="overview" data-i18n="概览"><svg class="icon sm"><use href="#i-grid"/></svg>概览</button>
+          <button class="view-tab" data-view="data" data-i18n="实时数据"><svg class="icon sm"><use href="#i-terminal"/></svg>实时数据<span class="unread" id="unreadDot" style="display:none"></span></button>
+          <button class="view-tab" data-view="config" data-i18n="转发配置"><svg class="icon sm"><use href="#i-sliders"/></svg>转发配置</button>
+          <button class="view-tab" data-view="send" data-i18n="手动发送"><svg class="icon sm"><use href="#i-send"/></svg>手动发送</button>
+          <button class="view-tab" data-view="history" data-i18n="发送历史"><svg class="icon sm"><use href="#i-history"/></svg>发送历史</button>
         </div>
-        <button class="tab-add" id="tabAdd" title="新建中转任务"><svg class="icon sm"><use href="#i-plus"/></svg></button>
+        <button class="tab-add" id="tabAdd" title="新建中转任务" data-i18n-title="新建中转任务"><svg class="icon sm"><use href="#i-plus"/></svg></button>
       </div>
 
       <div class="add-menu" id="addMenu">
-        <button data-add="TCP"><svg class="icon sm"><use href="#i-zap"/></svg>新建 TCP 任务<span class="tag">TCP</span></button>
-        <button data-add="UDP"><svg class="icon sm"><use href="#i-radio"/></svg>新建 UDP 任务<span class="tag">UDP</span></button>
+        <button data-add="TCP" data-i18n="新建 TCP 任务"><svg class="icon sm"><use href="#i-zap"/></svg>新建 TCP 任务<span class="tag">TCP</span></button>
+        <button data-add="UDP" data-i18n="新建 UDP 任务"><svg class="icon sm"><use href="#i-radio"/></svg>新建 UDP 任务<span class="tag">UDP</span></button>
       </div>
 
       <div class="views">
@@ -628,24 +636,24 @@
           <div class="overview">
             <div class="page-head">
               <div>
-                <h1 id="ovTitle" style="display:inline-flex;align-items:center;gap:6px"><span id="ovTitleText">现场 A 通道</span><button class="icon-btn" id="renameFromOverview" title="重命名当前任务"><svg class="icon sm"><use href="#i-pencil"/></svg></button></h1>
-                <div class="sub" id="ovSub">TCP · 平台 10.0.12.30:9000 → 本地 :9100</div>
+                <h1 id="ovTitle" style="display:inline-flex;align-items:center;gap:6px"><span id="ovTitleText" data-i18n="现场 A 通道">现场 A 通道</span><button class="icon-btn" id="renameFromOverview" title="重命名当前任务" data-i18n-title="重命名当前任务"><svg class="icon sm"><use href="#i-pencil"/></svg></button></h1>
+                <div class="sub" id="ovSub" data-i18n="TCP · 平台 10.0.12.30:9000 → 本地 :9100">TCP · 平台 10.0.12.30:9000 → 本地 :9100</div>
                 <div class="badges" id="ovBadges"></div>
               </div>
               <span class="grow"></span>
               <div class="page-actions">
-                <button class="btn sm" id="deleteFromOverview" title="删除当前任务"><svg class="icon sm"><use href="#i-trash"/></svg>删除</button>
+                <button class="btn sm" id="deleteFromOverview" title="删除当前任务" data-i18n="删除" data-i18n-title="删除当前任务"><svg class="icon sm"><use href="#i-trash"/></svg>删除</button>
 <!-- __USOPP_WIRED_BEGIN__ toggleRunStaticLabel -->
                 <button class="btn sm primary" id="toggleRun"><svg class="icon sm"><use href="#i-stop"/></svg>停止转发</button>
 <!-- __USOPP_WIRED_END__ toggleRunStaticLabel -->
               </div>
             </div>
 
-            <div class="stats" id="statRow"></div>
+            <div class="stats" id="statRow" data-i18n-scope=""></div>
 
             <div class="subtabs">
-              <button class="subtab active" data-sub="activity">活动</button>
-              <button class="subtab" data-sub="detail">连接详情</button>
+              <button class="subtab active" data-sub="activity" data-i18n="活动">活动</button>
+              <button class="subtab" data-sub="detail" data-i18n="连接详情">连接详情</button>
             </div>
 
             <div id="sub-activity">
@@ -659,29 +667,29 @@
           <div class="data-toolbar">
             <div class="search-box">
               <svg class="icon sm"><use href="#i-search"/></svg>
-              <input id="dataSearch" placeholder="搜索报文或 RR / LR" autocomplete="off">
+              <input id="dataSearch" placeholder="搜索报文或 RR / LR" autocomplete="off" data-i18n-placeholder="搜索报文或 RR / LR">
             </div>
             <div class="toolbar-controls">
-              <label class="check" title="默认开启；向上滚动报文区会自动关闭"><input type="checkbox" id="autoScroll" checked><span class="label-full">自动滚动</span><span class="label-short">滚动</span></label>
-              <label class="check"><input type="checkbox" id="hexToggle"><span class="label-full">十六进制显示</span><span class="label-short">十六进制</span></label>
-              <button class="btn sm ghost" id="clearData" title="清空显示区"><svg class="icon sm"><use href="#i-trash"/></svg><span class="label-full">清空</span></button>
-              <button class="btn sm" id="exportData" title="导出报文日志"><svg class="icon sm"><use href="#i-download"/></svg><span class="label-full">导出</span></button>
+              <label class="check" title="默认开启；向上滚动报文区会自动关闭" data-i18n-title="默认开启；向上滚动报文区会自动关闭"><input type="checkbox" id="autoScroll" checked><span class="label-full" data-i18n="自动滚动">自动滚动</span><span class="label-short" data-i18n="滚动">滚动</span></label>
+              <label class="check"><input type="checkbox" id="hexToggle"><span class="label-full" data-i18n="十六进制显示">十六进制显示</span><span class="label-short" data-i18n="十六进制">十六进制</span></label>
+              <button class="btn sm ghost" id="clearData" title="清空显示区" data-i18n-title="清空显示区"><svg class="icon sm"><use href="#i-trash"/></svg><span class="label-full" data-i18n="清空">清空</span></button>
+              <button class="btn sm" id="exportData" title="导出报文日志" data-i18n-title="导出报文日志"><svg class="icon sm"><use href="#i-download"/></svg><span class="label-full" data-i18n="导出">导出</span></button>
             </div>
           </div>
           <div class="console" id="console"></div>
           <div class="console-foot">
-            <span><b style="color:#8ec5ff;font-weight:600">RR</b> 平台 → 终端 · <b style="color:#ffadad;font-weight:600">LR</b> 终端 → 平台 · 灰色为连接事件</span>
+            <span data-i18n-scope=""><b style="color:#8ec5ff;font-weight:600">RR</b> 平台 → 终端 · <b style="color:#ffadad;font-weight:600">LR</b> 终端 → 平台 · 灰色为连接事件</span>
             <span class="grow"></span>
             <span class="foot-hint" id="renderHint"></span>
-            <span class="badge gray" id="dataCounter">0 条 · 0 B</span>
+            <span class="badge gray" id="dataCounter" data-i18n="0 条 · 0 B">0 条 · 0 B</span>
           </div>
           <div class="parse-popover" id="parsePopover">
             <div class="parse-head">
-              <div><b id="parsePopTitle">报文解析</b><span id="parsePopMeta"></span></div>
+              <div><b id="parsePopTitle" data-i18n="报文解析">报文解析</b><span id="parsePopMeta"></span></div>
               <span class="grow"></span>
-              <button class="icon-btn" id="closeParse" title="关闭"><svg class="icon sm"><use href="#i-x"/></svg></button>
+              <button class="icon-btn" id="closeParse" title="关闭" data-i18n-title="关闭"><svg class="icon sm"><use href="#i-x"/></svg></button>
             </div>
-            <div class="parse-body" id="parsePopBody"></div>
+            <div class="parse-body" id="parsePopBody" data-i18n-scope=""></div>
           </div>
         </section>
 
@@ -689,13 +697,13 @@
           <div class="config-view">
             <div class="page-head" style="margin-bottom:18px">
               <div>
-                <h1 style="font-size:17px">转发配置</h1>
-                <div class="sub" id="cfgSub">每个任务独立承载一个中转实例，配置互不影响</div>
+                <h1 style="font-size:17px" data-i18n="转发配置">转发配置</h1>
+                <div class="sub" id="cfgSub" data-i18n="每个任务独立承载一个中转实例，配置互不影响">每个任务独立承载一个中转实例，配置互不影响</div>
               </div>
               <span class="grow"></span>
-              <button class="btn sm" id="saveParams"><svg class="icon sm"><use href="#i-download"/></svg>保存参数</button>
+              <button class="btn sm" id="saveParams" data-i18n="保存参数"><svg class="icon sm"><use href="#i-download"/></svg>保存参数</button>
             </div>
-            <div class="config-grid" id="configGrid"></div>
+            <div class="config-grid" id="configGrid" data-i18n-scope=""></div>
           </div>
         </section>
 
@@ -703,45 +711,45 @@
           <div class="send-view">
             <div class="page-head" style="margin-bottom:18px">
               <div>
-                <h1 style="font-size:17px">手动发送</h1>
-                <div class="sub">勾选目标后发送 UTF-8 文本；未勾选或内容为空会给出提示</div>
+                <h1 style="font-size:17px" data-i18n="手动发送">手动发送</h1>
+                <div class="sub" data-i18n="勾选目标后发送 UTF-8 文本；未勾选或内容为空会给出提示">勾选目标后发送 UTF-8 文本；未勾选或内容为空会给出提示</div>
               </div>
             </div>
             <div class="card send-card">
               <div class="card-head">
                 <span class="ic"><svg class="icon sm"><use href="#i-send"/></svg></span>
-                <div><h3>报文发送</h3><p id="sendSub">当前任务：现场 A 通道</p></div>
+                <div><h3 data-i18n="报文发送">报文发送</h3><p id="sendSub" data-i18n="当前任务：现场 A 通道">当前任务：现场 A 通道</p></div>
               </div>
               <div class="card-body">
                 <div class="send-grid">
                   <div>
                     <div class="target-row">
-                      <label class="check"><input type="checkbox" id="toPlatform">发送至平台</label>
-                      <input class="input mono" id="sendPlatform" placeholder="发往平台的报文，例如：AT+READ?">
-                      <button class="btn sm primary" data-send="platform">发送 1</button>
+                      <span class="target-label" data-i18n="发送至平台">发送至平台</span>
+                      <input class="input mono" id="sendPlatform" placeholder="发往平台的报文，例如：AT+READ?" data-i18n-placeholder="发往平台的报文，例如：AT+READ?">
+                      <button class="btn sm primary" data-send="platform" data-i18n="发送 1">发送 1</button>
                     </div>
                     <div class="target-row">
-                      <label class="check"><input type="checkbox" id="toTerminal">发送至终端</label>
-                      <input class="input mono" id="sendTerminal" placeholder="发往终端的报文，例如：SERVER,1,TEST.COM,7561">
-                      <button class="btn sm" data-send="terminal">发送 2</button>
+                      <span class="target-label" data-i18n="发送至终端">发送至终端</span>
+                      <input class="input mono" id="sendTerminal" placeholder="发往终端的报文，例如：SERVER,1,TEST.COM,7561" data-i18n-placeholder="发往终端的报文，例如：SERVER,1,TEST.COM,7561">
+                      <button class="btn sm" data-send="terminal" data-i18n="发送 2">发送 2</button>
                     </div>
-                    <div style="font-size:11.5px;color:var(--subtle);line-height:1.7;margin-top:10px">
+                    <div style="font-size:11.5px;color:var(--subtle);line-height:1.7;margin-top:10px" data-i18n-scope="">
                       两个目标各自保留报文，不会互相覆盖。TCP 发往已接入终端；UDP 发往所配置的终端 IP / 端口。<br>
                       <span style="color:#ffadad">LR</span> 终端 → 平台 · <span style="color:#8ec5ff">RR</span> 平台 → 终端
                     </div>
                   </div>
                   <div class="field">
-                    <label for="sendText">报文草稿（可选）</label>
-                    <textarea class="input" id="sendText" rows="6" placeholder="长报文或临时内容，可一键填入任一目标"></textarea>
+                    <label for="sendText" data-i18n="报文草稿（可选）">报文草稿（可选）</label>
+                    <textarea class="input" id="sendText" rows="6" placeholder="长报文或临时内容，可一键填入任一目标" data-i18n-placeholder="长报文或临时内容，可一键填入任一目标"></textarea>
                     <div class="row" style="margin-top:8px">
-                      <button class="btn sm" data-fill="platform">填入平台</button>
-                      <button class="btn sm" data-fill="terminal">填入终端</button>
-                      <span style="font-size:11px;color:var(--subtle);align-self:center">不直接发送，避免误发</span>
+                      <button class="btn sm" data-fill="platform" data-i18n="填入平台">填入平台</button>
+                      <button class="btn sm" data-fill="terminal" data-i18n="填入终端">填入终端</button>
+                      <span style="font-size:11px;color:var(--subtle);align-self:center" data-i18n="不直接发送，避免误发">不直接发送，避免误发</span>
                     </div>
                   </div>
                 </div>
                 <div class="history-preview">
-                  <h4>最近发送（当前任务）</h4>
+                  <h4 data-i18n="最近发送（当前任务）">最近发送（当前任务）</h4>
                   <div id="sendPreview"></div>
                 </div>
               </div>
@@ -753,26 +761,26 @@
           <div class="send-view">
             <div class="page-head" style="margin-bottom:18px">
               <div>
-                <h1 style="font-size:17px">发送历史</h1>
-                <div class="sub">按时间倒序；哪些内容真正发出了一目了然</div>
+                <h1 style="font-size:17px" data-i18n="发送历史">发送历史</h1>
+                <div class="sub" data-i18n="按时间倒序；哪些内容真正发出了一目了然">按时间倒序；哪些内容真正发出了一目了然</div>
               </div>
               <span class="grow"></span>
-              <button class="btn sm" id="clearHistory"><svg class="icon sm"><use href="#i-trash"/></svg>清空历史</button>
+              <button class="btn sm" id="clearHistory" data-i18n="清空历史"><svg class="icon sm"><use href="#i-trash"/></svg>清空历史</button>
             </div>
             <div class="card"><div id="historyTable"></div></div>
           </div>
         </section>
         <div class="no-task-hint" id="noTaskHint">
-          <b>暂无中转任务</b>
-          <span>开启右上角「模拟数据」即可查看演示任务</span>
+          <b data-i18n="暂无中转任务">暂无中转任务</b>
+          <span data-i18n="开启右上角「模拟数据」即可查看演示任务">开启右上角「模拟数据」即可查看演示任务</span>
         </div>
       </div>
 
       <footer class="statusbar">
         <span class="status-dot on" id="barDot"></span>
-        <span id="barText">双向透传中 · 平台与终端均已连接</span>
-        <span class="pill">平台 <b id="barPlatform" class="ok">已连接</b></span>
-        <span class="pill">终端 <b id="barTerminal" class="ok">已连接</b></span>
+        <span id="barText" data-i18n="双向透传中 · 平台与终端均已连接">双向透传中 · 平台与终端均已连接</span>
+        <span class="pill" data-i18n="平台">平台 <b id="barPlatform" class="ok">已连接</b></span>
+        <span class="pill" data-i18n="终端">终端 <b id="barTerminal" class="ok">已连接</b></span>
         <span class="pill" id="barClock">--:--:--</span>
       </footer>
     </main>
@@ -782,55 +790,57 @@
 <div id="toast"></div>
 
 <div class="modal-mask" id="notesModal">
-  <div class="modal" role="dialog" aria-modal="true" aria-label="设计说明">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="设计说明" data-i18n-aria-label="设计说明">
     <div class="modal-head">
       <svg class="icon"><use href="#i-info"/></svg>
-      <h2>布局映射与设计规范</h2>
+      <h2 data-i18n="布局映射与设计规范">布局映射与设计规范</h2>
       <span class="grow"></span>
       <button class="icon-btn" id="closeNotes"><svg class="icon"><use href="#i-x"/></svg></button>
     </div>
     <div class="modal-body">
-      <h3>参考布局 → Usopp 映射</h3>
+      <h3 data-i18n="参考布局 → Usopp 映射">参考布局 → Usopp 映射</h3>
       <table class="map-table">
-        <thead><tr><th style="width:26%">截图中的位置</th><th style="width:34%">Usopp 原型中的对应</th><th>设计意图</th></tr></thead>
+        <thead><tr><th style="width:26%" data-i18n="截图中的位置">截图中的位置</th><th style="width:34%" data-i18n="Usopp 原型中的对应">Usopp 原型中的对应</th><th data-i18n="设计意图">设计意图</th></tr></thead>
         <tbody>
-          <tr><td>最左侧细图标栏</td><td>任务栏开关 + 概览 / 实时数据 / 转发配置 / 手动发送 / 发送历史</td><td>视图导航与侧栏开关分离，互不干扰高亮</td></tr>
-          <tr><td>左侧连接树 + Filter</td><td>按「运行中 / 已停止」分组的中转任务树 + 关键字筛选</td><td>多标签实例的快速定位，状态点一眼可辨</td></tr>
-          <tr><td>顶部 Status / Console 等标签</td><td>概览 / 实时数据 / 转发配置 / 手动发送 / 发送历史</td><td>把原有纵向堆叠改为平级视图，减少滚动</td></tr>
-          <tr><td>Uptime / Clients / Keys / Memory</td><td>运行时间 / 报文数 / 转发流量 / 连接状态</td><td>保留四栏大数字节奏，换成中转业务指标</td></tr>
-          <tr><td>Activity 2×2 图表</td><td>报文速率 / 连接数 / 累计流量 / 网络吞吐</td><td>静态监控改为随转发实时更新的活动视图</td></tr>
-          <tr><td>底部状态栏</td><td>连接态文案 + 平台/终端连接徽标 + 时钟</td><td>状态始终可见，不随视图切换消失</td></tr>
+          <tr><td data-i18n="最左侧细图标栏">最左侧细图标栏</td><td data-i18n="任务栏开关 + 概览 / 实时数据 / 转发配置 / 手动发送 / 发送历史">任务栏开关 + 概览 / 实时数据 / 转发配置 / 手动发送 / 发送历史</td><td data-i18n="视图导航与侧栏开关分离，互不干扰高亮">视图导航与侧栏开关分离，互不干扰高亮</td></tr>
+          <tr><td data-i18n="左侧连接树 + Filter">左侧连接树 + Filter</td><td data-i18n="按「运行中 / 已停止」分组的中转任务树 + 关键字筛选">按「运行中 / 已停止」分组的中转任务树 + 关键字筛选</td><td data-i18n="多标签实例的快速定位，状态点一眼可辨">多标签实例的快速定位，状态点一眼可辨</td></tr>
+          <tr><td data-i18n="顶部 Status / Console 等标签">顶部 Status / Console 等标签</td><td data-i18n="概览 / 实时数据 / 转发配置 / 手动发送 / 发送历史">概览 / 实时数据 / 转发配置 / 手动发送 / 发送历史</td><td data-i18n="把原有纵向堆叠改为平级视图，减少滚动">把原有纵向堆叠改为平级视图，减少滚动</td></tr>
+          <tr><td>Uptime / Clients / Keys / Memory</td><td data-i18n="运行时间 / 报文数 / 转发流量 / 连接状态">运行时间 / 报文数 / 转发流量 / 连接状态</td><td data-i18n="保留四栏大数字节奏，换成中转业务指标">保留四栏大数字节奏，换成中转业务指标</td></tr>
+          <tr><td data-i18n="Activity 2×2 图表">Activity 2×2 图表</td><td data-i18n="报文速率 / 连接数 / 累计流量 / 网络吞吐">报文速率 / 连接数 / 累计流量 / 网络吞吐</td><td data-i18n="静态监控改为随转发实时更新的活动视图">静态监控改为随转发实时更新的活动视图</td></tr>
+          <tr><td data-i18n="底部状态栏">底部状态栏</td><td data-i18n="连接态文案 + 平台/终端连接徽标 + 时钟">连接态文案 + 平台/终端连接徽标 + 时钟</td><td data-i18n="状态始终可见，不随视图切换消失">状态始终可见，不随视图切换消失</td></tr>
         </tbody>
       </table>
-      <h3>与功能参考图对照后的补强</h3>
+      <h3 data-i18n="与功能参考图对照后的补强">与功能参考图对照后的补强</h3>
       <table class="map-table">
-        <thead><tr><th style="width:30%">参考图中的细节</th><th>原型中的处理</th></tr></thead>
+        <thead><tr><th style="width:30%" data-i18n="参考图中的细节">参考图中的细节</th><th data-i18n="原型中的处理">原型中的处理</th></tr></thead>
         <tbody>
-          <tr><td>数据区记录平台/终端连接与断开</td><td>新增系统事件行，灰色标识、带地址与动作，不计入报文字节；导出日志同样包含</td></tr>
-          <tr><td>RR 蓝色、LR 红色的方向配色</td><td>控制台方向标签与图例改为 RR 蓝 / LR 红，和参考图一致</td></tr>
-          <tr><td>两个目标各有独立报文输入框</td><td>平台 / 终端各自保留内容，互不覆盖；大草稿区可一键填入任一目标但不直接发送</td></tr>
-          <tr><td>状态栏两段具体消息</td><td>分别给出平台侧与客户端侧的套接字连接消息，不再是笼统的「已连接」</td></tr>
-          <tr><td>保存参数设置 / 接收字符单位</td><td>配置页补「保存参数」按钮；UDP 输入标注为「接收字符（字节）」</td></tr>
+          <tr><td data-i18n="数据区记录平台/终端连接与断开">数据区记录平台/终端连接与断开</td><td data-i18n="新增系统事件行，灰色标识、带地址与动作，不计入报文字节；导出日志同样包含">新增系统事件行，灰色标识、带地址与动作，不计入报文字节；导出日志同样包含</td></tr>
+          <tr><td data-i18n="RR 蓝色、LR 红色的方向配色">RR 蓝色、LR 红色的方向配色</td><td data-i18n="控制台方向标签与图例改为 RR 蓝 / LR 红，和参考图一致">控制台方向标签与图例改为 RR 蓝 / LR 红，和参考图一致</td></tr>
+          <tr><td data-i18n="两个目标各有独立报文输入框">两个目标各有独立报文输入框</td><td data-i18n="平台 / 终端各自保留内容，互不覆盖；大草稿区可一键填入任一目标但不直接发送">平台 / 终端各自保留内容，互不覆盖；大草稿区可一键填入任一目标但不直接发送</td></tr>
+          <tr><td data-i18n="状态栏两段具体消息">状态栏两段具体消息</td><td data-i18n="分别给出平台侧与客户端侧的套接字连接消息，不再是笼统的「已连接」">分别给出平台侧与客户端侧的套接字连接消息，不再是笼统的「已连接」</td></tr>
+          <tr><td data-i18n="保存参数设置">保存参数设置</td><td data-i18n="配置页补「保存参数」按钮；TCP / UDP 均可在配置页直接开始或停止监听">配置页补「保存参数」按钮；TCP / UDP 均可在配置页直接开始或停止监听</td></tr>
         </tbody>
       </table>
-      <h3>设计 Token</h3>
+      <h3 data-i18n="设计 Token">设计 Token</h3>
       <div class="tokens">
-        <div class="token"><div class="sw" style="background:#2563eb"></div><code>#2563EB</code><small>主强调色 · 按钮/激活态</small></div>
-        <div class="token"><div class="sw" style="background:#f8fafc"></div><code>#F8FAFC</code><small>次级表面 · 导航/表头</small></div>
-        <div class="token"><div class="sw" style="background:#e2e8f0"></div><code>#E2E8F0</code><small>描边 · 卡片/分隔线</small></div>
-        <div class="token"><div class="sw" style="background:#0f172a"></div><code>#0F172A</code><small>正文 · 对比度 &gt; 4.5:1</small></div>
-        <div class="token"><div class="sw" style="background:#059669"></div><code>#059669</code><small>成功 · 运行中/已连接</small></div>
-        <div class="token"><div class="sw" style="background:#d97706"></div><code>#D97706</code><small>警告 · 超时/异常</small></div>
-        <div class="token"><div class="sw" style="background:#0c1424"></div><code>#0C1424</code><small>报文控制台 · 沿用现有深色</small></div>
-        <div class="token"><div class="sw" style="background:#ea580c"></div><code>#EA580C</code><small>LR 数据系列 · 与 RR 蓝色区分</small></div>
+        <div class="token"><div class="sw" style="background:#2563eb"></div><code>#2563EB</code><small data-i18n="主强调色 · 按钮/激活态">主强调色 · 按钮/激活态</small></div>
+        <div class="token"><div class="sw" style="background:#f8fafc"></div><code>#F8FAFC</code><small data-i18n="次级表面 · 导航/表头">次级表面 · 导航/表头</small></div>
+        <div class="token"><div class="sw" style="background:#e2e8f0"></div><code>#E2E8F0</code><small data-i18n="描边 · 卡片/分隔线">描边 · 卡片/分隔线</small></div>
+        <div class="token"><div class="sw" style="background:#0f172a"></div><code>#0F172A</code><small data-i18n="正文 · 对比度 &gt; 4.5:1">正文 · 对比度 &gt; 4.5:1</small></div>
+        <div class="token"><div class="sw" style="background:#059669"></div><code>#059669</code><small data-i18n="成功 · 运行中/已连接">成功 · 运行中/已连接</small></div>
+        <div class="token"><div class="sw" style="background:#d97706"></div><code>#D97706</code><small data-i18n="警告 · 超时/异常">警告 · 超时/异常</small></div>
+        <div class="token"><div class="sw" style="background:#0c1424"></div><code>#0C1424</code><small data-i18n="报文控制台 · 沿用现有深色">报文控制台 · 沿用现有深色</small></div>
+        <div class="token"><div class="sw" style="background:#ea580c"></div><code>#EA580C</code><small data-i18n="LR 数据系列 · 与 RR 蓝色区分">LR 数据系列 · 与 RR 蓝色区分</small></div>
       </div>
-      <h3>排版与栅格</h3>
-      <p style="font-size:12.5px;color:var(--muted);line-height:1.8;margin:6px 0 0">
+      <h3 data-i18n="排版与栅格">排版与栅格</h3>
+      <p style="font-size:12.5px;color:var(--muted);line-height:1.8;margin:6px 0 0" data-i18n-scope=""><span data-i18n="正文 14px / 标签 12px / 数值 25px；图标栏 56px，任务栏 288px（可拖动 200–360px，双击复位），圆角 10px；
+        页面内边距 20–24px，卡片间距 16px。字体：-apple-system / PingFang SC；报文区等宽字体。">
         正文 14px / 标签 12px / 数值 25px；图标栏 56px，任务栏 288px（可拖动 200–360px，双击复位），圆角 10px；
-        页面内边距 20–24px，卡片间距 16px。字体：-apple-system / PingFang SC；报文区等宽字体。<br>
-        最小窗口 800×600：任务栏收至 220px、顶部标签紧凑排布、指标改为 2×2，弹窗高度限 88vh 并可滚动。
+        页面内边距 20–24px，卡片间距 16px。字体：-apple-system / PingFang SC；报文区等宽字体。</span><br><span data-i18n="最小窗口 800×600：任务栏收至 220px、顶部标签紧凑排布、指标改为 2×2，弹窗高度限 88vh 并可滚动。">
+        最小窗口 800×600：任务栏收至 220px、顶部标签紧凑排布、指标改为 2×2，弹窗高度限 88vh 并可滚动。</span>
       </p>
-      <div class="note">
+      <div class="note" data-i18n="这是一份纯前端交互稿，不改动 usopp 现有源码。可尝试：筛选任务、切换视图与任务、启停转发观察图表和状态变化、
+        勾选十六进制显示、手动发送报文、清空与导出日志。点击「新建任务」可验证多实例树。">
         这是一份纯前端交互稿，不改动 usopp 现有源码。可尝试：筛选任务、切换视图与任务、启停转发观察图表和状态变化、
         勾选十六进制显示、手动发送报文、清空与导出日志。点击「新建任务」可验证多实例树。
       </div>
@@ -839,285 +849,299 @@
 </div>
 
 <div class="modal-mask" id="helpModal">
-  <div class="modal" role="dialog" aria-modal="true" aria-label="使用说明">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="使用说明" data-i18n-aria-label="使用说明">
     <div class="modal-head">
       <svg class="icon"><use href="#i-help"/></svg>
-      <h2>Usopp 使用说明</h2>
-      <span class="chip">v__USOPP_VERSION__ · TCP/UDP 数据中转工具</span>
+      <h2 data-i18n="Usopp 使用说明">Usopp 使用说明</h2>
+      <span class="chip" data-i18n="v__USOPP_VERSION__ · TCP/UDP 数据中转工具">v__USOPP_VERSION__ · TCP/UDP 数据中转工具</span>
       <span class="grow"></span>
-      <button class="icon-btn" id="closeHelp" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+      <button class="icon-btn" id="closeHelp" title="关闭" data-i18n-title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
     </div>
     <div class="modal-body">
-      <p class="help-lead">
+      <p class="help-lead" data-i18n="Usopp 在平台服务器与终端/设备之间做双向透明转发。每个任务独立运行一个 TCP 或 UDP 实例；
+        左侧任务树负责组织任务，顶部标签负责查看状态、报文、配置与发送记录。">
         Usopp 在平台服务器与终端/设备之间做双向透明转发。每个任务独立运行一个 TCP 或 UDP 实例；
         左侧任务树负责组织任务，顶部标签负责查看状态、报文、配置与发送记录。
       </p>
 
-      <h3>① 快速开始：TCP 转发</h3>
+      <h3 data-i18n="① 快速开始：TCP 转发">① 快速开始：TCP 转发</h3>
       <ol class="help-steps">
-        <li>点击左侧 <b>+</b> 或顶部 <b>新建任务</b> → 选择 TCP，任务会出现在「已停止」分组。</li>
-        <li>进入<b>转发配置</b>：填写<b>平台地址</b>与<b>端口</b>（URL 可选），点击<b>连接服务器</b>。</li>
-        <li>填写<b>本地监听端口</b>，点击<b>开始监听</b>等待终端/设备接入。<b>平台连接与终端监听相互独立</b>，可单独连接或断开；两端都在线时才开始转发。</li>
-        <li>两端都连接后，平台与终端之间的报文即双向透传。</li>
-        <li>概览页标题区可重命名，右上角「删除」需确认，会同时移除该任务的报文与历史。</li>
-        <li>调试完成后点<b>断开服务器 / 停止监听</b>释放端口，或关闭该任务标签。</li>
+        <li data-i18n-scope="">点击左侧 <b>+</b> 或顶部 <b data-i18n="新建任务">新建任务</b> → 选择 TCP，任务会出现在「已停止」分组。</li>
+        <li data-i18n-scope="">进入<b data-i18n="转发配置">转发配置</b>：填写<b data-i18n="平台地址">平台地址</b>与<b data-i18n="端口">端口</b>（URL 可选），点击<b data-i18n="连接服务器">连接服务器</b>。</li>
+        <li data-i18n-scope="">填写<b data-i18n="本地监听端口">本地监听端口</b>，点击<b data-i18n="开始监听">开始监听</b>等待终端/设备接入。<b data-i18n="平台连接与终端监听相互独立">平台连接与终端监听相互独立</b>，可单独连接或断开；两端都在线时才开始转发。</li>
+        <li data-i18n="两端都连接后，平台与终端之间的报文即双向透传。">两端都连接后，平台与终端之间的报文即双向透传。</li>
+        <li data-i18n="概览页标题区可重命名，右上角「删除」需确认，会同时移除该任务的报文与历史。">概览页标题区可重命名，右上角「删除」需确认，会同时移除该任务的报文与历史。</li>
+        <li data-i18n-scope="">调试完成后点<b data-i18n="断开服务器 / 停止监听">断开服务器 / 停止监听</b>释放端口，或关闭该任务标签。</li>
       </ol>
 
-      <h3>② UDP 转发</h3>
+      <h3 data-i18n="② UDP 转发">② UDP 转发</h3>
       <ol class="help-steps">
-        <li>新建 UDP 任务，在<b>转发配置</b>中填写平台 IP/端口、本地端口、<b>终端 IP/端口</b>（转发目标）。</li>
-        <li>点击<b>开启 UDP</b>：本地收到的终端报文转发到平台，平台回包按终端地址转发回去。</li>
-        <li><b>接收字符（字节）</b>设为 0 表示不限；超过阈值只提示，<b>不截断、不丢弃</b>报文。</li>
-        <li>关闭 UDP 后端口立即释放，状态栏同步显示「UDP 已关闭」。</li>
+        <li data-i18n-scope="">新建 UDP 任务，在<b data-i18n="转发配置">转发配置</b>中填写平台 IP/端口、本地端口；<b data-i18n="终端地址">终端地址</b>由终端上报自动回填，只读显示，1 分钟未上报自动清除。</li>
+        <li data-i18n-scope="">点击<b data-i18n="开始监听">开始监听</b>：绑定本地端口，本地收到的终端报文转发到平台，平台回包按终端地址转发回去；状态灯显示监听中。</li>
+        <li data-i18n-scope="">点击<b data-i18n="停止监听">停止监听</b>后端口立即释放，状态灯回到「未开启监听」，底部状态栏显示「已停止 · 未开启监听」。</li>
       </ol>
 
-      <h3>③ 看懂实时数据</h3>
+      <h3 data-i18n="③ 看懂实时数据">③ 看懂实时数据</h3>
       <div class="help-steps" style="list-style:none;padding-left:0">
-        <div><span class="help-color" style="background:#8ec5ff"></span><b>RR</b> 平台 → 终端；<span class="help-color" style="background:#ffadad"></span><b>LR</b> 终端 → 平台。时间戳精确到毫秒。</div>
-        <div><span class="help-color" style="background:#93a5c4"></span>灰色的<b>连接事件</b>记录连接、断开、监听等动作，带地址和结果，不计入报文字节。</div>
-        <div>鼠标移入报文行，末尾会出现<b>解析图标</b>与<b>复制图标</b>：点击解析图标打开浮动面板查看详细解析，点击复制图标复制该条原始报文。</div>
-        <div>勾选<b>十六进制显示</b>可切换为 <code style="font-family:var(--mono);font-size:11.5px;background:var(--surface-muted);padding:1px 5px;border-radius:4px">5F 8D 52 B6</code> 格式；搜索框支持按内容或 RR / LR 过滤。</div>
-        <div>大数据量任务只渲染最近 400 条，向上滚动可逐页加载更早报文；计数器始终显示全量条数。</div>
-        <div><b>清空</b>只清显示区不影响连接；<b>导出</b>会把当前任务全部事件（含连接事件）保存为 log。</div>
+        <div data-i18n-scope=""><span class="help-color" style="background:#8ec5ff"></span><b>RR</b> 平台 → 终端；<span class="help-color" style="background:#ffadad"></span><b>LR</b> 终端 → 平台。时间戳精确到毫秒。</div>
+        <div data-i18n-scope=""><span class="help-color" style="background:#93a5c4"></span>灰色的<b data-i18n="连接事件">连接事件</b>记录连接、断开、监听等动作，带地址和结果，不计入报文字节。</div>
+        <div data-i18n-scope="">鼠标移入报文行，末尾会出现<b data-i18n="解析图标">解析图标</b>与<b data-i18n="复制图标">复制图标</b>：点击解析图标打开浮动面板查看详细解析，点击复制图标复制该条原始报文。</div>
+        <div data-i18n-scope="">勾选<b data-i18n="十六进制显示">十六进制显示</b>可切换为 <code style="font-family:var(--mono);font-size:11.5px;background:var(--surface-muted);padding:1px 5px;border-radius:4px">5F 8D 52 B6</code> 格式；搜索框支持按内容或 RR / LR 过滤。</div>
+        <div data-i18n="报文历史不设条数上限；数据区采用虚拟滚动，仅渲染视口附近的报文，向上滚动可查看任意早先报文；新报文每秒统一刷新一次，计数器显示当前筛选结果条数。">报文历史不设条数上限；数据区采用虚拟滚动，仅渲染视口附近的报文，向上滚动可查看任意早先报文；新报文每秒统一刷新一次，计数器显示当前筛选结果条数。</div>
+        <div data-i18n-scope=""><b data-i18n="清空">清空</b>只清显示区不影响连接；<b data-i18n="导出">导出</b>会把当前任务全部事件（含连接事件）保存为 log。</div>
       </div>
 
-      <h3>协议实时解析</h3>
+      <h3 data-i18n="协议实时解析">协议实时解析</h3>
       <ol class="help-steps">
-        <li>在<b>转发配置 → 转发与解析</b>中选择协议：TCP 任务可选 JT/T 808-2011 / 2013 / 2019、JT/T 1078-2016、移文 TA200 扩展；UDP 任务可选博实结 2929；两者均可选择不解析。</li>
-        <li>切换后数据区会按所选协议即时重放样例报文，报文行尾默认显示解析图标；选择「不解析」时不显示。</li>
-        <li>点击解析图标打开浮动面板，分「帧信息 / 业务字段」两段展示消息名称、校验结果、原始报文与关键字段。</li>
-        <li>808 系列解析消息头、转义还原、校验与 0x0200 位置信息；1078 解析 0x9101 / 0x9102 音视频信令；TA200 解析录音相关指令；2929 按 UDP 包头与 BCD 位置数据解析。</li>
+        <li data-i18n-scope=""><span data-i18n="在">在</span><b data-i18n="转发配置 → 转发与解析">转发配置 → 转发与解析</b><span data-i18n="中选择协议：TCP 任务可选 JT/T 808-2011 / 2013 / 2019、JT/T 1078-2016、EWin TA200 扩展；UDP 任务可选博实结 2929；两者均可选择不解析。">中选择协议：TCP 任务可选 JT/T 808-2011 / 2013 / 2019、JT/T 1078-2016、EWin TA200 扩展；UDP 任务可选博实结 2929；两者均可选择不解析。</span></li>
+        <li data-i18n="切换后数据区会立即按新协议重新解析当前报文，报文行尾显示解析图标；选择「不解析」时不显示。">切换后数据区会立即按新协议重新解析当前报文，报文行尾显示解析图标；选择「不解析」时不显示。</li>
+        <li data-i18n="点击解析图标打开浮动面板，分「帧信息 / 业务字段」两段展示消息名称、校验结果、原始报文与关键字段。">点击解析图标打开浮动面板，分「帧信息 / 业务字段」两段展示消息名称、校验结果、原始报文与关键字段。</li>
+        <li data-i18n="808 系列解析消息头、转义还原、校验与 0x0200 位置信息；1078 解析 0x9101 / 0x9102 音视频信令；TA200 解析录音相关指令与 0x0F02 假关机心跳电量；2929 按 UDP 包头与 BCD 位置数据解析。">808 系列解析消息头、转义还原、校验与 0x0200 位置信息；1078 解析 0x9101 / 0x9102 音视频信令；TA200 解析录音相关指令与 0x0F02 假关机心跳电量；2929 按 UDP 包头与 BCD 位置数据解析。</li>
       </ol>
 
-      <h3>④ 手动发送报文</h3>
+      <h3 data-i18n="④ 手动发送报文">④ 手动发送报文</h3>
       <ol class="help-steps">
-        <li>进入<b>手动发送</b>，分别勾选「发送至平台」或「发送至终端」，两个目标各有独立内容，互不覆盖。</li>
-        <li>点击<b>发送 1</b>（平台 / LR）或<b>发送 2</b>（终端 / RR）；未勾选或内容为空会给出明确提示。</li>
-        <li>长报文可先写入<b>报文草稿</b>，再用「填入平台 / 填入终端」放入目标框，不会直接发出。</li>
-        <li>每次发送都会进入<b>发送历史</b>，按时间倒序排列。</li>
+        <li data-i18n-scope="">进入<b data-i18n="手动发送">手动发送</b>，在「发送至平台」与「发送至终端」两个输入框分别填写内容，互不覆盖。</li>
+        <li data-i18n-scope="">点击<b data-i18n="发送 1">发送 1</b>（平台 / LR）或<b data-i18n="发送 2">发送 2</b>（终端 / RR）；内容为空会给出明确提示。</li>
+        <li data-i18n-scope="">长报文可先写入<b data-i18n="报文草稿">报文草稿</b>，再用「填入平台 / 填入终端」放入目标框，不会直接发出。</li>
+        <li data-i18n-scope="">每次发送都会进入<b data-i18n="发送历史">发送历史</b>，按时间倒序排列。</li>
       </ol>
 
-      <h3>⑤ 多任务与参数</h3>
+      <h3 data-i18n="⑤ 多任务与参数">⑤ 多任务与参数</h3>
 <!-- __USOPP_WIRED_BEGIN__ helpMultiTaskText -->
       <ol class="help-steps">
-        <li>按 <b>+</b> 可新建多个标签，每个标签只承载一个实例，配置与运行状态互相隔离。</li>
-        <li>左侧任务树按<b>运行中 / 已停止</b>分组；点分组标题可折叠，顶部输入框可按名称、地址、协议筛选。</li>
-        <li><b>保存参数</b>会把当前任务导出为 JSON 文件，并在系统对话框中由你选择保存位置与文件名。</li>
+        <li data-i18n-scope="">按 <b>+</b> 可新建多个标签，每个标签只承载一个实例，配置与运行状态互相隔离。</li>
+        <li data-i18n-scope="">左侧任务树按<b data-i18n="运行中 / 已停止">运行中 / 已停止</b>分组；点分组标题可折叠，顶部输入框可按名称、地址、协议筛选。</li>
+        <li data-i18n="会把当前任务导出为 JSON 文件，并在系统对话框中由你选择保存位置与文件名。"><b data-i18n="保存参数">保存参数</b>会把当前任务导出为 JSON 文件，并在系统对话框中由你选择保存位置与文件名。</li>
       </ol>
 <!-- __USOPP_WIRED_END__ helpMultiTaskText -->
 
-      <h3>常见问题</h3>
-      <details class="help-faq"><summary>端口被占用怎么办？</summary><p>停止监听或关闭占用该端口的程序后再启动。原型会给出提示，不会自动修改端口。</p></details>
-      <details class="help-faq"><summary>连不上平台？</summary><p>核对平台 IP/域名与端口、URL 是否填写正确，检查对端服务是否启动以及防火墙是否放行。</p></details>
-      <details class="help-faq"><summary>链路正常但看不到数据？</summary><p>确认「是否转发」已勾选、终端已接入，并检查数据区搜索框是否残留了过滤关键字。</p></details>
-      <details class="help-faq"><summary>十六进制和文本如何选择？</summary><p>在数据区工具栏勾选「十六进制显示」，切换即时生效，不影响已接收的原始数据。</p></details>
+      <h3 data-i18n="⑥ 窗口与语言">⑥ 窗口与语言</h3>
+      <ol class="help-steps">
+        <li data-i18n="按 Cmd + ,（Windows / Linux 为 Ctrl + ,）打开设置；设置 → 通用 → 语言可切换简体中文、繁体中文与 English，立即生效。">按 Cmd + ,（Windows / Linux 为 Ctrl + ,）打开设置；设置 → 通用 → 语言可切换简体中文、繁体中文与 English，立即生效。</li>
+        <li data-i18n="首次关闭窗口可选择最小化到托盘或退出（之后按选择执行）；隐藏后点击托盘图标或托盘菜单「显示窗口」可重新唤起，菜单「退出」直接退出应用。">首次关闭窗口可选择最小化到托盘或退出（之后按选择执行）；隐藏后点击托盘图标或托盘菜单「显示窗口」可重新唤起，菜单「退出」直接退出应用。</li>
+      </ol>
 
-      <div class="help-callout">
-        这是一份可交互原型：上面的按钮、输入框与任务树均可点击，操作会即时反馈在界面上。
-        右上角「模拟数据」默认开启，关闭后演示任务与报文会隐藏；生产构建不显示该开关。
-      </div>
+      <h3 data-i18n="常见问题">常见问题</h3>
+      <details class="help-faq"><summary data-i18n="端口被占用怎么办？">端口被占用怎么办？</summary><p data-i18n="停止监听或关闭占用该端口的程序后再启动。">停止监听或关闭占用该端口的程序后再启动。</p></details>
+      <details class="help-faq"><summary data-i18n="连不上平台？">连不上平台？</summary><p data-i18n="核对平台 IP/域名与端口、URL 是否填写正确，检查对端服务是否启动以及防火墙是否放行。">核对平台 IP/域名与端口、URL 是否填写正确，检查对端服务是否启动以及防火墙是否放行。</p></details>
+      <details class="help-faq"><summary data-i18n="链路正常但看不到数据？">链路正常但看不到数据？</summary><p data-i18n="确认平台连接与终端监听均已启动、终端已接入，并检查数据区搜索框是否残留了过滤关键字。">确认平台连接与终端监听均已启动、终端已接入，并检查数据区搜索框是否残留了过滤关键字。</p></details>
+      <details class="help-faq"><summary data-i18n="十六进制和文本如何选择？">十六进制和文本如何选择？</summary><p data-i18n="在数据区工具栏勾选「十六进制显示」，切换即时生效，不影响已接收的原始数据。">在数据区工具栏勾选「十六进制显示」，切换即时生效，不影响已接收的原始数据。</p></details>
+
     </div>
   </div>
 </div>
 
 <div class="modal-mask" id="settingsModal">
-  <div class="modal" role="dialog" aria-modal="true" aria-label="设置">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="设置" data-i18n-aria-label="设置">
     <div class="modal-head">
       <svg class="icon"><use href="#i-settings"/></svg>
-      <h2>设置</h2>
-      <span class="badge gray" id="settingsSection">通用</span>
+      <h2 data-i18n="设置">设置</h2>
+      <span class="badge gray" id="settingsSection" data-i18n="通用">通用</span>
       <span class="grow"></span>
-      <button class="icon-btn" id="closeSettings" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+      <button class="icon-btn" id="closeSettings" title="关闭" data-i18n-title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
     </div>
     <div class="modal-body">
       <aside class="settings-side">
         <div class="settings-search">
           <svg class="icon sm"><use href="#i-search"/></svg>
-          <input id="settingsSearch" placeholder="搜索设置项" autocomplete="off">
+          <input id="settingsSearch" placeholder="搜索设置项" autocomplete="off" data-i18n-placeholder="搜索设置项">
         </div>
-        <div class="nav-label">设置</div>
-        <button class="nav-item active" data-section="general" data-keywords="语言 字体 开机 托盘 锁屏 休眠 代理"><svg class="icon sm"><use href="#i-sliders"/></svg>通用</button>
-        <button class="nav-item" data-section="shortcuts" data-keywords="快捷键 键盘"><svg class="icon sm"><use href="#i-terminal"/></svg>快捷键</button>
-        <button class="nav-item" data-section="about" data-keywords="关于 版本 技术栈"><svg class="icon sm"><use href="#i-info"/></svg>关于</button>
-        <div class="nav-label">功能</div>
-        <button class="nav-item" data-section="relay" data-keywords="转发 协议 超时 重连 十六进制 滚动 保留"><svg class="icon sm"><use href="#i-plug"/></svg>连接与转发</button>
-        <button class="nav-item" data-section="display" data-keywords="主题 外观 紧凑 状态栏 分组"><svg class="icon sm"><use href="#i-monitor"/></svg>界面与显示</button>
-        <button class="nav-item" data-section="update" data-keywords="更新 版本 渠道"><svg class="icon sm"><use href="#i-refresh"/></svg>更新</button>
-        <div class="nav-label">数据与隐私</div>
-        <button class="nav-item" data-section="data" data-keywords="数据 配置 导入 导出 历史 日志"><svg class="icon sm"><use href="#i-download"/></svg>数据管理</button>
-        <div class="settings-empty" id="settingsEmpty">没有匹配的设置项</div>
+        <div class="nav-label" data-i18n="设置">设置</div>
+        <button class="nav-item active" data-section="general" data-keywords="语言 字体 开机 托盘 锁屏 休眠 代理" data-i18n="通用"><svg class="icon sm"><use href="#i-sliders"/></svg>通用</button>
+        <button class="nav-item" data-section="shortcuts" data-keywords="快捷键 键盘" data-i18n="快捷键"><svg class="icon sm"><use href="#i-terminal"/></svg>快捷键</button>
+        <button class="nav-item" data-section="about" data-keywords="关于 版本 技术栈" data-i18n="关于"><svg class="icon sm"><use href="#i-info"/></svg>关于</button>
+        <div class="nav-label" data-i18n="功能">功能</div>
+        <button class="nav-item" data-section="relay" data-keywords="转发 协议 超时 重连 十六进制 滚动 保留" data-i18n="连接与转发"><svg class="icon sm"><use href="#i-plug"/></svg>连接与转发</button>
+        <button class="nav-item" data-section="display" data-keywords="主题 外观 紧凑 状态栏 分组" data-i18n="界面与显示"><svg class="icon sm"><use href="#i-monitor"/></svg>界面与显示</button>
+        <button class="nav-item" data-section="update" data-keywords="更新 版本 渠道" data-i18n="更新"><svg class="icon sm"><use href="#i-refresh"/></svg>更新</button>
+        <div class="nav-label" data-i18n="数据与隐私">数据与隐私</div>
+        <button class="nav-item" data-section="data" data-keywords="数据 配置 导入 导出 历史 日志" data-i18n="数据管理"><svg class="icon sm"><use href="#i-download"/></svg>数据管理</button>
+        <div class="settings-empty" id="settingsEmpty" data-i18n="没有匹配的设置项">没有匹配的设置项</div>
       </aside>
 
       <div class="settings-main">
         <section class="settings-pane active" data-pane="general">
-          <div class="settings-group-label">常规</div>
+          <div class="settings-group-label" data-i18n="常规">常规</div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">语言</div><div class="setting-desc">选择应用显示语言；本原型界面保持中文演示</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="语言">语言</div><div class="setting-desc" data-i18n="选择应用显示语言，立即生效">选择应用显示语言，立即生效</div></div>
               <select class="input" id="setLanguage" data-setting="language" data-label="界面语言" style="width:150px"><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option><option value="en-US">English</option></select>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">字体大小</div><div class="setting-desc">第 3 档为默认；原型中仅演示档位选择</div></div>
-              <div class="range-wrap"><input type="range" id="setFontSize" data-setting="fontSize" data-label="字体大小" min="0" max="2" step="1" value="1"><div class="range-ticks"><span>小</span><span id="fontSizeLabel">默认</span><span>大</span></div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="字体大小">字体大小</div><div class="setting-desc" data-i18n="第 3 档为默认；原型中仅演示档位选择">第 3 档为默认；原型中仅演示档位选择</div></div>
+              <div class="range-wrap"><input type="range" id="setFontSize" data-setting="fontSize" data-label="字体大小" min="0" max="2" step="1" value="1"><div class="range-ticks"><span data-i18n="小">小</span><span id="fontSizeLabel" data-i18n="默认">默认</span><span data-i18n="大">大</span></div></div>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">开机启动</div><div class="setting-desc">登录系统后自动运行 Usopp</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="开机启动">开机启动</div><div class="setting-desc" data-i18n="登录系统后自动运行 Usopp">登录系统后自动运行 Usopp</div></div>
               <label class="switch"><input type="checkbox" data-setting="autoStart" data-label="开机启动"><span class="track"></span></label>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">关闭时最小化到托盘</div><div class="setting-desc">关闭窗口不退出应用，托盘图标可重新唤起</div></div>
-              <label class="switch"><input type="checkbox" data-setting="minimizeToTray" data-label="最小化到托盘"><span class="track"></span></label>
+              <div class="setting-info"><div class="setting-title" data-i18n="关闭窗口时">关闭窗口时</div><div class="setting-desc" data-i18n="选择关闭窗口后的处理方式">选择关闭窗口后的处理方式</div></div>
+              <select class="input" data-setting="minimizeToTray" data-label="关闭窗口时" style="width:150px">
+                <option value="ask" data-i18n="每次询问">每次询问</option>
+                <option value="tray" data-i18n="最小化到托盘">最小化到托盘</option>
+                <option value="exit" data-i18n="退出应用">退出应用</option>
+              </select>
             </div>
           </div>
-          <div class="settings-group-label">权限</div>
+          <div class="settings-group-label" data-i18n="权限">权限</div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">允许锁屏运行</div><div class="setting-desc">选择锁屏后的运行方式，保障转发链路持续工作</div></div>
-              <select class="input" data-setting="lockRun" data-label="允许锁屏运行" style="width:130px"><option value="off">关闭</option><option value="on">开启</option></select>
+              <div class="setting-info"><div class="setting-title" data-i18n="允许锁屏运行">允许锁屏运行</div><div class="setting-desc" data-i18n="选择锁屏后的运行方式，保障转发链路持续工作">选择锁屏后的运行方式，保障转发链路持续工作</div></div>
+              <select class="input" data-setting="lockRun" data-label="允许锁屏运行" style="width:130px"><option value="off" data-i18n="关闭">关闭</option><option value="on" data-i18n="开启">开启</option></select>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">运行时防止系统休眠</div><div class="setting-desc">转发任务运行时保持电脑唤醒状态</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="运行时防止系统休眠">运行时防止系统休眠</div><div class="setting-desc" data-i18n="转发任务运行时保持电脑唤醒状态">转发任务运行时保持电脑唤醒状态</div></div>
               <label class="switch"><input type="checkbox" data-setting="noSleep" data-label="防止系统休眠"><span class="track"></span></label>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">网络代理</div><div class="setting-desc">网络异常时可切换连接方式，修改后立即生效</div></div>
-              <select class="input" data-setting="proxy" data-label="网络代理" style="width:150px"><option value="direct">直接连接</option><option value="system">使用系统代理</option><option value="custom">自定义代理</option></select>
+              <div class="setting-info"><div class="setting-title" data-i18n="网络代理">网络代理</div><div class="setting-desc" data-i18n="网络异常时可切换连接方式，修改后立即生效">网络异常时可切换连接方式，修改后立即生效</div></div>
+              <select class="input" data-setting="proxy" data-label="网络代理" style="width:150px"><option value="direct" data-i18n="直接连接">直接连接</option><option value="system" data-i18n="使用系统代理">使用系统代理</option><option value="custom" data-i18n="自定义代理">自定义代理</option></select>
             </div>
           </div>
         </section>
 
         <section class="settings-pane" data-pane="relay">
 <!-- __USOPP_WIRED_BEGIN__ relayDefaultsSetting -->
-          <div class="settings-group-label">转发默认</div>
+          <div class="settings-group-label" data-i18n="转发默认">转发默认</div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">新建任务默认协议</div><div class="setting-desc">新建中转任务时预选 TCP 或 UDP</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="新建任务默认协议">新建任务默认协议</div><div class="setting-desc" data-i18n="新建中转任务时预选 TCP 或 UDP">新建中转任务时预选 TCP 或 UDP</div></div>
               <select class="input" data-setting="defaultMode" data-label="默认协议" style="width:130px"><option value="TCP">TCP</option><option value="UDP">UDP</option></select>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">默认开启转发</div><div class="setting-desc">新任务默认勾选「是否转发」</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="默认开启转发">默认开启转发</div><div class="setting-desc" data-i18n="新任务默认勾选「是否转发」">新任务默认勾选「是否转发」</div></div>
               <label class="switch"><input type="checkbox" data-setting="defaultForward" data-label="默认开启转发"><span class="track"></span></label>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">断线自动重连</div><div class="setting-desc">链路异常断开后自动尝试恢复连接</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="断线自动重连">断线自动重连</div><div class="setting-desc" data-i18n="链路异常断开后自动尝试恢复连接">链路异常断开后自动尝试恢复连接</div></div>
               <label class="switch"><input type="checkbox" data-setting="autoReconnect" data-label="断线自动重连"><span class="track"></span></label>
             </div>
           </div>
 <!-- __USOPP_WIRED_END__ relayDefaultsSetting -->
-          <div class="settings-group-label">数据展示</div>
+          <div class="settings-group-label" data-i18n="数据展示">数据展示</div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">默认十六进制显示</div><div class="setting-desc">新建任务默认以十六进制展示报文</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="默认十六进制显示">默认十六进制显示</div><div class="setting-desc" data-i18n="新建任务默认以十六进制展示报文">新建任务默认以十六进制展示报文</div></div>
               <label class="switch"><input type="checkbox" data-setting="defaultHex" data-label="默认十六进制显示"><span class="track"></span></label>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">报文自动滚动</div><div class="setting-desc">新报文到达时自动滚动到底部</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="报文自动滚动">报文自动滚动</div><div class="setting-desc" data-i18n="新报文到达时自动滚动到底部">新报文到达时自动滚动到底部</div></div>
               <label class="switch"><input type="checkbox" data-setting="autoScroll" data-label="自动滚动"><span class="track"></span></label>
             </div>
           </div>
         </section>
 
         <section class="settings-pane" data-pane="display">
-          <div class="settings-group-label">外观</div>
+          <div class="settings-group-label" data-i18n="外观">外观</div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">主题</div><div class="setting-desc">原型固定为浅色主题，深色仅记录选项</div></div>
-              <select class="input" data-setting="theme" data-label="主题" style="width:130px"><option value="light">浅色</option><option value="dark">深色</option><option value="system">跟随系统</option></select>
+              <div class="setting-info"><div class="setting-title" data-i18n="主题">主题</div><div class="setting-desc" data-i18n="原型固定为浅色主题，深色仅记录选项">原型固定为浅色主题，深色仅记录选项</div></div>
+              <select class="input" data-setting="theme" data-label="主题" style="width:130px"><option value="light" data-i18n="浅色">浅色</option><option value="dark" data-i18n="深色">深色</option><option value="system" data-i18n="跟随系统">跟随系统</option></select>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">紧凑模式</div><div class="setting-desc">缩小卡片间距，在一屏内显示更多内容</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="紧凑模式">紧凑模式</div><div class="setting-desc" data-i18n="缩小卡片间距，在一屏内显示更多内容">缩小卡片间距，在一屏内显示更多内容</div></div>
               <label class="switch"><input type="checkbox" data-setting="compactMode" data-label="紧凑模式"><span class="track"></span></label>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">显示连接事件</div><div class="setting-desc">在数据区显示连接、断开等系统事件</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="显示连接事件">显示连接事件</div><div class="setting-desc" data-i18n="在数据区显示连接、断开等系统事件">在数据区显示连接、断开等系统事件</div></div>
               <label class="switch"><input type="checkbox" data-setting="showSystemEvents" data-label="显示连接事件"><span class="track"></span></label>
             </div>
           </div>
-          <div class="settings-group-label">状态</div>
+          <div class="settings-group-label" data-i18n="状态">状态</div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">状态栏显示详细消息</div><div class="setting-desc">同时给出平台侧与客户端侧的套接字消息</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="状态栏显示详细消息">状态栏显示详细消息</div><div class="setting-desc" data-i18n="同时给出平台侧与客户端侧的套接字消息">同时给出平台侧与客户端侧的套接字消息</div></div>
               <label class="switch"><input type="checkbox" data-setting="detailedStatus" data-label="详细状态消息"><span class="track"></span></label>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">任务树默认展开分组</div><div class="setting-desc">启动时展开「运行中」和「已停止」</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="任务树默认展开分组">任务树默认展开分组</div><div class="setting-desc" data-i18n="启动时展开「运行中」和「已停止」">启动时展开「运行中」和「已停止」</div></div>
               <label class="switch"><input type="checkbox" data-setting="expandGroups" data-label="默认展开分组"><span class="track"></span></label>
             </div>
           </div>
         </section>
 
         <section class="settings-pane" data-pane="shortcuts">
-          <div class="settings-group-label">键盘</div>
+          <div class="settings-group-label" data-i18n="键盘">键盘</div>
           <div class="settings-card">
-            <div class="setting-row"><div class="setting-info"><div class="setting-title">新建 TCP 任务</div><div class="setting-desc">快速创建一条 TCP 中转链路</div></div><div><span class="keycap">⌘</span> <span class="keycap">⇧</span> <span class="keycap">T</span></div></div>
-            <div class="setting-row"><div class="setting-info"><div class="setting-title">新建 UDP 任务</div><div class="setting-desc">快速创建一条 UDP 中转链路</div></div><div><span class="keycap">⌘</span> <span class="keycap">⇧</span> <span class="keycap">U</span></div></div>
-            <div class="setting-row"><div class="setting-info"><div class="setting-title">启动 / 停止转发</div><div class="setting-desc">切换当前任务的转发状态</div></div><div><span class="keycap">⌘</span> <span class="keycap">↵</span></div></div>
-            <div class="setting-row"><div class="setting-info"><div class="setting-title">清空显示区</div><div class="setting-desc">只清报文，不影响活动连接</div></div><div><span class="keycap">⌘</span> <span class="keycap">K</span></div></div>
-            <div class="setting-row"><div class="setting-info"><div class="setting-title">切换发送区域</div><div class="setting-desc">在手动发送与实时数据之间切换</div></div><div><span class="keycap">⌘</span> <span class="keycap">⇧</span> <span class="keycap">S</span></div></div>
+            <div class="setting-row"><div class="setting-info"><div class="setting-title" data-i18n="打开设置">打开设置 <span class="badge green" data-i18n="已实现">已实现</span></div><div class="setting-desc" data-i18n="立即生效；Windows/Linux 为 Ctrl+,">立即生效；Windows/Linux 为 Ctrl+,</div></div><div><span class="keycap">⌘</span> <span class="keycap">,</span></div></div>
+            <div class="setting-row"><div class="setting-info"><div class="setting-title" data-i18n="新建 TCP 任务">新建 TCP 任务</div><div class="setting-desc" data-i18n="快速创建一条 TCP 中转链路">快速创建一条 TCP 中转链路</div></div><div><span class="keycap">⌘</span> <span class="keycap">⇧</span> <span class="keycap">T</span></div></div>
+            <div class="setting-row"><div class="setting-info"><div class="setting-title" data-i18n="新建 UDP 任务">新建 UDP 任务</div><div class="setting-desc" data-i18n="快速创建一条 UDP 中转链路">快速创建一条 UDP 中转链路</div></div><div><span class="keycap">⌘</span> <span class="keycap">⇧</span> <span class="keycap">U</span></div></div>
+            <div class="setting-row"><div class="setting-info"><div class="setting-title" data-i18n="启动 / 停止转发">启动 / 停止转发</div><div class="setting-desc" data-i18n="切换当前任务的转发状态">切换当前任务的转发状态</div></div><div><span class="keycap">⌘</span> <span class="keycap">↵</span></div></div>
+            <div class="setting-row"><div class="setting-info"><div class="setting-title" data-i18n="清空显示区">清空显示区</div><div class="setting-desc" data-i18n="只清报文，不影响活动连接">只清报文，不影响活动连接</div></div><div><span class="keycap">⌘</span> <span class="keycap">K</span></div></div>
+            <div class="setting-row"><div class="setting-info"><div class="setting-title" data-i18n="切换发送区域">切换发送区域</div><div class="setting-desc" data-i18n="在手动发送与实时数据之间切换">在手动发送与实时数据之间切换</div></div><div><span class="keycap">⌘</span> <span class="keycap">⇧</span> <span class="keycap">S</span></div></div>
           </div>
-          <div class="help-callout">快捷键为原型演示项；当前窗口内可直接点击对应功能完成同样操作。</div>
         </section>
 
         <section class="settings-pane" data-pane="update">
-          <div class="settings-group-label">版本</div>
+          <div class="settings-group-label" data-i18n="版本">版本</div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">当前版本</div><div class="setting-desc">Usopp v__USOPP_VERSION__ · 已是最新版本</div></div>
-              <button class="btn sm" data-check-update><svg class="icon sm"><use href="#i-refresh"/></svg>检查更新</button>
+              <div class="setting-info"><div class="setting-title" data-i18n="当前版本">当前版本</div><div class="setting-desc" data-i18n="Usopp v__USOPP_VERSION__ · 已是最新版本">Usopp v__USOPP_VERSION__ · 已是最新版本</div></div>
+              <button class="btn sm" data-check-update data-i18n="检查更新"><svg class="icon sm"><use href="#i-refresh"/></svg>检查更新</button>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">自动检查更新</div><div class="setting-desc">启动时检查新版本，也可在工具栏手动检查</div></div>
+              <div class="setting-info"><div class="setting-title" data-i18n="自动检查更新">自动检查更新</div><div class="setting-desc" data-i18n="启动时检查新版本，也可在工具栏手动检查">启动时检查新版本，也可在工具栏手动检查</div></div>
               <label class="switch"><input type="checkbox" data-setting="autoUpdate" data-label="自动检查更新"><span class="track"></span></label>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">更新渠道</div><div class="setting-desc">稳定版经过完整验证，预览版包含新功能</div></div>
-              <select class="input" data-setting="channel" data-label="更新渠道" style="width:130px"><option value="stable">稳定版</option><option value="beta">预览版</option></select>
+              <div class="setting-info"><div class="setting-title" data-i18n="更新源">更新源</div><div class="setting-desc" data-i18n="从 CNB 或 GitHub 获取更新清单，默认 CNB">从 CNB 或 GitHub 获取更新清单，默认 CNB</div></div>
+              <select class="input" data-setting="source" data-label="更新源" style="width:130px"><option value="cnb" data-i18n="CNB">CNB</option><option value="github" data-i18n="GitHub">GitHub</option></select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title" data-i18n="更新渠道">更新渠道</div><div class="setting-desc" data-i18n="稳定版经过完整验证，预览版包含新功能">稳定版经过完整验证，预览版包含新功能</div></div>
+              <select class="input" data-setting="channel" data-label="更新渠道" style="width:130px"><option value="stable" data-i18n="稳定版">稳定版</option><option value="beta" data-i18n="预览版">预览版</option></select>
             </div>
           </div>
         </section>
 
         <section class="settings-pane" data-pane="data">
-          <div class="settings-group-label">本地数据</div>
+          <div class="settings-group-label" data-i18n="本地数据">本地数据</div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">任务参数</div><div class="setting-desc">标签结构、配置与发送历史保存在 usopp-config.txt</div></div>
-              <button class="btn sm" id="exportConfig"><svg class="icon sm"><use href="#i-download"/></svg>导出</button>
+              <div class="setting-info"><div class="setting-title" data-i18n="任务参数">任务参数</div><div class="setting-desc" data-i18n="标签结构、配置与发送历史保存在 usopp-config.txt">标签结构、配置与发送历史保存在 usopp-config.txt</div></div>
+              <button class="btn sm" id="exportConfig" data-i18n="导出"><svg class="icon sm"><use href="#i-download"/></svg>导出</button>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">发送历史</div><div class="setting-desc">清空所有任务的发送记录</div></div>
-              <button class="btn sm" id="clearHistoryAll">清空历史</button>
+              <div class="setting-info"><div class="setting-title" data-i18n="发送历史">发送历史</div><div class="setting-desc" data-i18n="清空所有任务的发送记录">清空所有任务的发送记录</div></div>
+              <button class="btn sm" id="clearHistoryAll" data-i18n="清空历史">清空历史</button>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">报文日志</div><div class="setting-desc">清空所有任务的数据区，不影响正在运行的连接</div></div>
-              <button class="btn sm" id="clearAllLogs">清空日志</button>
+              <div class="setting-info"><div class="setting-title" data-i18n="报文日志">报文日志</div><div class="setting-desc" data-i18n="清空所有任务的数据区，不影响正在运行的连接">清空所有任务的数据区，不影响正在运行的连接</div></div>
+              <button class="btn sm" id="clearAllLogs" data-i18n="清空日志">清空日志</button>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">恢复默认设置</div><div class="setting-desc">将所有设置恢复为初始值</div></div>
-              <button class="btn sm ghost" id="resetSettings">恢复默认</button>
+              <div class="setting-info"><div class="setting-title" data-i18n="恢复默认设置">恢复默认设置</div><div class="setting-desc" data-i18n="将所有设置恢复为初始值">将所有设置恢复为初始值</div></div>
+              <button class="btn sm ghost" id="resetSettings" data-i18n="恢复默认">恢复默认</button>
             </div>
           </div>
         </section>
 
         <section class="settings-pane" data-pane="about">
-          <div class="settings-group-label">关于</div>
+          <div class="settings-group-label" data-i18n="关于">关于</div>
           <div class="about-card">
             <div class="about-logo">U</div>
             <div>
               <h4>Usopp <span class="badge gray" style="margin-left:6px">v__USOPP_VERSION__</span></h4>
-              <p>TCP/UDP 数据中转工具 · 平台与终端之间的双向透明转发<br>基于 Tauri v2 + Vue 3 + Vite+，单实例单窗口</p>
+              <p data-i18n-scope="">TCP/UDP 数据中转工具 · 平台与终端之间的双向透明转发<br>基于 Tauri v2 + Vue 3 + Vite+，单实例单窗口</p>
             </div>
           </div>
           <div class="settings-card" style="margin-top:16px">
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">检查更新</div><div class="setting-desc">当前已是最新版本 v__USOPP_VERSION__</div></div>
-              <button class="btn sm" data-check-update><svg class="icon sm"><use href="#i-refresh"/></svg>检查更新</button>
+              <div class="setting-info"><div class="setting-title" data-i18n="当前版本">当前版本</div><div class="setting-desc" data-i18n="Usopp v__USOPP_VERSION__ · 检查更新请前往「更新」页">Usopp v__USOPP_VERSION__ · 检查更新请前往「更新」页</div></div>
             </div>
             <div class="setting-row">
-              <div class="setting-info"><div class="setting-title">使用帮助</div><div class="setting-desc">查看快速开始、报文方向与常见问题</div></div>
-              <button class="btn sm" id="openHelpFromSettings">打开帮助</button>
+              <div class="setting-info"><div class="setting-title" data-i18n="使用帮助">使用帮助</div><div class="setting-desc" data-i18n="查看快速开始、报文方向与常见问题">查看快速开始、报文方向与常见问题</div></div>
+              <button class="btn sm" id="openHelpFromSettings" data-i18n="打开帮助">打开帮助</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title" data-i18n="源码 · CNB">源码 · CNB</div><div class="setting-desc"><a class="source-link" href="https://cnb.cool/jackytse/usopp" target="_blank" rel="noopener noreferrer" data-source-link>https://cnb.cool/jackytse/usopp ↗</a></div></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-title" data-i18n="源码 · GitHub">源码 · GitHub</div><div class="setting-desc"><a class="source-link" href="https://github.com/jackytse/usopp" target="_blank" rel="noopener noreferrer" data-source-link>https://github.com/jackytse/usopp ↗</a></div></div>
             </div>
           </div>
-          <div class="help-callout">本设置窗口为交互原型：控件可操作，但除标注项外不会写入真实系统配置。</div>
         </section>
       </div>
     </div>
@@ -1125,41 +1149,41 @@
 </div>
 
 <div class="modal-mask" id="renameModal">
-  <div class="modal" style="width:min(440px,100%)" role="dialog" aria-modal="true" aria-label="重命名任务">
+  <div class="modal" style="width:min(440px,100%)" role="dialog" aria-modal="true" aria-label="重命名任务" data-i18n-aria-label="重命名任务">
     <div class="modal-head">
       <svg class="icon"><use href="#i-pencil"/></svg>
-      <h2>重命名中转任务</h2>
+      <h2 data-i18n="重命名中转任务">重命名中转任务</h2>
       <span class="grow"></span>
-      <button class="icon-btn" id="closeRename" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+      <button class="icon-btn" id="closeRename" title="关闭" data-i18n-title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
     </div>
     <div class="modal-body">
-      <p style="font-size:12.5px;color:var(--muted);line-height:1.7;margin:0 0 14px">起一个易识别的名称，便于在多任务之间快速定位。名称只影响显示，不改变连接参数。</p>
+      <p style="font-size:12.5px;color:var(--muted);line-height:1.7;margin:0 0 14px" data-i18n="起一个易识别的名称，便于在多任务之间快速定位。名称只影响显示，不改变连接参数。">起一个易识别的名称，便于在多任务之间快速定位。名称只影响显示，不改变连接参数。</p>
       <div class="field">
-        <label for="renameInput">任务名称</label>
-        <input class="input" id="renameInput" maxlength="40" placeholder="例如：现场 A 通道" autocomplete="off">
+        <label for="renameInput" data-i18n="任务名称">任务名称</label>
+        <input class="input" id="renameInput" maxlength="40" placeholder="例如：现场 A 通道" autocomplete="off" data-i18n-placeholder="例如：现场 A 通道">
       </div>
       <div class="row" style="justify-content:flex-end;margin-top:18px">
-        <button class="btn sm" id="cancelRename">取消</button>
-        <button class="btn sm primary" id="confirmRename">保存名称</button>
+        <button class="btn sm" id="cancelRename" data-i18n="取消">取消</button>
+        <button class="btn sm primary" id="confirmRename" data-i18n="保存名称">保存名称</button>
       </div>
     </div>
   </div>
 </div>
 
 <div class="modal-mask" id="deleteModal">
-  <div class="modal" style="width:min(420px,100%)" role="dialog" aria-modal="true" aria-label="删除中转任务">
+  <div class="modal" style="width:min(420px,100%)" role="dialog" aria-modal="true" aria-label="删除中转任务" data-i18n-aria-label="删除中转任务">
     <div class="modal-head">
       <svg class="icon" style="color:#dc2626"><use href="#i-trash"/></svg>
-      <h2>删除中转任务</h2>
+      <h2 data-i18n="删除中转任务">删除中转任务</h2>
       <span class="grow"></span>
-      <button class="icon-btn" id="closeDelete" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+      <button class="icon-btn" id="closeDelete" title="关闭" data-i18n-title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
     </div>
     <div class="modal-body">
-      <p style="font-size:12.5px;color:var(--muted);line-height:1.7;margin:0 0 8px">删除后将移除任务及其配置、报文和发送历史，此操作不可撤销。</p>
-      <p style="font-size:13px;font-weight:600;margin:0 0 18px">任务：<span id="deleteTaskName"></span></p>
+      <p style="font-size:12.5px;color:var(--muted);line-height:1.7;margin:0 0 8px" data-i18n="删除后将移除任务及其配置、报文和发送历史，此操作不可撤销。">删除后将移除任务及其配置、报文和发送历史，此操作不可撤销。</p>
+      <p style="font-size:13px;font-weight:600;margin:0 0 18px" data-i18n="任务：">任务：<span id="deleteTaskName"></span></p>
       <div class="row" style="justify-content:flex-end">
-        <button class="btn sm" id="cancelDelete">取消</button>
-        <button class="btn sm danger" id="confirmDelete">删除任务</button>
+        <button class="btn sm" id="cancelDelete" data-i18n="取消">取消</button>
+        <button class="btn sm danger" id="confirmDelete" data-i18n="删除任务">删除任务</button>
       </div>
     </div>
   </div>
@@ -1168,6 +1192,63 @@
 <script>
 (function () {
   'use strict';
+
+  // i18n 翻译别名：renderStatusbar 内有局部 const t = active()，必须用 tr 避免命名冲突。
+  const tr = (key, params) => (window.USOPP_I18N?.t(key, params) ?? key);
+
+  // i18n 动态 DOM 同步：render*() 用中文原文重建 innerHTML 后调用本函数，对这些容器做
+  // TreeWalker 扫描，仅当文本节点 trim 后恰好是词表 key 才换成译文（保留首尾空白）。
+  // 作用域仅限已知动态容器，绝不动 [data-i18n] 静态标记节点（那些由引擎 applyLocale 负责，
+  // 且部分是动态值带静态 key，如 #barPlatform/#toggleRun，全局重算会把它们刷回错误译文）。
+  // 用 typeof 守卫：被 spec 以 new Function 抽取执行、未注入 USOPP_I18N 时自动 no-op。
+  const I18N_DYNAMIC_ROOTS = ['#statRow', '#toggleRun', '#taskTree', '#configGrid', '#parsePopBody', '#historyTable', '#sendPreview', '#sub-detail', '#ovBadges', '#charts'];
+  const syncDynamicI18n = () => {
+    if (typeof window === 'undefined' || !window.USOPP_I18N || typeof document === 'undefined') return;
+    const api = window.USOPP_I18N;
+    I18N_DYNAMIC_ROOTS.forEach((sel) => {
+      const root = document.querySelector(sel);
+      if (!root || !root.querySelectorAll) return;
+      let nodes = [];
+      if (document.createTreeWalker) {
+        const walker = document.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */, null);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
+      } else {
+        nodes = Array.from(root.querySelectorAll('*')).reduce((acc, el) => acc.concat(Array.from(el.childNodes).filter((c) => c.nodeType === 3)), []);
+      }
+      nodes.forEach((node) => {
+        const raw = node.nodeValue;
+        if (raw === null || raw === undefined) return;
+        const key = String(raw).trim();
+        if (!key) return;
+        const translated = api.t(key);
+        if (translated === key) return; // 非词表 key（数据/术语）保持原样
+        const leading = /^\s*/.exec(raw)[0];
+        const trailing = /\s*$/.exec(raw)[0];
+        node.nodeValue = leading + translated + trailing;
+      });
+    });
+  };
+
+  // i18n 动态值节点守卫：这些节点带 data-i18n 静态 key，但内容由 render*()/tr() 按状态动态生成
+  // （#barPlatform/#barTerminal 连接态、#toggleRun 启停、#barText 组合消息、#ovTitleText 任务名、
+  // #ovSub/#sendSub/#dataCounter/#fontSizeLabel 等）。引擎 applyLocale() 第 1 步会无条件把
+  // t(属性 key) 写回文本节点，若 key 仍是初始中文原文，就会把已生成的正确译文/数据覆盖成
+  // 固定首值（如停机却显示 Connected）。在每次 applyLocale(document) 之前调用本函数，
+  // 把这些节点的属性 key 同步为「当前文本」——已是目标语言时 t(key) 找不到中文 key，原样返回，
+  // 从而既保留 data-i18n 标记，又让 applyLocale 对它们成为幂等 no-op。
+  const I18N_DYNAMIC_VALUE_NODES = [
+    '#barPlatform', '#barTerminal', '#barText', '#toggleRun', '#ovTitleText',
+    '#ovSub', '#sendSub', '#dataCounter', '#fontSizeLabel', '#renderHint',
+  ];
+  const syncDynamicI18nAttrs = () => {
+    if (typeof window === 'undefined' || !window.USOPP_I18N || typeof document === 'undefined') return;
+    I18N_DYNAMIC_VALUE_NODES.forEach((sel) => {
+      const el = document.querySelector(sel);
+      if (!el || el.getAttribute('data-i18n') === null) return;
+      const text = el.textContent;
+      if (text !== null && text !== undefined) el.setAttribute('data-i18n', text.trim());
+    });
+  };
 
   // 生产构建可在脚本加载前设置 window.USOPP_PROD = true；原型预览也可用 ?prod=1 模拟
   const IS_PROD = window.USOPP_PROD === true || /[?&]prod=1/.test(location.search);
@@ -1213,7 +1294,7 @@
   ];
   const PROTOCOLS = {
     none: '不解析（原始报文）', jt808_2011: 'JT/T 808-2011', jt808_2013: 'JT/T 808-2013',
-    jt808_2019: 'JT/T 808-2019', jt1078: 'JT/T 1078-2016', ta200: '移文 TA200 扩展协议', bsj2929: '博实结 2929（UDP）'
+    jt808_2019: 'JT/T 808-2019', jt1078: 'JT/T 1078-2016', ta200: 'EWin TA200 扩展协议', bsj2929: '博实结 2929（UDP）'
   };
   // Uint8Array.map 会把回调返回的字符串强制转回数字（"7E" → NaN → 0），
   // 导致前导零与高位字节丢失；所有格式化函数统一先 Array.from 转普通数组。
@@ -1333,7 +1414,8 @@
     0x9202: '远程录像回放控制', 0x9203: '查询资源列表', 0x9204: '查询资源列表应答',
     0x9205: '开始远程录像回放', 0x9206: '回放控制', 0x9301: '抓拍图片指令', 0x9302: '抓拍图片上报',
     0x8116: 'TA200 手动录音指令', 0x0116: 'TA200 手动录音应答', 0x0120: 'TA200 声控录音文件编号',
-    0x0118: 'TA200 录音数据', 0x8118: 'TA200 录音数据应答', 0x0122: 'TA200 声控录音数据', 0x8122: 'TA200 声控录音数据应答'
+    0x0118: 'TA200 录音数据', 0x8118: 'TA200 录音数据应答', 0x0122: 'TA200 声控录音数据', 0x8122: 'TA200 声控录音数据应答',
+    0x0F02: 'TA200 假关机心跳'
   };
   // 位定义均来自协议文档原表：808-2011 p16 表17/表18；808-2019 p25 表24 / p26 表25；TA200 P58–65。
   // 表项格式 [起始位, 位宽, 名称, 取值标签数组]；位宽 2 的项按 2bit 枚举解释。
@@ -1575,6 +1657,17 @@
       } else {
         fields.push(['心跳', b.length ? '扩展数据 ' + hexOf(b) : '空消息体']);
       }
+    } else if (f.msgId === 0x0F02 && protocol === 'ta200') {
+      // TA200 假关机心跳（协议 P83 表）：数据体仅 1 B = 电量百分比。
+      // 文档中的「电量信息ID 0x01 / 数据长度 0x01」是描述性说明，不是报文字节。
+      if (b.length >= 1) {
+        const battery = b[0];
+        fields.push(['电量', battery + '%' + (battery > 100 ? '（超范围）' : '')]);
+        if (b.length > 1) notes.push('电量数据多余 ' + (b.length - 1) + ' B，按首字节解析');
+      } else {
+        fields.push(['电量', '电量数据缺失']);
+        notes.push('电量数据缺失（消息体为空）');
+      }
     } else if (f.msgId === 0x9101 && b.length >= 8 + b[0]) {
       const n = b[0], p = 1 + n;
       fields.push(['服务器 IP', String.fromCharCode.apply(null, b.slice(1, p))],
@@ -1690,11 +1783,17 @@
     e._uid = ++consoleUidSeq;
     t.events.push(e);
     if (!e.sys) {
-      if (e.dir === 'RR') t.msgRR = (t.msgRR || 0) + 1;
-      else t.msgLR = (t.msgLR || 0) + 1;
-      if (e.hex) t.msgBytes = (t.msgBytes || 0) + (e._bytes ??= hexToBytes(e.hex).length);
+      const size = e.hex ? (e._bytes ??= hexToBytes(e.hex).length) : 0;
+      if (e.dir === 'RR') {
+        t.msgRR = (t.msgRR || 0) + 1;
+        t.msgRRBytes = (t.msgRRBytes || 0) + size;
+      } else {
+        t.msgLR = (t.msgLR || 0) + 1;
+        t.msgLRBytes = (t.msgLRBytes || 0) + size;
+      }
+      t.msgBytes = (t.msgBytes || 0) + size;
     }
-    // 无条数上限：历史报文全部保留。msgRR/msgLR/msgBytes 为「本任务累计」口径，
+    // 无条数上限：历史报文全部保留。msgRR/msgLR/msgBytes 与分方向字节为「本任务累计」口径，
     // 始终随事件递增，不随任何裁剪回退。_bytes 缓存仅加速单条字节计算。
   }
   function pushSystem(t, sys, addr, action) {
@@ -1714,12 +1813,15 @@
     let rr = 0;
     let lr = 0;
     let bytes = 0;
+    let rrBytes = 0;
+    let lrBytes = 0;
     for (const e of events) {
       if (e.sys) continue;
-      if (e.dir === 'RR') rr += 1; else lr += 1;
-      bytes += e.hex ? hexToBytes(e.hex).length : 0;
+      const size = e.hex ? hexToBytes(e.hex).length : 0;
+      bytes += size;
+      if (e.dir === 'RR') { rr += 1; rrBytes += size; } else { lr += 1; lrBytes += size; }
     }
-    return { rr: rr, lr: lr, bytes: bytes };
+    return { rr: rr, lr: lr, bytes: bytes, rrBytes: rrBytes, lrBytes: lrBytes };
   }
   function demoCharts(run) {
     return {
@@ -1737,6 +1839,7 @@
     t.events = run ? seedEvents(t.demoEvents, now(), t.platformIp, t.mode, t.protocol, t.withSys) : [];
     const counts = countDataMessages(t.events);
     t.msgRR = counts.rr; t.msgLR = counts.lr; t.msgBytes = counts.bytes;
+    t.msgRRBytes = counts.rrBytes; t.msgLRBytes = counts.lrBytes;
     t.charts = demoCharts(run);
   }
   function makeTask(id, name, mode, running, opts) {
@@ -1750,11 +1853,13 @@
       id: id, name: name, mode: mode, demoRunning: !!running, demoEvents: demoEvents, withSys: opts.withSys !== false,
       running: run, platformUp: run, terminalListening: run, terminalUp: run,
       platformIp: opts.platformIp || '10.0.12.30', platformPort: opts.platformPort || 9000,
-      localPort: opts.localPort || 9100, terminalIp: opts.terminalIp || '127.0.0.1', terminalPort: opts.terminalPort || 9200,
+      // 终端地址默认空：由设备上报自动填充，空值表示未接入（仅 UDP 有意义）。
+      localPort: opts.localPort || 9100, terminalIp: opts.terminalIp || '', terminalPort: opts.terminalPort || 0,
       platformUrl: '', forward: true, hex: false, timeout: 3, limit: 0,
       protocol: opts.protocol || 'none',
       startedAt: base - (opts.uptime || 86400000), stoppedMs: 0,
       msgRR: seedCounts.rr, msgLR: seedCounts.lr, msgBytes: seedCounts.bytes,
+      msgRRBytes: seedCounts.rrBytes, msgLRBytes: seedCounts.lrBytes,
       events: seeded, history: [],
       sendContents: { platform: opts.sendPlatform || '', terminal: opts.sendTerminal || '' },
       sendChecked: { platform: !!opts.sendChecked, terminal: !!opts.sendChecked },
@@ -1784,11 +1889,22 @@
   ];
   tasks.forEach((t) => { t.isDemo = true; }); // 预置任务属于模拟数据，生产环境默认不显示
   const visibleTasks = () => simDataOn ? tasks : tasks.filter((t) => !t.isDemo);
+  // 新建任务的显示序号只数用户真正看到的任务：生产构建里 8 个预置任务虽仍在 tasks
+  // 数组中，但被 visibleTasks() 过滤，不能计入命名，否则首个新建会叫「新任务 9」。
+  // 取已有「新任务 N」的最大序号 + 1，删除中间项后也不会重名。
+  function nextTaskNumber() {
+    let max = 0;
+    visibleTasks().forEach((t) => {
+      const m = /^新任务\s+(\d+)\s*$/.exec(t.name || '');
+      if (m) max = Math.max(max, Number(m[1]) || 0);
+    });
+    return max + 1;
+  }
   const blankTask = () => ({
     id: '', name: '', mode: 'TCP', running: false, platformUp: false, terminalListening: false, terminalUp: false, isDemo: false,
     platformIp: '', platformPort: 0, localPort: 0, terminalIp: '', terminalPort: 0, platformUrl: '',
     forward: true, hex: false, timeout: 3, limit: 0, protocol: 'none',
-    startedAt: now(), stoppedMs: 0, msgRR: 0, msgLR: 0, msgBytes: 0, events: [], history: [], charts: demoCharts(false),
+    startedAt: now(), stoppedMs: 0, msgRR: 0, msgLR: 0, msgBytes: 0, msgRRBytes: 0, msgLRBytes: 0, events: [], history: [], charts: demoCharts(false),
     sendContents: { platform: '', terminal: '' }, sendChecked: { platform: false, terminal: false }
   });
   let activeId = 't1';
@@ -1813,6 +1929,8 @@
         __t.msgRR = Number(s.msgRR) || 0;
         __t.msgLR = Number(s.msgLR) || 0;
         __t.msgBytes = Number(s.msgBytes) || 0;
+        __t.msgRRBytes = Number(s.msgRRBytes) || 0;
+        __t.msgLRBytes = Number(s.msgLRBytes) || 0;
         __t.sendContents = { platform: (s.sendContents && s.sendContents.platform) || '', terminal: (s.sendContents && s.sendContents.terminal) || '' };
         __t.sendChecked = { platform: !!(s.sendChecked && s.sendChecked.platform), terminal: !!(s.sendChecked && s.sendChecked.terminal) };
         return __t;
@@ -1832,6 +1950,9 @@
   window.__usoppRenderData = function () { markConsoleDirty(); renderStatusbar(); };
   // 图表重绘单独暴露：renderAll 不含图表，真实报文/连接采样需要单独触发。
   window.__usoppRenderCharts = function () { if (viewName === 'overview' && subView === 'activity') renderCharts(); };
+  // 终端上报自动回填转发目标后，刷新配置卡片与概览（不以整页 renderAll 重建数据区）。
+  window.__usoppRenderConfig = function () { if (viewName === 'config') renderConfig(); };
+  window.__usoppRenderOverview = function () { if (viewName === 'overview') renderOverview(); };
   // 启动时同步持久化的自动滚动偏好到原型状态与勾选框。
   window.__usoppApplyAutoScroll = function (enabled) { appSettings.autoScroll = !!enabled; $('#autoScroll').checked = !!enabled; };
   let subView = 'activity';
@@ -1841,22 +1962,27 @@
   const collapsedGroups = new Set();
   const defaultAppSettings = {
 /* __USOPP_WIRED_BEGIN__ prototypeDefaultSettings */
-    language: 'zh-CN', fontSize: 1, autoStart: false, autoUpdate: true, minimizeToTray: true,
+    language: 'zh-CN', fontSize: 1, autoStart: false, autoUpdate: true, minimizeToTray: 'ask',
     lockRun: 'off', noSleep: true, proxy: 'direct',
     defaultMode: 'TCP', defaultForward: true, autoReconnect: false,
-    defaultHex: false, autoScroll: true,
+    defaultHex: true, autoScroll: true,
     theme: 'light', compactMode: false, showSystemEvents: true, detailedStatus: true, expandGroups: true,
-    channel: 'stable'
+    channel: 'stable', source: 'cnb'
   };
 /* __USOPP_WIRED_END__ prototypeDefaultSettings */
-  const appSettings = Object.assign({}, defaultAppSettings);
+  // i18n：语言偏好由 head 同步加载的引擎提供，覆盖 WIRED 区内的默认 zh-CN 以正确回显下拉框。
+  const appSettings = Object.assign({}, defaultAppSettings, {
+    language: window.USOPP_I18N ? window.USOPP_I18N.getLocale() : defaultAppSettings.language
+  });
+  // 默认展示模式统一应用到初始任务（含演示任务）；新建任务另由 store 的 hexDisplayDefault 决定。
+  tasks.forEach((t) => { t.hex = appSettings.defaultHex; });
   function renderSettings() {
     $$('#settingsModal [data-setting]').forEach((input) => {
       const value = appSettings[input.dataset.setting];
       if (input.type === 'checkbox') input.checked = !!value;
       else input.value = String(value);
     });
-    $('#fontSizeLabel').textContent = ['小', '默认', '大'][Number(appSettings.fontSize)] || '默认';
+    $('#fontSizeLabel').textContent = tr(['小', '默认', '大'][Number(appSettings.fontSize)] || '默认');
   }
 
   const active = () => {
@@ -1874,7 +2000,9 @@
   const toast = (msg, warn) => {
     const el = document.createElement('div');
     el.className = 'toast-item' + (warn ? ' warn' : '');
-    el.textContent = msg;
+    // i18n P-A sink：所有 toast 调用点保持中文原文不动（被 spec 抽取的 WIRED 区依赖原文），
+    // 仅在此处统一翻译一次。tr 幂等：已是译文的英文/繁体不命中中文 key，原样返回。
+    el.textContent = tr(msg);
     $('#toast').appendChild(el);
     setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s'; setTimeout(() => el.remove(), 260); }, 2600);
   };
@@ -1896,7 +2024,8 @@
         '<svg class="icon sm chev"><use href="#i-chevron"/></svg><span>' + g.label + '</span>' +
         '<span class="num">' + items.length + '</span></div><div class="group-items">';
       items.forEach((t) => {
-        const addr = t.mode === 'TCP' ? t.platformIp + ':' + t.platformPort + ' → :' + t.localPort : ':' + t.localPort + ' → ' + t.terminalIp + ':' + t.terminalPort;
+        // 摘要统一显示平台地址 → 本地端口；UDP 终端地址是动态学习的，不放摘要。
+        const addr = t.platformIp + ':' + t.platformPort + ' → :' + t.localPort;
         html += '<div class="task-item' + (t.id === activeId ? ' active' : '') + '" data-task="' + t.id + '" role="button" tabindex="0" title="单击切换 · 双击重命名">' +
           '<span class="mode-icon">' + icon(t.mode === 'TCP' ? 'zap' : 'radio', 'sm') + '</span>' +
           '<span class="meta"><span class="name-line"><span class="name">' + esc(t.name) + '</span>' +
@@ -1912,6 +2041,8 @@
     const running = list.filter((t) => t.running).length;
     $('#sideRunning').textContent = running + ' 个运行中';
     $('#filterClear').style.display = filterText ? 'grid' : 'none';
+    // i18n：任务树重建后同步分组文案（typeof 守卫兼容 spec 抽取片段）。
+    if (typeof syncDynamicI18n === 'function') syncDynamicI18n();
   }
 
   // ---------- 概览 ----------
@@ -1922,10 +2053,10 @@
     $('#renameFromOverview').disabled = !t.id;
     $('#deleteFromOverview').disabled = !t.id;
     $('#toggleRun').disabled = !t.id;
-    $('#ovSub').textContent = t.mode + ' · 平台 ' + t.platformIp + ':' + t.platformPort + (t.mode === 'TCP' ? ' → 本地 :' + t.localPort : ' · 本地 :' + t.localPort + ' → ' + t.terminalIp + ':' + t.terminalPort);
+    $('#ovSub').textContent = t.mode + ' · 平台 ' + t.platformIp + ':' + t.platformPort + ' ↔ 本地 :' + t.localPort;
     $('#ovBadges').innerHTML =
       '<span class="badge blue">' + t.mode + '</span>' +
-      '<span class="badge ' + (t.running ? 'green' : 'gray') + '"><i class="dot"></i>' + (t.running ? '转发中' : '已停止') + '</span>' +
+      '<span class="badge ' + (t.running ? 'green' : 'gray') + '"><i class="dot"></i>' + (t.mode === 'UDP' ? (t.running ? '监听中' : '已停止') : (t.running ? '转发中' : '已停止')) + '</span>' +
       '<span class="badge">' + (t.forward ? '双向透传' : '仅显示不转发') + '</span>';
     $('#toggleRun').innerHTML = icon(t.running ? 'stop' : 'play', 'sm') + (t.running ? '停止转发' : '启动转发');
 
@@ -1934,33 +2065,48 @@
     const rr = typeof t.msgRR === 'number' ? t.msgRR : dataEvents.filter((e) => e.dir === 'RR').length;
     const lr = typeof t.msgLR === 'number' ? t.msgLR : dataEvents.length - rr;
     const totalBytes = typeof t.msgBytes === 'number' ? t.msgBytes : bytesOf(t);
+    // 分方向流量：旧任务无独立计数时按当前事件回退，避免显示 0 与总量矛盾。
+    const rrBytes = typeof t.msgRRBytes === 'number'
+      ? t.msgRRBytes
+      : dataEvents.filter((e) => e.dir === 'RR').reduce((s, e) => s + payloadBytes(e), 0);
+    const lrBytes = typeof t.msgLRBytes === 'number'
+      ? t.msgLRBytes
+      : dataEvents.filter((e) => e.dir === 'LR').reduce((s, e) => s + payloadBytes(e), 0);
     const up = t.running ? now() - t.startedAt : (t.stoppedMs || 0);
     $('#statRow').innerHTML = [
       ['运行时间', fmtUptime(up), t.running ? '自 ' + fmtTime(t.startedAt).slice(11) + ' 起' : '当前未运行'],
       ['收发报文', String(rr + lr), 'RR ' + rr + ' · LR ' + lr],
-      ['转发流量', fmtBytes(totalBytes), '本任务累计，未截断'],
-      ['连接状态', connCount(t) + ' / 2', connCount(t) === 2 ? '平台与终端均已连接' : (connCount(t) === 1 ? '仅一端连接' : '两端均未连接')]
+      ['转发流量', fmtBytes(totalBytes), 'RR ' + fmtBytes(rrBytes) + ' · LR ' + fmtBytes(lrBytes)],
+      // UDP 无连接：用「转发状态」+ 配置/上报语义；TCP 保留连接态描述。
+      t.mode === 'UDP'
+        ? ['转发状态', t.running ? '监听中' : '已停止', (t.platformIp ? '平台已配' : '平台未配') + ' · ' + (t.terminalIp ? '终端已报' : '终端待报')]
+        : ['连接状态', connCount(t) + ' / 2', connCount(t) === 2 ? '平台与终端均已连接' : (connCount(t) === 1 ? '仅一端连接' : '两端均未连接')]
     ].map((s, i) => '<div class="stat"><div class="label">' + s[0] + '</div><div class="value">' + s[1] + '</div><div class="hint">' + s[2] + '</div></div>').join('');
 
     renderDetail();
     // 图表不随 overview 重绘：由唯一的 1s 时钟统一刷新，避免每秒被多处触发多次。
+    // i18n：周期时钟重建 #statRow/#toggleRun 等中文 DOM 后即时同步译文（typeof 守卫兼容 spec 抽取片段）。
+    if (typeof syncDynamicI18n === 'function') syncDynamicI18n();
   }
 
   function renderDetail() {
     const t = active();
     const connected = t.running;
+    const isUdp = t.mode === 'UDP';
     const rows = [
-      ['平台地址', t.platformIp + ':' + t.platformPort, connected ? '已连接' : '未连接'],
+      ['平台地址', t.platformIp + ':' + t.platformPort, isUdp ? (t.platformIp ? '已配置' : '未配置') : (connected ? '已连接' : '未连接')],
       ['本地监听端口', ':' + t.localPort, connected ? '监听中' : '未监听'],
-      ['终端地址', t.mode === 'UDP' ? t.terminalIp + ':' + t.terminalPort : '动态接入', t.mode === 'UDP' && connected ? '转发目标' : (connected ? '已接入' : '等待接入')],
+      ['终端地址', isUdp ? (t.terminalIp ? t.terminalIp + ':' + t.terminalPort : '等待终端上报') : '动态接入',
+        isUdp ? (t.terminalIp ? '已上报' : '等待上报') : (connected ? '已接入' : '等待接入')],
       ['URL（可选）', t.platformUrl || '—', '未配置'],
       ['转发模式', t.forward ? '双向透传' : '仅本地显示', t.forward ? '生效中' : '已关闭'],
-      ['接收超时提示', t.timeout + ' 秒', '基于连接态判定'],
-      ['接收字符限制', t.limit ? t.limit + ' 字节' : '不限', '超限仅提示，不截断']
+      ['接收超时提示', t.timeout + ' 秒', '基于连接态判定']
     ];
     $('#sub-detail').innerHTML = '<table class="detail-table"><thead><tr><th style="width:24%">项目</th><th style="width:48%">当前值</th><th>状态</th></tr></thead><tbody>' +
       rows.map((r) => '<tr><td>' + esc(r[0]) + '</td><td class="mono">' + esc(r[1]) + '</td><td class="' + (r[2].includes('未') || r[2] === '等待接入' ? 'off' : 'ok') + '">' + esc(r[2]) + '</td></tr>').join('') +
       '</tbody></table>';
+    // i18n：连接详情重建后同步（typeof 守卫兼容 spec 抽取片段）。
+    if (typeof syncDynamicI18n === 'function') syncDynamicI18n();
   }
 
   const chartDefs = [
@@ -1981,7 +2127,8 @@
     if (def.fmt === 'bytes' || def.dynamic) axisMax = autoMax;
     else if (def.expand) axisMax = dataMax > (def.max || 1) ? autoMax : (def.max || 1);
     const axisLabel = (v) => def.fmt === 'bytes' ? fmtBytes(v) : v.toFixed(def.max <= 2 ? 0 : 1);
-    const parts = ['<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + def.title + '">'];
+    // i18n：title 进入 SVG aria-label（属性），syncDynamicI18n 只扫文本节点覆盖不到，生成时用 tr 翻译。
+    const parts = ['<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + tr(def.title) + '">'];
     [0, .5, 1].forEach((f) => {
       const y = T + ph * f;
       parts.push('<line class="' + (f === 1 ? 'axis' : 'grid') + '" x1="' + L + '" y1="' + y + '" x2="' + (W - R) + '" y2="' + y + '"/>');
@@ -2033,12 +2180,15 @@
       // 转发内存无真实数据源（全 0）时显示空态，避免 0.0 MB 误导为「转发内存为零」。
       const noData = def.empty && data.every((v) => !v);
       const body = noData
-        ? '<p class="empty-note">' + def.empty + '</p><p style="font-size:11px;color:var(--subtle);margin:-8px 0 0">事件流不含内存字段，后端也无系统指标命令。</p>'
+        ? '<p class="empty-note">' + tr(def.empty) + '</p><p style="font-size:11px;color:var(--subtle);margin:-8px 0 0">' + tr('事件流不含内存字段，后端也无系统指标命令。') + '</p>'
         : chartSVG(def, t, cardW);
       return '<div class="chart-card"><div class="chart-head"><div class="legend">' +
         def.series.map((s) => '<span><i style="background:' + s[2] + '"></i>' + s[1] + '</span>').join('') +
-        '</div><span class="chart-value">' + (noData ? '—' : def.fmt === 'bytes' ? fmtBytes(last) + '/s' : (def.key === 'conn' ? connCount(t) : last).toFixed(1) + def.unit) + '</span></div>' + body + '</div>';
+        // i18n：unit 是数值后拼接的带前导空格文本（如 ' 条/s'），不会成为词表 key，syncDynamicI18n 扫不到；生成时用 tr 翻译。
+        '</div><span class="chart-value">' + (noData ? '—' : def.fmt === 'bytes' ? fmtBytes(last) + '/s' : (def.key === 'conn' ? connCount(t) : last).toFixed(1) + tr(def.unit)) + '</span></div>' + body + '</div>';
     }).join('');
+    // i18n：图例文案（活动连接等）由 renderCharts 重建，收尾同步进词表译文。
+    if (typeof syncDynamicI18n === 'function') syncDynamicI18n();
   }
 
   // ---------- 实时数据 ----------
@@ -2068,6 +2218,7 @@
   let consoleFilling = false;
   let consoleUserScrolling = false;
   let consoleFillIncomplete = false;
+  let consoleScrollbarDragging = false; // 正在拖动滚动条（用于松手时锚定最终位置）
 
   const eventKey = (e) => e._key ??= (e.sys
     ? e.t + '|sys|' + e.sys + '|' + e.addr + '|' + e.action
@@ -2272,38 +2423,48 @@
         (!t.terminalListening ? '未开启监听' : (t.terminalUp ? '已连接' : '等待连接')) + '</span>' +
         '</div></div></div>';
     } else {
-      html += '<div class="card">' + head('平台', '远端 UDP 地址与本地监听端口', 'plug') +
+      html += '<div class="card">' + head('平台', '远端 UDP 地址、本地监听端口与监听控制', 'plug') +
         '<div class="card-body"><div class="row">' +
         '<div class="field"><label>平台地址</label><input class="input mono" data-cfg="platformIp" value="' + esc(t.platformIp) + '"></div>' +
         '<div class="field tiny"><label>平台端口</label><input class="input mono" type="number" data-cfg="platformPort" value="' + t.platformPort + '"></div>' +
         '<div class="field tiny"><label>本地端口</label><input class="input mono" type="number" data-cfg="localPort" value="' + t.localPort + '"></div>' +
-        '</div><div class="field"><label>URL（可选）</label><input class="input" data-cfg="platformUrl" value="' + esc(t.platformUrl) + '" placeholder="URL（可选）"></div></div></div>';
-      html += '<div class="card">' + head('终端（转发目标）', '本地报文的转发目的地', 'monitor', true) +
+        '</div><div class="field"><label>URL（可选）</label><input class="input" data-cfg="platformUrl" value="' + esc(t.platformUrl) + '" placeholder="URL（可选）"></div>' +
+        '<div class="hr"></div><div class="row">' +
+        (t.terminalListening
+          ? '<button class="btn sm" data-action="stoplisten">' + icon('stop', 'sm') + '停止监听</button>'
+          : '<button class="btn sm primary" data-action="listen">' + icon('play', 'sm') + '开始监听</button>') +
+        '<span class="status-line"><i class="status-dot ' + (!t.terminalListening ? '' : (t.running ? 'on' : 'warn')) + '"></i>' +
+        (!t.terminalListening ? '未开启监听' : (t.mode === 'UDP' ? '监听中' : (t.running ? '监听中 · 双向透传中' : '监听中 · 等待报文'))) + '</span>' +
+        '</div></div></div>';
+      // 终端地址由设备上报自动填充，只读展示；空值表示终端未接入。
+      const terminalConnected = !!(t.terminalIp && t.terminalPort);
+      html += '<div class="card">' + head('终端', terminalConnected ? '终端已接入 · 自动识别' : '等待终端上报', 'monitor', true) +
         '<div class="card-body"><div class="row">' +
-        '<div class="field"><label>终端地址</label><input class="input mono" data-cfg="terminalIp" value="' + esc(t.terminalIp) + '"></div>' +
-        '<div class="field tiny"><label>端口</label><input class="input mono" type="number" data-cfg="terminalPort" value="' + t.terminalPort + '"></div>' +
-        '</div><p style="font-size:11.5px;color:var(--subtle);line-height:1.7;margin:0">本地收到的报文转发至此地址；「发送至终端」也发往此地址。</p></div></div>';
+        '<div class="field"><label>终端地址</label><input class="input mono" data-cfg="terminalIp" readonly value="' + esc(t.terminalIp || '') + '" placeholder="等待终端上报"></div>' +
+        '<div class="field tiny"><label>端口</label><input class="input mono" data-cfg="terminalPort" readonly value="' + (t.terminalPort || '') + '" placeholder="—"></div>' +
+        '</div><p style="font-size:11.5px;color:var(--subtle);line-height:1.7;margin:0">' +
+        (terminalConnected
+          ? '终端上报的报文自动识别地址，1 分钟未上报将自动置为未连接。'
+          : '终端上报首条报文后自动填入地址；1 分钟未上报将自动清除。') +
+        '</p></div></div>';
     }
-    html += '<div class="card wide">' + head('转发与解析', '按传输模式选择协议并设置接收参数', 'sliders') +
+    html += '<div class="card wide">' + head('转发与解析', '按传输模式选择报文解析协议', 'sliders') +
       '<div class="card-body"><div class="protocol-row">' +
       '<div class="field"><label>协议类型</label><select class="input" data-cfg="protocol">' +
       (isTcp ? ['none', 'jt808_2011', 'jt808_2013', 'jt808_2019', 'jt1078', 'ta200'] : ['none', 'bsj2929'])
         .map((k) => '<option value="' + k + '"' + (t.protocol === k ? ' selected' : '') + '>' + PROTOCOLS[k] + '</option>').join('') +
       '</select></div>' +
       '<div class="field protocol-note"><label>解析说明</label><div style="font-size:12px;color:var(--muted);line-height:1.7">' + protocolHint + '</div></div>' +
-      '</div>' +
-      '</div><div class="options-fields">' +
-      (isTcp ? '' : '<div class="field compact"><label>接收字符（字节）</label><input class="input mono" type="number" data-cfg="limit" value="' + t.limit + '"></div>') +
       '</div></div></div>';
     $('#configGrid').innerHTML = html;
     $('#cfgSub').textContent = t.name + ' · ' + t.mode + ' · 每个任务独立承载一个中转实例，配置互不影响';
+    // i18n：配置卡重建后同步字段标签（typeof 守卫兼容 spec 抽取片段）。
+    if (typeof syncDynamicI18n === 'function') syncDynamicI18n();
   }
 
   function renderSend() {
     const t = active();
     $('#sendSub').textContent = '当前任务：' + t.name + '（' + t.mode + '）' + (t.running ? ' · 转发中' : ' · 未启动');
-    $('#toPlatform').checked = t.sendChecked.platform;
-    $('#toTerminal').checked = t.sendChecked.terminal;
     $('#sendPlatform').value = t.sendContents.platform;
     $('#sendTerminal').value = t.sendContents.terminal;
     const rows = t.history.slice(0, 4);
@@ -2312,6 +2473,8 @@
         rows.map((h) => '<tr><td class="' + (h.target === 'platform' ? 'tag-lr' : 'tag-rr') + '">' + (h.target === 'platform' ? '平台 (LR)' : '终端 (RR)') + '</td><td class="mono">' + esc(h.content) + '</td><td class="mono">' + fmtTime(h.t, true).slice(11) + '</td></tr>').join('') +
         '</tbody></table>'
       : '<div style="font-size:12px;color:var(--subtle)">暂无发送记录</div>';
+    // i18n：发送预览重建后同步表头/空态文案。
+    if (typeof syncDynamicI18n === 'function') syncDynamicI18n();
   }
   function renderHistory() {
     const rows = active().history;
@@ -2320,26 +2483,49 @@
         rows.map((h) => '<tr><td class="' + (h.target === 'platform' ? 'tag-lr' : 'tag-rr') + '">' + (h.target === 'platform' ? '平台 (LR)' : '终端 (RR)') + '</td><td class="mono">' + esc(h.content) + '</td><td class="mono">' + fmtTime(h.t, true) + '</td></tr>').join('') +
         '</tbody></table>'
       : '<div style="padding:28px;text-align:center;color:var(--subtle);font-size:12.5px">暂无发送记录，前往「手动发送」试一条报文。</div>';
+    // i18n：发送历史重建后同步表头/空态文案。
+    if (typeof syncDynamicI18n === 'function') syncDynamicI18n();
   }
 
   function renderStatusbar() {
     const t = active();
     $('#barDot').className = 'status-dot ' + (t.running ? 'on' : '');
-    // 与参考图一致：状态栏分两段给出平台侧、客户端侧的具体消息，而不只是笼统的「已连接」
-    const serverMsg = t.running
-      ? '服务器 ' + t.platformIp + ':' + t.platformPort + ' 套接字连接已经连接.'
-      : '服务器 ' + t.platformIp + ' 已经断开，套接字连接已经关闭.';
+    // i18n P-C：局部 const t 是任务对象，翻译一律走 tr()。拼接串改为 tr(模板, 参数)，保留原 UDP/TCP 语义。
+    const serverMsg = t.mode === 'UDP'
+      ? (t.running
+        ? tr('平台 {ip}:{port} 已配置.', { ip: t.platformIp, port: t.platformPort })
+        : tr('平台地址未生效.'))
+      : (t.running
+        ? tr('服务器 {ip}:{port} 套接字连接已经连接.', { ip: t.platformIp, port: t.platformPort })
+        : tr('服务器 {ip} 已经断开，套接字连接已经关闭.', { ip: t.platformIp }));
     const clientMsg = t.running
-      ? (t.mode === 'TCP' ? '客户端套接字连接成功，可以发送数据至目标服务器.' : 'UDP 服务已开启，终端 ' + t.terminalIp + ':' + t.terminalPort + ' 就绪.')
-      : '客户端套接字连接已经关闭.';
+      ? (t.mode === 'TCP'
+        ? tr('客户端套接字连接成功，可以发送数据至目标服务器.')
+        : (t.terminalIp
+          ? tr('UDP 服务已开启，终端 {ip}:{port} 已上报.', { ip: t.terminalIp, port: t.terminalPort })
+          : tr('等待终端上报.')))
+      : (t.mode === 'TCP' ? tr('客户端套接字连接已经关闭.') : tr('UDP 监听已停止.'));
     $('#barText').textContent = appSettings.detailedStatus
       ? serverMsg + '   |   ' + clientMsg
-      : (t.running ? '双向透传中 · 平台与终端均已连接' : '已停止 · 未建立转发链路');
-    $('#barPlatform').textContent = t.platformUp ? '已连接' : '未连接';
-    $('#barPlatform').className = t.platformUp ? 'ok' : 'off';
-    const termState = !t.terminalListening ? ['未开启监听', 'off'] : (t.terminalUp ? ['已连接', 'ok'] : ['等待连接', 'warn']);
-    $('#barTerminal').textContent = termState[0];
-    $('#barTerminal').className = termState[1];
+      : (t.mode === 'UDP'
+        ? (t.running ? tr('双向转发中 ·') + ' ' + (t.terminalIp ? tr('终端已上报') : tr('等待终端上报')) : tr('已停止 · 未开启监听'))
+        : (t.running ? tr('双向透传中 · 平台与终端均已连接') : tr('已停止 · 未建立转发链路')));
+    // UDP 无连接：底栏右侧用「已配置/已上报」，与概览统计卡、底栏左侧文案保持一致。
+    if (t.mode === 'UDP') {
+      const platformState = [tr(t.platformIp ? '已配置' : '未配置'), t.platformIp ? 'ok' : 'off'];
+      $('#barPlatform').textContent = platformState[0];
+      $('#barPlatform').className = platformState[1];
+      const termState = !t.terminalListening ? [tr('未开启监听'), 'off']
+        : (t.terminalIp ? [tr('已上报'), 'ok'] : [tr('等待上报'), 'warn']);
+      $('#barTerminal').textContent = termState[0];
+      $('#barTerminal').className = termState[1];
+    } else {
+      $('#barPlatform').textContent = tr(t.platformUp ? '已连接' : '未连接');
+      $('#barPlatform').className = t.platformUp ? 'ok' : 'off';
+      const termState = !t.terminalListening ? [tr('未开启监听'), 'off'] : (t.terminalUp ? [tr('已连接'), 'ok'] : [tr('等待连接'), 'warn']);
+      $('#barTerminal').textContent = termState[0];
+      $('#barTerminal').className = termState[1];
+    }
   }
   /* __USOPP_WIRED_END__ terminalStatusLabel */
 
@@ -2570,9 +2756,11 @@
 /* __USOPP_WIRED_BEGIN__ addMenu */
     const b = e.target.closest('[data-add]'); if (!b) return;
     const mode = b.dataset.add;
+    // id / 默认端口仍按 tasks 数组取值，保证与隐藏的预置任务也不冲突；
+    // 只有显示名按可见任务计算，避免 release 首个新建任务叫「新任务 9」。
     const placeholderId = 't' + (tasks.length + 1);
     const usopp = window.__usopp;
-    const task = makeTask(placeholderId, '新任务 ' + (tasks.length + 1), mode, false, { platformIp: '127.0.0.1', platformPort: 8000 + tasks.length, localPort: 9000 + tasks.length, events: 0, uptime: 0 });
+    const task = makeTask(placeholderId, '新任务 ' + nextTaskNumber(), mode, false, { platformIp: '127.0.0.1', platformPort: 8000 + tasks.length, localPort: 9000 + tasks.length, events: 0, uptime: 0 });
     const id = usopp ? usopp.createTask(mode === 'UDP' ? 'UDP' : 'TCP', task) : placeholderId;
     tasks.push(task);
     $('#addMenu').classList.remove('open');
@@ -2617,7 +2805,7 @@
     t.running = !wasRunning;
     if (t.running) {
       // 重新开启转发：重置本轮运行时间、收发报文、流量、图表与实时数据。
-      t.msgRR = 0; t.msgLR = 0; t.msgBytes = 0;
+      t.msgRR = 0; t.msgLR = 0; t.msgBytes = 0; t.msgRRBytes = 0; t.msgLRBytes = 0;
       t.events = []; t.stoppedMs = 0;
       if (t.charts) for (const k of Object.keys(t.charts)) if (k !== 'mem') t.charts[k] = Array(14).fill(0);
       t.startedAt = now();
@@ -2660,6 +2848,8 @@
       finally { ta.remove(); }
     });
   }
+  // i18n：记住最近一次成功打开的解析报文 uid，语言切换时据此重绘已打开的解析弹窗。
+  let lastParseUid = null;
   function openParsePanel(uid) {
     const evs = visibleEvents();
     const t = active();
@@ -2683,7 +2873,10 @@
       s.rows.map((r) => '<div class="parse-row"><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>').join('') +
       '</div>').join('');
     $('#parsePopover').classList.add('open');
+    lastParseUid = uid;
     $$('.line-parse').forEach((b) => b.classList.toggle('active', Number(b.dataset.parseIndex) === uid));
+    // i18n：解析弹窗结构标签重建后同步（专业字段非词表 key，天然不误翻）。
+    if (typeof syncDynamicI18n === 'function') syncDynamicI18n();
   }
   $('#console').addEventListener('click', (e) => {
     const parseBtn = e.target.closest('[data-parse-index]');
@@ -2703,7 +2896,7 @@
   // 只监听真实用户交互事件（滚轮/触摸/键盘），
   // 不再依赖 scroll 事件 + 时间窗：高频报文下 renderConsole 反复刷新程序滚动标记，
   // 用户上滚产生的 scroll 事件会被吞掉，导致自动滚动关不掉、一直滚回底部。
-  const disableAutoScrollOnUserUp = () => {
+  const disableAutoScrollOnUserUp = (reason = '检测到向上滚动') => {
     // 用户交互事件本身即明确意图，不再判断 atBottom：高频报文下 renderConsole
     // 会在下一帧把位置拉回底部，导致 atBottom 判断失效、自动滚动关不掉。
     if (!$('#autoScroll').checked) return;
@@ -2714,7 +2907,7 @@
     // 同步 bridge settings 并落盘：与其他设置一样被记录，刷新后不再自动滚动。
     const usopp = window.__usopp;
     if (usopp) usopp.setAutoScroll(false);
-    toast('已关闭自动滚动（检测到向上滚动）');
+    toast('已关闭自动滚动（' + reason + '）');
   };
   /** 用户向下滚回最底部时自动重新开启跟随，与「上滚关闭」对称。 */
   let autoScrollEnablePending = false; // 防止连续 wheel/触摸事件排队多个 RAF 重复开启
@@ -2778,9 +2971,30 @@
       enableAutoScrollOnUserBottom();
     }
   });
-  // 拖动滚动条：pointerdown 后位置才变，延到下一帧捕获；松手时若在最底部则重开跟随。
-  $('#console').addEventListener('pointerdown', () => { consoleUserScrolling = true; refreshConsoleAnchor(); });
-  $('#console').addEventListener('pointerup', enableAutoScrollOnUserBottom);
+  // 拖动滚动条：pointerdown 落在滚动条轨道上即视为用户主动浏览，关闭自动滚动；
+  // 位置在拖动过程中才变，锚点延到下一帧捕获。松手时若在最底部则重开跟随。
+  $('#console').addEventListener('pointerdown', (e) => {
+    consoleUserScrolling = true;
+    const el = $('#console');
+    // 滚动条位于 clientWidth/clientHeight 之外（内容区不计滚动条）；点在行内按钮不触发。
+    const onScrollbar = e.offsetX > el.clientWidth || e.offsetY > el.clientHeight;
+    if (onScrollbar) {
+      consoleScrollbarDragging = true;
+      disableAutoScrollOnUserUp('拖动滚动条');
+    }
+    refreshConsoleAnchor();
+  });
+  const endConsoleDrag = () => {
+    if (consoleScrollbarDragging) {
+      consoleScrollbarDragging = false;
+      // 拖动已结束，捕获用户停下的位置作为锚点（scroll 之后一帧再取）。
+      requestAnimationFrame(() => captureConsoleAnchor());
+    }
+    enableAutoScrollOnUserBottom();
+  };
+  $('#console').addEventListener('pointerup', endConsoleDrag);
+  // 在容器外松手也要收尾，避免 dragging 标志残留。
+  document.addEventListener('pointerup', () => { if (consoleScrollbarDragging) endConsoleDrag(); });
   // 分页加载已取消：DOM 承载全部历史行（MAX_EVENTS_PER_TASK=0 无上限），
   // 不再监听 scroll 做上滚加载；指示条由原生滚动条承担。自动滚动的关闭仍只由真实用户交互事件触发。
   /* __USOPP_WIRED_END__ consoleAutoScroll */
@@ -2809,6 +3023,8 @@
   $('#configGrid').addEventListener('input', (e) => {
 /* __USOPP_WIRED_BEGIN__ configGridInput */
     const key = e.target.dataset.cfg; if (!key) return;
+    // 终端地址由设备上报自动填充、只读展示，忽略任何输入事件。
+    if (key === 'terminalIp' || key === 'terminalPort') return;
     const t = active();
     const val = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? Number(e.target.value) || 0 : e.target.value;
     const previousProtocol = t.protocol;
@@ -2828,6 +3044,7 @@
       t.events = seedEvents(18, now(), t.platformIp, t.mode, val);
       const counts = countDataMessages(t.events);
       t.msgRR = counts.rr; t.msgLR = counts.lr; t.msgBytes = counts.bytes;
+      t.msgRRBytes = counts.rrBytes; t.msgLRBytes = counts.lrBytes;
       renderConsole(); renderOverview(); renderConfig();
       toast(val === 'none' ? '已关闭协议解析，显示原始报文' : '已切换协议为 ' + PROTOCOLS[val] + '，点击报文解析图标查看详情');
     }
@@ -2942,8 +3159,6 @@
       active().sendContents[target] = e.target.value;
     });
   });
-  $('#toPlatform').addEventListener('change', (e) => { active().sendChecked.platform = e.target.checked; });
-  $('#toTerminal').addEventListener('change', (e) => { active().sendChecked.terminal = e.target.checked; });
   $$('[data-fill]').forEach((b) => b.addEventListener('click', () => {
     const target = b.dataset.fill;
     const text = $('#sendText').value;
@@ -2956,9 +3171,7 @@
 /* __USOPP_WIRED_BEGIN__ send */
     const target = b.dataset.send;
     const t = active();
-    const checked = target === 'platform' ? $('#toPlatform').checked : $('#toTerminal').checked;
     const text = $('#' + sendInputId[target]).value.trim();
-    if (!checked) { toast(target === 'platform' ? '未勾选「发送至平台」，无法发送' : '未勾选「发送至终端」，无法发送', true); return; }
     if (!text) { toast('发送内容不能为空', true); return; }
     const bytes = new TextEncoder().encode(text);
     const usopp = window.__usopp;
@@ -3054,9 +3267,10 @@
       if (key === 'autoUpdate') usopp.settings.autoCheckUpdate = !!value;
       if (key === 'showSystemEvents') usopp.appState.showSystemEvents = !!value;
       if (key === 'channel' && usopp.isTauri) localStorage.setItem('usopp.update-channel', String(value));
+      if (key === 'source' && usopp.isTauri) localStorage.setItem('usopp.update-source', String(value));
       if (['defaultHex', 'defaultForward', 'autoScroll', 'autoUpdate'].includes(key)) void usopp.appState.savePersistedConfig();
     }
-    if (key === 'fontSize') $('#fontSizeLabel').textContent = ['小', '默认', '大'][Number(value)] || '默认';
+    if (key === 'fontSize') $('#fontSizeLabel').textContent = tr(['小', '默认', '大'][Number(value)] || '默认');
     if (key === 'defaultHex') {
       tasks.forEach((t) => { t.hex = !!value; });
       $('#hexToggle').checked = !!value;
@@ -3070,10 +3284,13 @@
       if (!value) { collapsedGroups.add('running'); collapsedGroups.add('stopped'); }
       renderTree();
     }
+    // i18n：语言项切换时先让引擎切换 locale（内部持久化 + 通知 onLocaleChange 重渲染面板），
+    // 再用 tr() 生成插值提示；可选调用避免执行片段缺少引擎时抛错。其余分支保持中文原文，由 toast sink 统一翻译。
+    if (key === 'language' && window.USOPP_I18N) window.USOPP_I18N.setLocale(String(value));
     const label = input.dataset.label || '设置';
     const message = input.type === 'checkbox'
       ? label + (value ? ' 已开启' : ' 已关闭')
-      : key === 'language' ? '界面语言已设为 ' + input.options[input.selectedIndex].textContent + '（原型界面保持中文演示）'
+      : key === 'language' ? tr('界面语言已设为 {name}', { name: input.options[input.selectedIndex].textContent })
       : label + ' 已更新';
     toast(message);
   }));
@@ -3203,6 +3420,22 @@
   try { initialHash = location.hash.slice(1); } catch (_) { /* 沙箱中读取受限时使用默认视图 */ }
   setView(VIEWS.includes(initialHash) ? initialHash : 'overview', true);
   syncSidebarToggle();
+  // i18n：注册语言切换联动。setLocale() 会先通知本回调重绘已打开的动态区域，
+  // 再统一执行 applyLocale(document) 收尾翻译，因此此处只重绘、不重复调 applyLocale。
+  if (window.USOPP_I18N) {
+    window.USOPP_I18N.onLocaleChange(function () {
+      renderAll();
+      if ($('#settingsModal').classList.contains('open')) renderSettings();
+      if ($('#parsePopover').classList.contains('open') && lastParseUid != null) openParsePanel(lastParseUid);
+      // setLocale 随后会 applyLocale(document)：先把动态值节点的属性 key 同步为当前状态文本，
+      // 避免它们被静态首值覆盖（如停机显示 Connected）。
+      if (typeof syncDynamicI18nAttrs === 'function') syncDynamicI18nAttrs();
+    });
+  }
+  // i18n：同一同步任务内应用语言（静态节点 + 已渲染动态 DOM），再解除首屏隐藏，避免中文闪。
+  if (typeof syncDynamicI18nAttrs === 'function') syncDynamicI18nAttrs();
+  if (window.USOPP_I18N) window.USOPP_I18N.applyLocale(document);
+  document.documentElement.removeAttribute('data-i18n-boot');
   /* __USOPP_WIRED_BEGIN__ chartsResize */
   window.addEventListener('hashchange', () => {
     try {

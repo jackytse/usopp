@@ -1,6 +1,6 @@
 [package]
 name = "usopp"
-version = "0.1.5"
+version = "0.1.6"
 description = "TCP/UDP 数据中转工具"
 authors = ["usopp"]
 edition = "2021"
@@ -18,7 +18,9 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# tray-icon：系统托盘图标与菜单；image-png：Tauri 2.13 的 Image::from_bytes 解码 PNG 所需
+# macOS 左键菜单/模板图标由 src/tray.rs 按平台处理
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-fs = "2"
 # 导出报文时由用户选择保存位置（系统原生保存对话框）

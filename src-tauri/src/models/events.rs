@@ -3,6 +3,7 @@
 
 use crate::error::RelayError;
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 
 pub const EVENT_DATA: &str = "relay://data";
 pub const EVENT_STATUS: &str = "relay://status";
@@ -65,6 +66,9 @@ pub struct RelayDataEvent {
     pub timestamp_ms: i64,
     pub payload: Vec<u8>,
     pub text_preview: String,
+    /// 报文发送方地址（UDP 终端上报时为其实际 IP:端口）。旧调用方/旧快照缺字段时为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_addr: Option<String>,
 }
 
 impl RelayDataEvent {
@@ -75,6 +79,15 @@ impl RelayDataEvent {
             timestamp_ms: chrono::Utc::now().timestamp_millis(),
             payload: bytes.to_vec(),
             text_preview: String::new(),
+            peer_addr: None,
+        }
+    }
+
+    /// 带发送方地址的事件（UDP 收到终端上报时用于自动回填转发目标）。
+    pub fn with_peer(instance_id: String, direction: Direction, bytes: &[u8], peer: SocketAddr) -> Self {
+        Self {
+            peer_addr: Some(peer.to_string()),
+            ..Self::new(instance_id, direction, bytes)
         }
     }
 }

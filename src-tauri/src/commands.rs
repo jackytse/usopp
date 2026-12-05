@@ -6,7 +6,8 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::error::{ApiResponse, RelayError};
+use crate::close_behavior::{CloseBehavior, CloseBehaviorStore, CloseMode};
+use crate::error::{ApiResponse, ErrorCode, RelayError};
 use crate::models::config::{PersistedConfig, RelayMode, TabMeta, TcpConfig, UdpConfig};
 use crate::models::InstanceStatus;
 use crate::relay::recorder::RuntimeSnapshot;
@@ -14,6 +15,48 @@ use crate::relay::{RelayManager, RuntimeRecorder};
 
 fn manager(app: &AppHandle) -> Arc<RelayManager> {
     app.state::<Arc<RelayManager>>().inner().clone()
+}
+
+/// 源码仓库地址白名单。前端只传这两个固定 URL，避免把任意地址交给系统命令。
+pub const SOURCE_REPO_URLS: [&str; 2] = [
+    "https://cnb.cool/jackytse/usopp",
+    "https://github.com/jackytse/usopp",
+];
+
+pub fn is_allowed_source_url(url: &str) -> bool {
+    SOURCE_REPO_URLS.contains(&url)
+}
+
+/// 在系统默认浏览器打开源码仓库（关于页源码链接）。
+#[tauri::command]
+pub fn open_source_repo(url: String) -> ApiResponse<()> {
+    if !is_allowed_source_url(&url) {
+        return ApiResponse {
+            code: ErrorCode::InvalidParam.as_i32(),
+            data: None,
+            message: "不支持的源码地址".to_string(),
+        };
+    }
+    // 只用白名单常量对应的固定 URL 调用系统命令，且经 arg 逐项传参（不拼 shell 字符串）。
+    #[cfg(target_os = "windows")]
+    let spawned = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("start")
+        .arg("")
+        .arg(&url)
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let spawned = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let spawned = std::process::Command::new("xdg-open").arg(&url).spawn();
+    match spawned {
+        Ok(_) => ApiResponse::success_none(),
+        Err(err) => ApiResponse {
+            code: ErrorCode::IoError.as_i32(),
+            data: None,
+            message: format!("打开浏览器失败: {err}"),
+        },
+    }
 }
 
 #[tauri::command]
@@ -229,4 +272,54 @@ pub async fn get_memory_usage(app: AppHandle) -> ApiResponse<f64> {
     let counts = recorder.collect_memory_counts(instance_count);
     let bytes = crate::memory::estimate_relay_memory_bytes(&counts);
     ApiResponse::success(crate::memory::bytes_to_mb(bytes))
+}
+
+/// 读取关闭行为偏好。文件缺失/坏数据由 store 回退 ask（首次询问）。
+#[tauri::command]
+pub fn get_close_behavior(app: AppHandle) -> ApiResponse<CloseBehavior> {
+    let store = app.state::<CloseBehaviorStore>();
+    ApiResponse::success(store.load())
+}
+
+/// 写入关闭行为偏好（ask 也合法，用于设置页「恢复每次询问」）。
+/// 入参用 String 而非 enum：非法值返回 4005 invalid_param，避免 IPC 层裸抛错。
+#[tauri::command]
+pub fn set_close_behavior(app: AppHandle, mode: String) -> ApiResponse<()> {
+    let Some(mode) = CloseMode::parse(&mode) else {
+        return ApiResponse::from_error(RelayError::invalid_param("close behavior", &mode));
+    };
+    let store = app.state::<CloseBehaviorStore>();
+    ApiResponse::from_result(store.save(CloseBehavior { mode }))
+}
+
+/// 关闭询问后的最终选择：立即执行 hide/exit，按 remember 决定是否记住偏好。
+/// - remember=true（弹窗勾选「不再询问」）：写偏好，下次按该选择直接执行。
+/// - remember=false：只执行本次动作，不改偏好（下次仍询问）。
+/// ask 不是最终选择，返回 4005；非法值同样 4005。
+#[tauri::command]
+pub fn respond_close_choice(
+    app: AppHandle,
+    mode: String,
+    remember: Option<bool>,
+) -> ApiResponse<()> {
+    let Some(mode) = CloseMode::parse(&mode).filter(|mode| mode.is_final()) else {
+        return ApiResponse::from_error(RelayError::invalid_param(
+            "close behavior",
+            "最终选择只能是 tray 或 exit",
+        ));
+    };
+    // 老前端只传 mode —— 缺省按「记住选择」处理，保持原有行为。
+    if remember.unwrap_or(true) {
+        let store = app.state::<CloseBehaviorStore>();
+        if let Err(err) = store.save(CloseBehavior { mode }) {
+            return ApiResponse::from_error(err);
+        }
+    }
+    if mode == CloseMode::Tray {
+        crate::tray::hide_main_window(&app);
+    } else {
+        // 进程立即退出，IPC 响应可能来不及回到前端；前端调用后直接关弹窗即可。
+        crate::tray::exit_app(&app);
+    }
+    ApiResponse::success(())
 }

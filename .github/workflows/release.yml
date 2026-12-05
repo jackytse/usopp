@@ -1,0 +1,246 @@
+# usopp 三端发布流水线（GitHub Actions 版）
+#
+# 触发：push tag vX.Y.Z，或手动指定已存在的版本 tag。
+#
+# 与 .cnb.yml 的 tag_push 发布链路等价，但上传目标改为 GitHub Releases：
+#   1. 校验 tag 与 tauri.conf.json 版本一致，判定 stable / beta 通道；
+#   2. Linux / macOS / Windows 三端并行构建，复用 ci/release.sh、
+#      ci/mac-build.sh、ci/win-build.ps1 —— 这些脚本只有在 CNB_BRANCH
+#      形如 v* 时才调用 ci/upload-release.sh；GitHub Actions 不注入该变量，
+#      因此它们只产出 release-assets/，上传统一交给本流水线；
+#   3. ci/gh-publish.sh 把三端附件上传到版本 release，并从 .sig 生成
+#      latest.json / latest-beta.json 上传到 updater-manifest tag，
+#      使「更新源 = GitHub」能读到清单并从 GitHub 下载更新包。
+#
+# 【发布前必须配置的 Repository Secrets】
+#   TAURI_SIGNING_PRIVATE_KEY          minisign 私钥全文（与 tauri.conf.json 的 pubkey 成对）
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD 私钥密码；无密码请留空字符串（仍需在 UI 中创建该 secret）
+# 缺少私钥时三端仍会构建，但不会产出 .sig，发布收尾会因无签名而失败。
+#
+# 产物架构：Linux amd64 / macOS arm64（macos-latest）/ Windows amd64。
+# macOS 沿用 tauri.conf.json 的 signingIdentity "-"（ad-hoc 签名），无需 Apple 证书。
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "已存在的版本 tag（如 v0.1.5），用于补发/重传产物"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  prepare:
+    name: Resolve version and channel
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      channel: ${{ steps.meta.outputs.channel }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Validate tag and detect channel
+        id: meta
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [[ "$TAG" != "v$VERSION" ]]; then
+            echo "tag=$TAG 与 tauri.conf.json version=$VERSION 不一致，请同步版本号后重新打 tag。" >&2
+            exit 1
+          fi
+          if [[ "$TAG" == *-* ]]; then CHANNEL=beta; else CHANNEL=stable; fi
+          echo "tag=$TAG channel=$CHANNEL"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+
+  build-linux:
+    name: Build Linux (deb + AppImage)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install Tauri Linux dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            pkg-config \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Linux bundle
+        run: bash ci/release.sh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+      - name: Upload Linux assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: assets-linux
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (arm64 app + dmg)
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build macOS bundle
+        run: bash ci/mac-build.sh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+      - name: Upload macOS assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: assets-macos
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (NSIS installer)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 脚本按 CNB 自建节点习惯写好，GitHub windows-latest 默认是 PowerShell 5.1，
+      # 与脚本假设一致；显式 Bypass 执行策略。
+      - name: Build Windows bundle
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File ci/win-build.ps1
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Upload Windows assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: assets-windows
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish:
+    name: Upload release and updater manifests
+    needs: [prepare, build-linux, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Download all platform assets
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish release assets and manifests
+        run: bash ci/gh-publish.sh "${{ needs.prepare.outputs.tag }}" "${{ needs.prepare.outputs.channel }}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}

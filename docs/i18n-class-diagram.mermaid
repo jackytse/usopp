@@ -1,0 +1,63 @@
+classDiagram
+    class USOPP_I18N_API {
+        +SUPPORTED_LOCALES : Locale[]
+        +DEFAULT_LOCALE : Locale
+        -currentLocale : Locale
+        -listeners : Function[]
+        +getLocale() Locale
+        +setLocale(locale : string) boolean
+        +t(key : string, params : Params) string
+        +applyLocale(root : ParentNode) void
+        +onLocaleChange(cb : Function) Function
+        -_readStoredLocale() Locale
+        -_persistLocale(locale : Locale) void
+        -_interpolate(s : string, params : Params) string
+    }
+    class Dictionaries {
+        +enUS : Dict
+        +zhTW : Dict
+        +lookup(locale : Locale, key : string) string
+    }
+    class LocaleStorage {
+        +STORAGE_KEY : string
+        +readLanguage() string
+        +writeLanguage(locale : Locale) void
+    }
+    class PrototypeIIFE {
+        -tr : Function
+        -appSettings : object
+        -lastParseUid : number
+        +toast(msg : string, warn : boolean) void
+        +renderAll(opts : object) void
+        +renderStatusbar() void
+        +renderSettings() void
+        +openParsePanel(uid : number, silent : boolean) void
+        +boot() void
+    }
+    class PrototypeBridge {
+        +PROTOTYPE_STORAGE_KEY : string
+        +savePrototypeSnapshot() void
+        +readPrototypeSnapshot() Snapshot
+    }
+    class PersistedPrototypeSnapshot {
+        +version : number
+        +tasks : Task[]
+        +activeId : string
+        +wiredIds : string[]
+        +autoScroll : boolean
+        +language : string
+    }
+    class StaticDOMMarkers {
+        +data_i18n : string
+        +data_i18n_title : string
+        +data_i18n_placeholder : string
+        +data_i18n_aria_label : string
+        +data_i18n_scope : boolean
+    }
+
+    USOPP_I18N_API --> Dictionaries : reads
+    USOPP_I18N_API --> LocaleStorage : read/modify/write
+    USOPP_I18N_API --> StaticDOMMarkers : applyLocale walks
+    PrototypeIIFE --> USOPP_I18N_API : tr / applyLocale / onLocaleChange
+    LocaleStorage <--> PersistedPrototypeSnapshot : same JSON key
+    PrototypeBridge --> PersistedPrototypeSnapshot : writes (preserves language)

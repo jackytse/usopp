@@ -111,7 +111,13 @@ describe("概览收发报文累计计数", () => {
 
     // index % 3 === 0 → LR，共 402 条；RR 共 803 条。
     expect(state.dataByTab[tabId]).toHaveLength(1205);
-    expect(state.activeMessageCounts).toEqual({ rr: 803, lr: 402, bytes: 1205 });
+    expect(state.activeMessageCounts).toEqual({
+      rr: 803,
+      lr: 402,
+      bytes: 1205,
+      rrBytes: 803,
+      lrBytes: 402,
+    });
     expect(state.activeTotalBytes).toBe(1205);
 
     // 清空显示区不影响累计口径；删除任务时才清理。
@@ -126,17 +132,42 @@ describe("概览收发报文累计计数", () => {
     const state = useAppState();
     const tabId = "tab-counter";
     state.hydrate(config(tabId));
-    expect(state.activeMessageCounts).toEqual({ rr: 0, lr: 0, bytes: 0 });
+    expect(state.activeMessageCounts).toEqual({
+      rr: 0,
+      lr: 0,
+      bytes: 0,
+      rrBytes: 0,
+      lrBytes: 0,
+    });
 
     state.applyRuntimeSnapshot(snapshotPayload(tabId));
-    expect(state.activeMessageCounts).toEqual({ rr: 1, lr: 1, bytes: 3 });
+    // RR 载荷 2 字节、LR 载荷 1 字节。
+    expect(state.activeMessageCounts).toEqual({
+      rr: 1,
+      lr: 1,
+      bytes: 3,
+      rrBytes: 2,
+      lrBytes: 1,
+    });
 
     state.appendData({ ...dataEvent(tabId, 9), payload: [7, 8] });
-    // index=9 满足 9 % 3 === 0，是一条 LR。
-    expect(state.activeMessageCounts).toEqual({ rr: 1, lr: 2, bytes: 5 });
+    // index=9 满足 9 % 3 === 0，是一条 LR（2 字节）。
+    expect(state.activeMessageCounts).toEqual({
+      rr: 1,
+      lr: 2,
+      bytes: 5,
+      rrBytes: 2,
+      lrBytes: 3,
+    });
     // 再次拉到同一份快照时逐字段取较大值，累计数字不倒退、也不重复累加。
     state.applyRuntimeSnapshot(snapshotPayload(tabId));
-    expect(state.activeMessageCounts).toEqual({ rr: 1, lr: 2, bytes: 5 });
+    expect(state.activeMessageCounts).toEqual({
+      rr: 1,
+      lr: 2,
+      bytes: 5,
+      rrBytes: 2,
+      lrBytes: 3,
+    });
   });
 
   it("原型双轨：任务计数默认、累计写入与概览读取均到位", () => {
@@ -145,16 +176,20 @@ describe("概览收发报文累计计数", () => {
       expect(html).toContain(
         "msgRR: seedCounts.rr, msgLR: seedCounts.lr, msgBytes: seedCounts.bytes,",
       );
-      expect(html).toContain("msgRR: 0, msgLR: 0, msgBytes: 0, events: []");
-      expect(html).toContain("if (e.dir === 'RR') t.msgRR = (t.msgRR || 0) + 1;");
-      expect(html).toContain("else t.msgLR = (t.msgLR || 0) + 1;");
+      // 冻结原型仍是旧写法，生产入口新增了分方向字段；用两边共有的子串断言。
+      expect(html).toContain("msgRR: 0, msgLR: 0, msgBytes: 0,");
+      expect(html).toContain("t.msgRR = (t.msgRR || 0) + 1;");
+      expect(html).toContain("t.msgLR = (t.msgLR || 0) + 1;");
       // S4 派生字段缓存：index.html 的 pushEvent 改用 _bytes 缓存加速单条字节计算，
       // 但 msgBytes 仍是只增累计口径（不随环形裁剪回退）；冻结原型保持原写法。
       const bytesExpr =
         path === ENTRY_PATH
-          ? "t.msgBytes = (t.msgBytes || 0) + (e._bytes ??= hexToBytes(e.hex).length);"
+          ? "t.msgBytes = (t.msgBytes || 0) + size;"
           : "t.msgBytes = (t.msgBytes || 0) + hexToBytes(e.hex).length;";
       expect(html).toContain(bytesExpr);
+      if (path === ENTRY_PATH) {
+        expect(html).toContain("(e._bytes ??= hexToBytes(e.hex).length)");
+      }
       // 主数值取累计计数而非被裁剪的事件数组长度。
       expect(html).toContain("['收发报文', String(rr + lr)");
       expect(html).toContain("fmtBytes(totalBytes)");
@@ -211,7 +246,9 @@ describe("概览收发报文累计计数", () => {
       msgRR?: number;
       msgLR?: number;
       msgBytes?: number;
-    } = { events: [], msgRR: 0, msgLR: 0, msgBytes: 0 };
+      msgRRBytes?: number;
+      msgLRBytes?: number;
+    } = { events: [], msgRR: 0, msgLR: 0, msgBytes: 0, msgRRBytes: 0, msgLRBytes: 0 };
     for (let index = 0; index < 1200; index += 1) {
       pushEvent(task, { t: index, dir: index % 2 === 0 ? "RR" : "LR", hex: "0102" });
     }
@@ -223,6 +260,8 @@ describe("概览收发报文累计计数", () => {
     // 无条数上限：1200 条数据 + 1 条系统事件全部保留；累计计数同步。
     // S4 的 _bytes 缓存仅加速单条字节计算，不改变累计语义。
     expect(task.msgBytes).toBe(2400);
+    expect(task.msgRRBytes).toBe(1200);
+    expect(task.msgLRBytes).toBe(1200);
   });
 
   it("bridge 同步 wired 任务的累计计数并写入本地快照", () => {
@@ -235,5 +274,14 @@ describe("概览收发报文累计计数", () => {
     expect(bridge).toContain("msgBytes: toNumber(task.msgBytes),");
     expect(bridge).toContain("task.msgBytes = counts");
     expect(bridge).toContain("msgBytes?: number;");
+    expect(bridge).toContain("task.msgRRBytes = counts?.rrBytes");
+    expect(bridge).toContain("task.msgLRBytes = counts?.lrBytes");
+    expect(bridge).toContain("msgRRBytes: toNumber(task.msgRRBytes),");
+  });
+
+  it("转发流量卡片在下方分别显示 RR / LR 流量", () => {
+    const html = readFileSync(ENTRY_PATH, "utf8");
+    expect(html).toContain("'RR ' + fmtBytes(rrBytes) + ' · LR ' + fmtBytes(lrBytes)");
+    expect(html).toContain("msgRRBytes: seedCounts.rrBytes, msgLRBytes: seedCounts.lrBytes");
   });
 });

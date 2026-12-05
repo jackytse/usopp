@@ -1,0 +1,89 @@
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant W as main 窗口 (Webview)
+    participant B as prototypeBridge.ts
+    participant R as Rust on_window_event
+    participant S as CloseBehaviorStore
+    participant T as TrayService
+
+    %% ===== 场景一：首次点 X（mode=ask）=====
+    rect rgb(238, 244, 255)
+    Note over U,R: 场景一：首次点关闭（偏好为 ask）
+    U->>W: 点系统 X / 自绘关闭 / Cmd+W
+    W->>R: WindowEvent::CloseRequested { api }
+    R->>R: flush_window_size(force=true) 保留原逻辑
+    R->>R: api.prevent_close() 阻止默认关闭
+    R->>S: load() → CloseMode::Ask
+    R-->>B: emit "app://close-behavior-request"
+    B->>B: createCloseBehaviorDialog().open()
+    B-->>U: 弹窗「最小化到托盘 / 退出应用」
+    U->>B: 选「最小化到托盘」
+    B->>R: invoke respond_close_choice({mode:"tray"})
+    R->>S: save(CloseBehavior{tray}) 写入偏好
+    R->>T: hide_main_window(app) → window.hide()
+    Note over W: 窗口隐藏，转发任务继续运行
+    end
+
+    %% ===== 场景二：后续点 X（tray）=====
+    rect rgb(238, 255, 240)
+    Note over U,R: 场景二：后续点关闭（已保存 tray）
+    U->>W: 点系统 X
+    W->>R: CloseRequested { api }
+    R->>R: flush + prevent_close()
+    R->>S: load() → Tray
+    R->>T: hide_main_window(app)
+    T-->>W: hide()，无弹窗
+    end
+
+    %% ===== 场景三：后续点 X（exit）=====
+    rect rgb(255, 244, 238)
+    Note over U,R: 场景三：偏好为 exit
+    U->>W: 点系统 X
+    W->>R: CloseRequested { api }
+    R->>R: flush + prevent_close()
+    R->>S: load() → Exit
+    R->>T: exit_app(app) → app.exit(0)
+    Note over R,T: 进程直接退出，socket 由 OS 回收（不警告）
+    end
+
+    %% ===== 场景四：托盘单击 =====
+    rect rgb(246, 240, 255)
+    Note over U,T: 场景四：托盘左键单击切换显示/隐藏
+    U->>T: TrayIconEvent::Click { Left, Up }
+    T->>T: toggle_main_window(app)
+    alt 窗口可见
+        T-->>W: hide()
+    else 窗口隐藏
+        T-->>W: show() + set_focus()
+    end
+    end
+
+    %% ===== 场景五：托盘右键菜单 =====
+    rect rgb(246, 240, 255)
+    Note over U,T: 场景五：托盘右键菜单
+    U->>T: 右键 → 菜单「显示/隐藏窗口」
+    T->>T: on_menu_event("show_hide") → toggle_main_window
+    U->>T: 右键 → 菜单「退出」
+    T->>T: on_menu_event("quit") → app.exit(0)
+    end
+
+    %% ===== 场景六：设置页开关 =====
+    rect rgb(240, 250, 255)
+    Note over B,S: 场景六：设置页「关闭时最小化到托盘」开关
+    B->>R: 启动期 invoke get_close_behavior()
+    R->>S: load()
+    R-->>B: ApiResponse{mode}
+    B->>B: 回填 #settingsModal [data-setting=minimizeToTray] 勾选态
+    U->>B: 拨动开关
+    B->>R: invoke set_close_behavior({mode:"tray"|"exit"})
+    R->>S: save() 只写偏好，不执行 hide/exit
+    end
+
+    %% ===== 场景七：单实例恢复隐藏窗口 =====
+    rect rgb(255, 250, 235)
+    Note over U,T: 场景七：第二实例唤起隐藏中的主窗口
+    U->>R: 再次启动应用（第二实例）
+    R->>R: mark_second_instance() + get_webview_window("main")
+    R-->>W: show() + set_focus()（隐藏态可恢复）
+    end

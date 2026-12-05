@@ -130,7 +130,9 @@ function main() {
   console.log(`✓ 清单已生成: ${outputPath}`);
   console.log(`  version: ${manifest.version}`);
   console.log(`  平台: ${Object.keys(platforms).join(", ")}`);
-  console.log(`  下一步: 作为附件上传到 CNB updater-manifest tag（文件名保持 latest.json）`);
+  console.log(
+    `  下一步: 作为附件上传到 updater-manifest tag（CNB / GitHub 均适用，文件名保持不变）`,
+  );
 }
 
 main();

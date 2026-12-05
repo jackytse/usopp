@@ -439,3 +439,82 @@ async fn qa_platform_disconnect_keeps_terminal_listening() {
 
     relay.stop(&ctx).await;
 }
+
+/// 回归：平台被动断开（对端关闭 socket）后必须清活跃位与写半流。
+/// 修复前只上报状态、未清 platform_active/platform_writer，导致：
+/// 1) 新终端接入被误判 Running 并报「开始双向透传」；
+/// 2) 终端数据持续写入死 socket，Windows 上反复刷 os error 10053。
+#[tokio::test]
+async fn qa_platform_passive_drop_clears_active_and_writer() {
+    let (sink, status_log) = EventSink::with_status_log();
+    let ctx = RelayContext {
+        instance_id: "qa-passive-drop".to_string(),
+        sink,
+        status: Arc::new(Mutex::new(InstanceStatus::new("qa-passive-drop".to_string()))),
+        forward_flag: Arc::new(AtomicBool::new(true)),
+    };
+
+    // 平台接受连接后立即 drop → 中转侧 read 返回 0。
+    let platform_listener = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("绑定平台端口应成功");
+    let platform_port = platform_listener
+        .local_addr()
+        .expect("读取平台端口应成功")
+        .port();
+    let platform_task = tokio::spawn(async move {
+        let (_socket, _) = platform_listener.accept().expect("接受平台连接应成功");
+        // socket 在此 drop，制造被动断开。
+    });
+
+    let local_port = free_port();
+    let cfg = TcpConfig {
+        platform_ip: "127.0.0.1".to_string(),
+        platform_url: String::new(),
+        platform_port,
+        local_listen_port: local_port,
+        forward_enabled: true,
+        hex_display: false,
+    };
+    let mut relay = TcpRelay::new(cfg.clone(), &ctx);
+    relay.connect_platform(cfg.clone(), &ctx).await.expect("连接平台应成功");
+    assert!(relay.is_active(), "刚连接时平台应活跃");
+
+    // 等平台断开上报。
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let status = ctx.status.lock().expect("锁状态应成功");
+            if !status.platform_connected && status.state == ConnState::Error {
+                break;
+            }
+            drop(status);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("平台被动断开应由 STATUS 直接上报 ERROR");
+
+    // 核心断言：断连后活跃位清零、未就绪（修复前这两项仍为 true）。
+    assert!(!relay.is_active(), "平台被动断开后活跃位必须清零");
+    assert!(!relay.is_ready(), "平台断开后不可再被视为就绪");
+
+    // 重新监听后模拟新终端接入，状态文案不应再误报「双向透传」。
+    relay.listen_terminal(local_port, &ctx).await.expect("监听终端应成功");
+    let terminal = TcpStream::connect(("127.0.0.1", local_port))
+        .await
+        .expect("终端连接本地监听端口应成功");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let logs = status_log.lock().expect("锁日志应成功").clone();
+    assert!(
+        !logs.iter().any(|m| m.contains("双向透传")),
+        "平台已断开时新终端接入不应误报「开始双向透传」: {logs:?}"
+    );
+    assert!(
+        logs.iter().any(|m| m.contains("已接入")),
+        "新终端接入事件仍应正常上报: {logs:?}"
+    );
+
+    drop(terminal);
+    relay.stop(&ctx).await;
+    platform_task.abort();
+}

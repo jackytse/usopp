@@ -133,11 +133,14 @@ interface DemoNotice {
   sequence: number;
 }
 
-/** 概览「收发报文」独立累计计数，与事件列表长度解耦。 */
+/** 概览「收发报文 / 转发流量」独立累计计数，与事件列表长度解耦。 */
 export interface MessageCounts {
   rr: number;
   lr: number;
   bytes: number;
+  /** 分方向流量，满足概览「转发流量」下分别显示 RR / LR 值；rrBytes + lrBytes === bytes。 */
+  rrBytes: number;
+  lrBytes: number;
 }
 
 /** 进入演示模式前的完整真实状态；只在模块内存中保存一份。 */
@@ -217,9 +220,13 @@ export const useAppState = defineStore("appState", () => {
 
   function ensureMessageCounts(tabId: string): MessageCounts {
     if (!messageCountsByTab[tabId]) {
-      messageCountsByTab[tabId] = { rr: 0, lr: 0, bytes: 0 };
+      messageCountsByTab[tabId] = { rr: 0, lr: 0, bytes: 0, rrBytes: 0, lrBytes: 0 };
     }
-    return messageCountsByTab[tabId];
+    // 演示模式恢复的旧状态可能没有分方向字段，补齐后再参与累计。
+    const counts = messageCountsByTab[tabId];
+    counts.rrBytes ??= 0;
+    counts.lrBytes ??= 0;
+    return counts;
   }
 
   /**
@@ -231,14 +238,23 @@ export const useAppState = defineStore("appState", () => {
     let rr = 0;
     let lr = 0;
     let bytes = 0;
+    let rrBytes = 0;
+    let lrBytes = 0;
     for (const event of events) {
-      if (event.direction === "RR") rr += 1;
-      else lr += 1;
       bytes += event.payload.length;
+      if (event.direction === "RR") {
+        rr += 1;
+        rrBytes += event.payload.length;
+      } else {
+        lr += 1;
+        lrBytes += event.payload.length;
+      }
     }
     counts.rr = Math.max(counts.rr, rr);
     counts.lr = Math.max(counts.lr, lr);
     counts.bytes = Math.max(counts.bytes, bytes);
+    counts.rrBytes = Math.max(counts.rrBytes ?? 0, rrBytes);
+    counts.lrBytes = Math.max(counts.lrBytes ?? 0, lrBytes);
   }
 
   function ensureSeries(tabId: string): ChartSeries {
@@ -261,7 +277,8 @@ export const useAppState = defineStore("appState", () => {
   const activeData = computed<RelayDataEvent[]>(() => dataByTab[activeTabId.value] ?? []);
   /** 概览统计卡专用：独立累计计数，始终随事件递增。 */
   const activeMessageCounts = computed<MessageCounts>(
-    () => messageCountsByTab[activeTabId.value] ?? { rr: 0, lr: 0, bytes: 0 },
+    () =>
+      messageCountsByTab[activeTabId.value] ?? { rr: 0, lr: 0, bytes: 0, rrBytes: 0, lrBytes: 0 },
   );
   const activeTotalBytes = computed<number>(() => activeMessageCounts.value.bytes);
   const sendAreaVisible = computed<boolean>({
@@ -573,9 +590,14 @@ export const useAppState = defineStore("appState", () => {
 
   function appendData(event: RelayDataEvent): void {
     const counts = ensureMessageCounts(event.instanceId);
-    if (event.direction === "RR") counts.rr += 1;
-    else counts.lr += 1;
     counts.bytes += event.payload.length;
+    if (event.direction === "RR") {
+      counts.rr += 1;
+      counts.rrBytes += event.payload.length;
+    } else {
+      counts.lr += 1;
+      counts.lrBytes += event.payload.length;
+    }
     const list = dataByTab[event.instanceId] ?? (dataByTab[event.instanceId] = []);
     list.push(event);
     dataRevision.value += 1;
@@ -1113,6 +1135,7 @@ export const useAppState = defineStore("appState", () => {
         state: "RUNNING",
         platformConnected: true,
         terminalConnected: true,
+        terminalListening: true,
         message: "演示模式 · UDP 已启动",
       });
       return true;
@@ -1128,6 +1151,7 @@ export const useAppState = defineStore("appState", () => {
         state: "IDLE",
         platformConnected: false,
         terminalConnected: false,
+        terminalListening: false,
         message: "演示模式 · UDP 已关闭",
       });
       return true;
@@ -1158,6 +1182,7 @@ export const useAppState = defineStore("appState", () => {
         state: running ? "IDLE" : "RUNNING",
         platformConnected: !running,
         terminalConnected: !running,
+        terminalListening: !running,
         message: running ? "演示模式 · 已停止" : "演示模式 · 双向透传中",
       });
       return true;

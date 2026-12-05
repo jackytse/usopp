@@ -1081,7 +1081,7 @@ async function runConfigGridInput(opts: {
     jt808_2013: "JT/T 808-2013",
     jt808_2019: "JT/T 808-2019",
     jt1078: "JT/T 1078-2016",
-    ta200: "移文 TA200 扩展协议",
+    ta200: "EWin TA200 扩展协议",
     bsj2929: "博实结 2929（UDP）",
   };
   const e = { target: { dataset: { cfg: opts.key }, type: "text", value: opts.val } };

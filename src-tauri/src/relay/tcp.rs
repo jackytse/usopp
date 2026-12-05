@@ -48,6 +48,18 @@ pub(crate) fn update_status(
     ctx.sink.emit_status(snapshot);
 }
 
+/// 平台链路断开时的收尾：清活跃标记 + 释放写半流。
+///
+/// 必须在 reader 检测到 EOF/错误时同步调用。若只上报状态而保留这两项，
+/// 终端侧数据会持续写入已死的 socket，Windows 上每次都报 os error 10053
+/// （WSAECONNABORTED），且新终端接入会被误判为 Running「双向透传」。
+/// 释放写半流后，写入任务拿不到 stream 会静默丢弃，不再刷屏报错；
+/// 重新 connect_platform 会重建写半流并重置活跃标记。
+async fn clear_platform_link(active: &AtomicBool, writer: &TcpWriterHandle) {
+    active.store(false, Ordering::Relaxed);
+    *writer.lock().await = None;
+}
+
 #[derive(Clone)]
 pub struct TcpRelay {
     cfg: TcpConfig,
@@ -147,6 +159,10 @@ impl TcpRelay {
 
         let reader_ctx = ctx.clone();
         let terminal_tx = self.terminal_tx.clone();
+        // 断连清理需要这两个句柄：只上报状态而不清活跃位/写半流，会让后续终端数据
+        // 继续写进已死的 socket，Windows 上反复刷 os error 10053（WSAECONNABORTED）。
+        let platform_active = self.platform_active.clone();
+        let platform_writer = self.platform_writer.clone();
         let task = tokio::spawn(async move {
             let mut buffer = vec![0u8; 65_536];
             // TCP 字节流按 808 帧边界拆帧：转发仍发原始读取块，显示事件按完整帧逐条上报。
@@ -161,6 +177,7 @@ impl TcpRelay {
                                 &pending,
                             ));
                         }
+                        clear_platform_link(&platform_active, &platform_writer).await;
                         update_status(
                             &reader_ctx,
                             ConnState::Error,
@@ -189,6 +206,7 @@ impl TcpRelay {
                             &reader_ctx.instance_id,
                             &format!("平台读取失败: {err}"),
                         ));
+                        clear_platform_link(&platform_active, &platform_writer).await;
                         update_status(
                             &reader_ctx,
                             ConnState::Error,
@@ -262,10 +280,18 @@ impl TcpRelay {
                         }
                         let (mut reader, writer) = stream.into_split();
                         *terminal_writer.lock().await = Some(writer);
-                        let state = if platform_active.load(Ordering::Relaxed) {
+                        let platform_up = platform_active.load(Ordering::Relaxed);
+                        let state = if platform_up {
                             ConnState::Running
                         } else {
                             ConnState::Listening
+                        };
+                        // 平台已断开时不能说「开始双向透传」——此时数据无处可去，
+                        // 用户会误以为链路正常（日志里 10053 刷屏即源于此误判）。
+                        let message = if platform_up {
+                            "终端已接入，开始双向透传"
+                        } else {
+                            "终端已接入，等待平台连接"
                         };
                         update_status(
                             &accept_ctx,
@@ -273,7 +299,7 @@ impl TcpRelay {
                             None,
                             Some(true),
                             None,
-                            "终端已接入，开始双向透传",
+                            message,
                         );
 
                         let reader_ctx = accept_ctx.clone();

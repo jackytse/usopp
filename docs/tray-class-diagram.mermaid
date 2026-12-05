@@ -1,0 +1,101 @@
+classDiagram
+    %% ===== 数据模型（Rust: close_behavior.rs）=====
+    class CloseMode {
+        <<enumeration>>
+        Ask
+        Tray
+        Exit
+    }
+
+    class CloseBehavior {
+        +mode: CloseMode
+        +from_json(json: str) CloseBehavior
+        +to_json() Result~str, RelayError~
+    }
+
+    class CloseBehaviorStore {
+        -path: PathBuf
+        +new(base_dir: PathBuf) CloseBehaviorStore
+        +with_path(path: PathBuf) CloseBehaviorStore
+        +path() PathBuf
+        +load() CloseBehavior
+        +save(behavior: CloseBehavior) Result~void, RelayError~
+    }
+
+    %% ===== 服务层（Rust）=====
+    class TrayService {
+        <<service: tray.rs>>
+        +create_tray(app: AppHandle) Result
+        +toggle_main_window(app: AppHandle) void
+        +hide_main_window(app: AppHandle) void
+        +show_main_window(app: AppHandle) void
+        +exit_app(app: AppHandle) void
+        +on_tray_click(app: AppHandle, button: MouseButton) void
+        +on_menu_event(app: AppHandle, id: str) void
+    }
+
+    class CloseRequestHandler {
+        <<service: lib.rs::run.setup>>
+        -app_handle: AppHandle
+        -store: CloseBehaviorStore
+        +handle(api: CloseRequestedApi) void
+        +dispatch(mode: CloseMode) void
+    }
+
+    class Commands {
+        <<tauri commands: commands.rs>>
+        +get_close_behavior(app: AppHandle) ApiResponse~CloseBehavior~
+        +set_close_behavior(app: AppHandle, mode: CloseMode) ApiResponse~void~
+        +respond_close_choice(app: AppHandle, mode: CloseMode) ApiResponse~void~
+    }
+
+    class WindowStateStore {
+        <<existing: 不改动>>
+        +flush_window_size(force: bool) void
+    }
+
+    class RelayManager {
+        <<existing: app.manage 生命周期绑定 AppHandle>>
+        +shutdown_all() void
+    }
+
+    %% ===== 前端（prototypeBridge.ts / events.ts）=====
+    class CloseBehaviorBridge {
+        <<frontend>>
+        +isTauri: boolean
+        +listenCloseRequest() void
+        +respond(mode: CloseMode) Promise~ApiResponse~
+        +setMode(mode: CloseMode) Promise~ApiResponse~
+        +readMode() Promise~CloseMode~
+        +syncSettingToggle() Promise~void~
+    }
+
+    class CloseBehaviorDialog {
+        <<frontend: 运行时注入 DOM>>
+        -isOpen: boolean
+        -mask: HTMLElement
+        +open() void
+        +close() void
+        +onChoice(mode: CloseMode) void
+        +onCancel() void
+    }
+
+    class WindowsWindowControls {
+        <<existing: 不改按钮，close -> appWindow.close()>>
+        +close() void
+    }
+
+    %% ===== 关系 =====
+    CloseBehavior "1" --> "1" CloseMode : mode
+    CloseBehaviorStore "1" --> "0..1" CloseBehavior : 原子读写 usopp-close-behavior.json
+    CloseRequestHandler --> CloseBehaviorStore : load() 读偏好
+    CloseRequestHandler --> TrayService : hide_main_window / exit_app
+    CloseRequestHandler --> WindowStateStore : flush_window_size(force=true) 保留
+    CloseRequestHandler ..> CloseBehaviorBridge : emit app://close-behavior-request (Ask)
+    Commands --> CloseBehaviorStore : set/save
+    Commands --> TrayService : respond_close_choice 执行 hide/exit
+    CloseBehaviorBridge ..> Commands : IPC get/set/respond
+    CloseBehaviorBridge --> CloseBehaviorDialog : open()/close()
+    CloseBehaviorDialog --> CloseBehaviorBridge : onChoice -> respond(mode)
+    WindowsWindowControls ..> CloseRequestHandler : close() 触发 CloseRequested
+    TrayService ..> RelayManager : exit_app 进程退出时 socket 由 OS 回收

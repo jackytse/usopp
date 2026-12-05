@@ -61,6 +61,8 @@ export interface RelayDataEvent {
   timestampMs: number;
   payload: number[];
   textPreview: string;
+  /** 报文发送方 IP:端口（UDP 终端上报时带出）。 */
+  peerAddr?: string;
 }
 
 export interface InstanceStatus {
@@ -128,7 +130,7 @@ export function createUdpConfig(forwardEnabled = true): UdpConfig {
 
 export function createDefaultSettings(): GlobalSettings {
   return {
-    hexDisplayDefault: false,
+    hexDisplayDefault: true,
     forwardDefault: true,
     autoScroll: true,
     sendAreaVisible: false,
