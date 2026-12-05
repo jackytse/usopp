@@ -6,7 +6,9 @@
 # 注意：
 # - pnpm 版本与 ci/setup.sh / Dockerfile.ci 锁定的 12.21.0 保持一致，
 #   否则 --frozen-lockfile 会因主版本差异失败；
-# - Node 22 满足 package.json engines.node >=22.12.0；
+# - Node 26（Lithium）是当前最新 Active LTS；项目 engines.node >=22.12.0 保持向下兼容；
+# - first-party Action 升到 Node.js 24 运行时（checkout@v5 / setup-node@v6 /
+#   pnpm/action-setup@v6），消除 GitHub 的 Node 20 deprecated 警告；
 # - cargo test --locked 要求 Cargo.lock 与 Cargo.toml 严格一致。
 
 name: CI
@@ -30,17 +32,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 12.21.0
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
 
       # Tauri 在 Linux 上编译/链接所需的系统库，清单与 Dockerfile.ci 一致。
