@@ -7,7 +7,9 @@
 
 Usopp 是一款基于 Tauri v2 的桌面端 TCP/UDP 数据中转工具，在平台服务器与终端/设备之间做双向透明转发。每个任务独立运行一个 TCP 或 UDP 实例，适用于协议联调、设备接入与报文排障。当前版本：**v0.1.9**。
 
-> **界面截图**：TODO — 当前文档维护环境无 GUI，无法生成截图；待维护者补充实际界面图后替换本行。
+![Usopp 主界面：任务树、标签栏、运行概览与活动图表](docs/screenshots/overview.png)
+
+> 图中为演示数据；实时 RR/LR 报文视图见 [docs/screenshots/data.png](docs/screenshots/data.png)。
 
 ## 目录
 

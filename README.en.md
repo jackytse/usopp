@@ -4,7 +4,9 @@ Usopp is a desktop TCP/UDP data relay tool built with Tauri v2. It transparently
 
 中文门面文档：[README.md](README.md)（中文为主，含英文摘要）。
 
-> **Screenshots**: TODO — no GUI is available in the documentation maintenance environment; maintainers will replace this line with real screenshots.
+![Usopp main window: task tree, view tabs, overview stats and activity charts](docs/screenshots/overview.png)
+
+> Demo data is shown; see the [live RR/LR traffic view](docs/screenshots/data.png) for message details.
 
 ## Contents
 

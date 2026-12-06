@@ -1,7 +1,7 @@
 # Usopp 项目长期笔记
 
 ## 项目定位
-TCP/UDP 数据中转工具，Tauri v2 + Vue/TS 前端，版本 v0.1.8（2026-12-06 发布）。原型 `index.html` 是当前 UI 的唯一设计基准；曾尝试迁移到 Vue UI 层后**回退**，现以原型为准同步。CNB 仓库 jackytse/usopp（origin），GitHub 仓库 jackytse/usopp（remote `github`，凭据走 Windows credential manager）；updater 清单由 CNB 生成，GitHub Actions 三端发普通安装包。
+TCP/UDP 数据中转工具，Tauri v2 + Vue/TS 前端，版本 v0.1.9（2026-12-06 发布；v0.1.8 同日早些时候发布）。原型 `index.html` 是当前 UI 的唯一设计基准；曾尝试迁移到 Vue UI 层后**回退**，现以原型为准同步。CNB 仓库 jackytse/usopp（origin），GitHub 仓库 jackytse/usopp（remote `github`，凭据走 Windows credential manager）；updater 清单由 CNB 生成，GitHub Actions 三端发普通安装包。
 
 ## 架构与关键约定
 - 前端 UI 主体在 `index.html`（含 WIRED 锚点，测试按锚点序列守卫）；状态同步/桥接在 `src/prototypeBridge.ts`，全局状态 `src/stores/appState.ts`，设置 `src/types/relay.ts` 的 `createDefaultSettings()`。
