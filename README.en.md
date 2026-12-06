@@ -1,6 +1,6 @@
 # Usopp
 
-Usopp is a desktop TCP/UDP data relay tool built with Tauri v2. It transparently forwards messages between a platform server and field terminals, with live traffic inspection, protocol-aware parsing, multi-task isolation, tray background mode, auto-update, and a zh-CN / zh-TW / English interface. Current version: **v0.1.7**.
+Usopp is a desktop TCP/UDP data relay tool built with Tauri v2. It transparently forwards messages between a platform server and field terminals, with live traffic inspection, protocol-aware parsing, multi-task isolation, tray background mode, auto-update, and a zh-CN / zh-TW / English interface. Current version: **v0.1.8**.
 
 中文门面文档：[README.md](README.md)（中文为主，含英文摘要）。
 
@@ -29,10 +29,10 @@ Usopp is a desktop TCP/UDP data relay tool built with Tauri v2. It transparently
 
 Pick either platform for your OS — both host the same version from the same source.
 
-| Platform | Repository                                                     | v0.1.7 Release                                                  | Assets                                                                                    |
+| Platform | Repository                                                     | v0.1.8 Release                                                  | Assets                                                                                    |
 | -------- | -------------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| CNB      | [cnb.cool/jackytse/usopp](https://cnb.cool/jackytse/usopp)     | [v0.1.7](https://cnb.cool/jackytse/usopp/-/releases/tag/v0.1.7) | Windows / macOS / Linux installers, minisign signatures and `latest.json` update manifest |
-| GitHub   | [github.com/jackytse/usopp](https://github.com/jackytse/usopp) | [v0.1.7](https://github.com/jackytse/usopp/releases/tag/v0.1.7) | Windows / macOS / Linux unsigned installers plus sha256 checksums                         |
+| CNB      | [cnb.cool/jackytse/usopp](https://cnb.cool/jackytse/usopp)     | [v0.1.8](https://cnb.cool/jackytse/usopp/-/releases/tag/v0.1.8) | Windows / macOS / Linux installers, minisign signatures and `latest.json` update manifest |
+| GitHub   | [github.com/jackytse/usopp](https://github.com/jackytse/usopp) | [v0.1.8](https://github.com/jackytse/usopp/releases/tag/v0.1.8) | Windows / macOS / Linux unsigned installers plus sha256 checksums                         |
 
 GitHub packages are **unsigned** (same pattern as zoro); in-app updates still read the **CNB** manifest, so keep the default CNB update source. If your OS warns about unsigned apps, follow the OS guidance or use the signed CNB assets.
 
