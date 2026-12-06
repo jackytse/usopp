@@ -6,6 +6,20 @@
 
 暂无未发布变更。
 
+## [0.1.9] - 2026-12-06
+
+### Added
+
+- 多语言补齐：新增约 74 个词表 key（EN/TW 各 601→675），覆盖后端 relay status/error 消息、RelayError toast、结果列 `#语境` key、控制台 title / 空态 / 单位与桥接层通知；带 `{size}` / `{limit}` / `{detail}` 等占位符的整句 key 保留占位符原样。
+
+### Changed
+
+- Windows 托盘图标沿用应用主图标（32x32.png）；托盘菜单「显示窗口」改为幂等显示（show + unminimize + focus），不再误隐藏。
+
+### Fixed
+
+- Windows `Ctrl+W` 按「关闭当前窗口」处理：有弹窗（含使用说明 `helpModal`）时按 DOM 顺序关闭最上一层，无弹窗时走 `getCurrentWindow().close()` 触发 Rust `CloseRequested` 的询问 / 托盘 / 退出分流；macOS 与非 Tauri 行为不变。
+
 ## [0.1.8] - 2026-12-06
 
 ### Added
@@ -88,7 +102,8 @@
 
 - 首个可用版本：TCP/UDP 双向中转、单实例、配置持久化与日志导出，打通 CNB 三端构建与 Release。
 
-[Unreleased]: https://github.com/jackytse/usopp/compare/v0.1.8...main
+[Unreleased]: https://github.com/jackytse/usopp/compare/v0.1.9...main
+[0.1.9]: https://github.com/jackytse/usopp/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/jackytse/usopp/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/jackytse/usopp/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/jackytse/usopp/compare/v0.1.5...v0.1.6
