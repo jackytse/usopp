@@ -1,7 +1,7 @@
 # Usopp 项目长期笔记
 
 ## 项目定位
-TCP/UDP 数据中转工具，Tauri v2 + Vue/TS 前端，版本 v0.1.5（2026-12-05 发布）。原型 `index.html` 是当前 UI 的唯一设计基准；曾尝试迁移到 Vue UI 层后**回退**，现以原型为准同步。CNB 仓库 jackytse/usopp，GitHub 同步，updater 清单 + GitHub Actions 三端发布。
+TCP/UDP 数据中转工具，Tauri v2 + Vue/TS 前端，版本 v0.1.8（2026-12-06 发布）。原型 `index.html` 是当前 UI 的唯一设计基准；曾尝试迁移到 Vue UI 层后**回退**，现以原型为准同步。CNB 仓库 jackytse/usopp（origin），GitHub 仓库 jackytse/usopp（remote `github`，凭据走 Windows credential manager）；updater 清单由 CNB 生成，GitHub Actions 三端发普通安装包。
 
 ## 架构与关键约定
 - 前端 UI 主体在 `index.html`（含 WIRED 锚点，测试按锚点序列守卫）；状态同步/桥接在 `src/prototypeBridge.ts`，全局状态 `src/stores/appState.ts`，设置 `src/types/relay.ts` 的 `createDefaultSettings()`。
@@ -16,6 +16,9 @@ TCP/UDP 数据中转工具，Tauri v2 + Vue/TS 前端，版本 v0.1.5（2026-12-
 - 协议厂商名用 EWin（非"移文"）；英文译名 EWin、繁体亦 EWin。
 - 冗余控件/提示一律移除（发送区勾选框、交互原型免责声明）。
 - Windows 拉镜像优先 `docker.1ms.run/<原镜像>`；排查 kubectl 显式指定 `--context`。
+- 发版默认只升小版本（0.1.x → 0.1.x+1），不需每次询问次版本号。
+- **提交代码与发 release 必须双平台同步**：同时推 CNB（origin）与 GitHub（remote `github`），两边 release 一起发，不要单边。
+- v0.1.8 起 Windows TCP 异常终端有结构化日志：`{app_config_dir}/usopp-anomaly.log`（JSONL，含 reason_code / os_error / 前后状态），清历史不抹除；排查"任务自己停了"先看它。
 
 ## 易踩坑（已修，勿回退）
 - 新建任务时原型模板的 `hex=false` 会经 `copyConfigToStore` 反向覆盖 store 默认值——`createTask` 已改为以 store 默认值为准。

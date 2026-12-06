@@ -522,6 +522,33 @@ const RAW: Record<string, [string, string]> = {
   时间戳精确到毫秒: ["時間戳精確到毫秒", "timestamps are precise to the millisecond"],
   按时间倒序: ["依時間倒序", "newest first"],
   "按名称、地址、协议筛选": ["依名稱、位址、協定篩選", "filter by name, address or protocol"],
+
+  // ---- 拼接 toast 前缀：toast sink 用公共引擎精确查表，命中不了「前缀 + 变量」的整串；
+  // 这里给渲染层子串词典补前缀，让 __usoppI18n 的 MutationObserver 命中并翻掉中文部分 ----
+  任务已重命名为: ["任務已重新命名為", 'Task renamed to "'],
+  已删除任务: ["已刪除任務", 'Deleted task "'],
+  已新建: ["已新建", "Created "],
+  已关闭自动滚动: ["已關閉自動捲動", "Auto-scroll disabled "],
+  已开启自动滚动: ["已開啟自動捲動", "Auto-scroll enabled "],
+  已复制原始报文: ["已複製原始報文", "Copied raw message "],
+  "复制失败，请手动选择报文": [
+    "複製失敗，請手動選擇報文",
+    "Copy failed; please select the message manually",
+  ],
+  草稿已填入: ["草稿已填入", "Draft filled into "],
+  任务栏宽度已复位: ["任務欄寬度已復位", "Taskbar width reset"],
+  该报文暂无可解析内容: ["該報文暫無可解析內容", "No parseable content in this message"],
+  展示模式已切换为: ["展示模式已切換為", "Display mode switched to "],
+  "当前任务显示区已清空，不影响连接": [
+    "目前任務顯示區已清空，不影響連線",
+    "Current task data area cleared; connections unaffected",
+  ],
+  " 字节": [" 位元組", " bytes"],
+  "任务，请在转发配置中填写参数": [
+    "任務，請在轉發設定中填寫參數",
+    " task; fill in parameters in Forwarding Config",
+  ],
+  "目标，尚未发送": ["目標，尚未傳送", " target; not sent yet"],
 };
 
 const EN: Record<string, string> = {};

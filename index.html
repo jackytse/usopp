@@ -1196,6 +1196,14 @@
   // i18n 翻译别名：renderStatusbar 内有局部 const t = active()，必须用 tr 避免命名冲突。
   const tr = (key, params) => (window.USOPP_I18N?.t(key, params) ?? key);
 
+  // 后端状态事件的结果列是「异常/断开/关闭/监听/连接/运行」这类状态词，
+  // 与设置页同名动词 key（Disconnect/Off/Connect）语义不同，用 #语境 key 消歧。
+  const RESULT_I18N_KEYS = {
+    '异常': '异常#结果', '断开': '断开#结果', '关闭': '关闭#结果',
+    '监听': '监听#结果', '连接': '连接#结果', '运行': '运行#结果'
+  };
+  const trResult = (label) => tr(RESULT_I18N_KEYS[label] || label);
+
   // i18n 动态 DOM 同步：render*() 用中文原文重建 innerHTML 后调用本函数，对这些容器做
   // TreeWalker 扫描，仅当文本节点 trim 后恰好是词表 key 才换成译文（保留首尾空白）。
   // 作用域仅限已知动态容器，绝不动 [data-i18n] 静态标记节点（那些由引擎 applyLocale 负责，
@@ -2049,16 +2057,16 @@
       const items = g.items.filter((t) => !kw || (t.name + ' ' + t.platformIp + ':' + t.platformPort + ' ' + t.mode).toLowerCase().includes(kw));
       if (!items.length && kw) return;
       const closed = collapsedGroups.has(g.key);
-      html += '<div class="group"><div class="group-head' + (closed ? ' closed' : '') + '" data-group="' + g.key + '" title="点击折叠 / 展开">' +
+      html += '<div class="group"><div class="group-head' + (closed ? ' closed' : '') + '" data-group="' + g.key + '" title="' + esc(tr('点击折叠 / 展开')) + '">' +
         '<svg class="icon sm chev"><use href="#i-chevron"/></svg><span>' + g.label + '</span>' +
         '<span class="num">' + items.length + '</span></div><div class="group-items">';
       items.forEach((t) => {
         // 摘要统一显示平台地址 → 本地端口；UDP 终端地址是动态学习的，不放摘要。
         const addr = t.platformIp + ':' + t.platformPort + ' → :' + t.localPort;
-        html += '<div class="task-item' + (t.id === activeId ? ' active' : '') + '" data-task="' + t.id + '" role="button" tabindex="0" title="单击切换 · 双击重命名">' +
+        html += '<div class="task-item' + (t.id === activeId ? ' active' : '') + '" data-task="' + t.id + '" role="button" tabindex="0" title="' + esc(tr('单击切换 · 双击重命名')) + '">' +
           '<span class="mode-icon">' + icon(t.mode === 'TCP' ? 'zap' : 'radio', 'sm') + '</span>' +
           '<span class="meta"><span class="name-line"><span class="name">' + esc(t.name) + '</span>' +
-          '<button class="rename-btn" data-rename="' + t.id + '" title="重命名任务">' + icon('pencil', 'sm') + '</button></span>' +
+          '<button class="rename-btn" data-rename="' + t.id + '" title="' + esc(tr('重命名任务')) + '">' + icon('pencil', 'sm') + '</button></span>' +
           '<span class="addr" title="' + esc(addr) + '">' + esc(addr) + '</span></span>' +
           '<span class="status-dot ' + (t.running ? 'on' : '') + '"></span></div>';
       });
@@ -2222,7 +2230,9 @@
 
   // ---------- 实时数据 ----------
   function eventText(e, hexMode) {
-    if (e.sys) return e.sys + ' ' + e.addr + ' ' + e.action;
+    // i18n：后端 relay 消息 / 结果列是用户可见文案，按中文原文查词表翻译；
+    // e.sys/e.action 本身保持中文原文（eventKey 去重与 /断开|关闭/ 样式判定依赖原文）。
+    if (e.sys) return tr(e.sys) + ' ' + e.addr + ' ' + trResult(e.action);
     return e.dir + ' ' + (hexMode ? e.hex : (e._text ??= hexToText(e.hex)));
   }
   function visibleEvents() {
@@ -2260,7 +2270,9 @@
   }
 
   function eventText(e, hexMode) {
-    if (e.sys) return e.sys + ' ' + e.addr + ' ' + e.action;
+    // i18n：后端 relay 消息 / 结果列是用户可见文案，按中文原文查词表翻译；
+    // e.sys/e.action 本身保持中文原文（eventKey 去重与 /断开|关闭/ 样式判定依赖原文）。
+    if (e.sys) return tr(e.sys) + ' ' + e.addr + ' ' + trResult(e.action);
     return e.dir + ' ' + (hexMode ? e.hex : (e._text ??= hexToText(e.hex)));
   }
 
@@ -2269,22 +2281,24 @@
     const stamp = fmtTime(e.t, true);
     const ek = ' data-ek="' + esc(eventKey(e)) + '"';
     if (e.sys) {
-      return '<div class="console-line"' + ek + '><span class="dir sys">[' + esc(e.sys) + '::' + stamp + ']</span>' +
-        '<span class="sys-addr">' + esc(e.addr) + '</span><span class="sys-act ' + (/断开|关闭/.test(e.action) ? 'off' : '') + '">' + esc(e.action) + '</span></div>';
+      // i18n：系统事件 label/result 是后端中文原文，显示时翻译；e.sys/e.action 本身保持
+      // 原文供 eventKey 去重与 /断开|关闭/ 样式判定使用，只在写入 DOM 前查词表。
+      return '<div class="console-line"' + ek + '><span class="dir sys">[' + esc(tr(e.sys)) + '::' + stamp + ']</span>' +
+        '<span class="sys-addr">' + esc(e.addr) + '</span><span class="sys-act ' + (/断开|关闭/.test(e.action) ? 'off' : '') + '">' + esc(trResult(e.action)) + '</span></div>';
     }
     const isLR = e.dir === 'LR';
     return '<div class="console-line"' + ek + '><span class="dir ' + (isLR ? 'lr' : '') + '">[' + e.dir + '::' + stamp + ']</span>' +
       '<span class="payload ' + (isLR ? 'lr' : 'rr') + (t.hex ? ' hex' : '') + '">' + esc(t.hex ? e.hex : (e._text ??= hexToText(e.hex))) + '</span>' +
-      (canParse ? '<button class="line-parse" data-parse-index="' + e._uid + '" title="查看报文解析"><svg class="icon sm"><use href="#i-info"/></svg></button>' : '') +
-      '<button class="line-copy" data-copy="' + esc(e.hex) + '" title="复制原始报文"><svg class="icon sm"><use href="#i-copy"/></svg></button></div>';
+      (canParse ? '<button class="line-parse" data-parse-index="' + e._uid + '" title="' + esc(tr('查看报文解析')) + '"><svg class="icon sm"><use href="#i-info"/></svg></button>' : '') +
+      '<button class="line-copy" data-copy="' + esc(e.hex) + '" title="' + esc(tr('复制原始报文')) + '"><svg class="icon sm"><use href="#i-copy"/></svg></button></div>';
   }
-  const CONSOLE_EMPTY_HTML = '<div style="color:var(--console-muted);padding:18px 4px">暂无数据。启动转发后，收发报文与连接事件将实时显示在这里。</div>';
+  const consoleEmptyHTML = () => '<div style="color:var(--console-muted);padding:18px 4px">' + tr('暂无数据。启动转发后，收发报文与连接事件将实时显示在这里。') + '</div>';
 
   /** 更新统计条：dataCounter 为当前过滤后窗口的字节总数，_bytes 缓存加速。 */
   function updateConsoleStats() {
     const byteLabel = consoleEvents.reduce((sum, e) => sum + payloadBytes(e), 0);
-    $('#dataCounter').textContent = consoleEvents.length + ' 条 · ' + fmtBytes(byteLabel);
-    $('#renderHint').textContent = '共 ' + consoleEvents.length + ' 条';
+    $('#dataCounter').textContent = consoleEvents.length + tr(' 条 · ') + fmtBytes(byteLabel);
+    $('#renderHint').textContent = tr('共 ') + consoleEvents.length + tr(' 条');
   }
 
   /** 虚拟滚动核心：只渲染 [start, end) 这一段到 DOM，其余用上下撑高元素占位。 */
@@ -2293,7 +2307,7 @@
     const t = active();
     const total = consoleEvents.length;
     if (!total) {
-      el.innerHTML = CONSOLE_EMPTY_HTML;
+      el.innerHTML = consoleEmptyHTML();
       consoleWindowStart = -1;
       return;
     }

@@ -66,6 +66,7 @@ type Listener = (event: FakeEvent) => void;
 class FakeEvent {
   type: string;
   key?: string;
+  code = "";
   metaKey = false;
   ctrlKey = false;
   target: FakeElement | null = null;
@@ -327,7 +328,8 @@ function makeHarness(options: { tauri?: boolean; mac?: boolean } = {}): Harness 
     storage,
     intervals,
     windowListeners,
-    navigator: { userAgent: options.mac ? "Macintosh" : "Win32" },
+    // isWindows() 用 UA 判定；"Win32" 不含 Windows 字样，必须给真实 Windows UA 才能覆盖新分支。
+    navigator: { userAgent: options.mac ? "Macintosh" : "Windows NT 10.0" },
   };
 }
 
@@ -347,7 +349,7 @@ function install(h: Harness): void {
 }
 
 async function flush(): Promise<void> {
-  // setupExitConfirmation 内有 await import(...)，需要放行微任务让监听器注册完成。
+  // bridge 顶部有 listen / import 等异步初始化，放行微任务让监听器注册完成。
   await Promise.resolve();
   await Promise.resolve();
   await Promise.resolve();
@@ -365,6 +367,11 @@ function findByText(root: FakeElement, text: string): FakeElement | null {
 function exitMask(doc: FakeDocument): FakeElement | null {
   // 标记同时挂在 <style> 与 mask 上；遮罩本体用 .modal-mask 精确定位。
   return doc.querySelector(".modal-mask");
+}
+
+/** 当前 Rust CloseRequested 分流弹窗（data-usopp-close-behavior），与原型弹窗区分。 */
+function closeBehaviorMask(doc: FakeDocument): FakeElement | null {
+  return doc.querySelector("[data-usopp-close-behavior].modal-mask");
 }
 
 /** 模拟 bridge 的默认导出（原型通过 window.__usopp 使用）。 */
@@ -390,8 +397,9 @@ async function loadBridge(h: Harness, tauri: boolean, waitForClose = true): Prom
   vi.resetModules();
   const mod = (await import("../prototypeBridge")) as { default: BridgeLike };
   if (tauri && waitForClose) {
-    // setupExitConfirmation 内 await import("@tauri-apps/api/window") 完成才注册监听器。
-    await vi.waitFor(() => expect(H.windowApi.onCloseRequested).toHaveBeenCalled(), {
+    // 当前关闭分流是 Rust emit → 前端 listen；onCloseRequested 已被移除，
+    // 等待 listen 注册完成即可驱动后续 load_config / 快捷键用例。
+    await vi.waitFor(() => expect(H.listen).toHaveBeenCalled(), {
       timeout: 2000,
       interval: 1,
     });
@@ -556,9 +564,10 @@ describe("退出应用二次确认", () => {
 });
 
 // ===========================================================================
-// 2. 设置弹窗打开时的 Cmd/Ctrl+W
+// 2. Cmd/Ctrl+W 关闭入口
+//    Windows：逐层关原型弹窗，无弹窗则走窗口 close()；其它平台：仅设置弹窗消费。
 // ===========================================================================
-describe("设置弹窗 Cmd/Ctrl+W 拦截", () => {
+describe("Cmd/Ctrl+W 关闭入口", () => {
   function settingsModal(h: Harness, open: boolean): FakeElement {
     let modal = h.document.getElementById("settingsModal");
     if (!modal) {
@@ -571,37 +580,48 @@ describe("设置弹窗 Cmd/Ctrl+W 拦截", () => {
     return modal;
   }
 
-  it.each(["Meta", "Ctrl"])("设置打开时 %s+W 只关设置弹窗，并阻止冒泡与默认行为", async (mod) => {
-    const h = makeHarness({ tauri: true });
+  /** 按 index.html 的 DOM 顺序创建弹窗：先创建的在 DOM 中靠前。 */
+  function openModal(h: Harness, id: string): FakeElement {
+    let modal = h.document.getElementById(id);
+    if (!modal) {
+      modal = h.document.createElement("div");
+      modal.id = id;
+      modal.className = "modal-mask";
+      h.document.body.appendChild(modal);
+    }
+    modal.classList.add("open");
+    return modal;
+  }
+
+  it.each(["Meta", "Ctrl"])(
+    "macOS：设置打开时 %s+W 只关设置弹窗，并阻止冒泡与默认行为",
+    async (mod) => {
+      const h = makeHarness({ tauri: true, mac: true });
+      await loadBridge(h, true);
+      const modal = settingsModal(h, true);
+      const other = openModal(h, "helpModal");
+
+      const bubble = vi.fn();
+      h.document.addEventListener("keydown", bubble, false);
+      const event = new FakeEvent("keydown", {
+        key: "w",
+        ...(mod === "Meta" ? { metaKey: true } : { ctrlKey: true }),
+      });
+      h.document.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(bubble).not.toHaveBeenCalled();
+      expect(modal.classList.contains("open")).toBe(false);
+      expect(other.classList.contains("open")).toBe(true);
+      expect(H.windowApi.close).not.toHaveBeenCalled();
+      expect(closeBehaviorMask(h.document)).toBeNull();
+    },
+  );
+
+  it("macOS / 其它平台：设置未打开时 Ctrl+W 完全放行给系统", async () => {
+    const h = makeHarness({ tauri: true, mac: true });
     await loadBridge(h, true);
-    const modal = settingsModal(h, true);
-    const other = h.document.createElement("div");
-    other.id = "helpModal";
-    other.classList.add("open");
-    h.document.body.appendChild(other);
-
-    const bubble = vi.fn();
-    h.document.addEventListener("keydown", bubble, false);
-    const closeCallsBeforeKey = H.windowApi.onCloseRequested.mock.calls.length;
-    const event = new FakeEvent("keydown", {
-      key: "w",
-      ...(mod === "Meta" ? { metaKey: true } : { ctrlKey: true }),
-    });
-    h.document.dispatchEvent(event);
-
-    expect(event.defaultPrevented).toBe(true);
-    expect(bubble).not.toHaveBeenCalled();
-    expect(modal.classList.contains("open")).toBe(false);
-    expect(other.classList.contains("open")).toBe(true);
-    // 快捷键不得触发新的 close-requested 或打开退出确认弹窗。
-    expect(H.windowApi.onCloseRequested.mock.calls.length).toBe(closeCallsBeforeKey);
-    expect(exitMask(h.document)!.classList.contains("open")).toBe(false);
-  });
-
-  it("设置未打开时 Ctrl+W 不拦截，交给正常退出确认链路", async () => {
-    const h = makeHarness({ tauri: true });
-    await loadBridge(h, true);
-    const modal = settingsModal(h, false);
+    settingsModal(h, false);
 
     const bubble = vi.fn();
     h.document.addEventListener("keydown", bubble, false);
@@ -610,7 +630,99 @@ describe("设置弹窗 Cmd/Ctrl+W 拦截", () => {
 
     expect(event.defaultPrevented).toBe(false);
     expect(bubble).toHaveBeenCalledTimes(1);
-    expect(modal.classList.contains("open")).toBe(false);
+    expect(H.windowApi.close).not.toHaveBeenCalled();
+  });
+
+  it("Windows：无弹窗时 Ctrl+W 走 getCurrentWindow().close() 并阻止默认与冒泡", async () => {
+    const h = makeHarness({ tauri: true });
+    await loadBridge(h, true);
+    settingsModal(h, false);
+
+    const bubble = vi.fn();
+    h.document.addEventListener("keydown", bubble, false);
+    const event = new FakeEvent("keydown", { key: "w", ctrlKey: true });
+    h.document.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(event.immediateStopped).toBe(true);
+    expect(bubble).not.toHaveBeenCalled();
+    // 与标题栏 X 同一入口：close() 触发 Rust CloseRequested 分流，不 destroy / 不自行 emit。
+    await vi.waitFor(() => expect(H.windowApi.close).toHaveBeenCalledTimes(1));
+    expect(H.getCurrentWindow).toHaveBeenCalled();
+    expect(H.windowApi.destroy).not.toHaveBeenCalled();
+    expect(closeBehaviorMask(h.document)).toBeNull();
+  });
+
+  it("Windows：helpModal 打开时 Ctrl+W 只关使用说明，不关窗口也不弹退出确认", async () => {
+    const h = makeHarness({ tauri: true });
+    await loadBridge(h, true);
+    const help = openModal(h, "helpModal");
+
+    const bubble = vi.fn();
+    h.document.addEventListener("keydown", bubble, false);
+    const event = new FakeEvent("keydown", { key: "w", ctrlKey: true });
+    h.document.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(event.immediateStopped).toBe(true);
+    expect(bubble).not.toHaveBeenCalled();
+    expect(help.classList.contains("open")).toBe(false);
+    expect(H.windowApi.close).not.toHaveBeenCalled();
+    expect(H.windowApi.destroy).not.toHaveBeenCalled();
+    expect(closeBehaviorMask(h.document)).toBeNull();
+  });
+
+  it("Windows：settingsModal 与 helpModal 同时打开时只关 DOM 顺序最后一个", async () => {
+    const h = makeHarness({ tauri: true });
+    await loadBridge(h, true);
+    // index.html 中 #helpModal(851) 在 #settingsModal(935) 之前，settings 才是顶层。
+    const help = openModal(h, "helpModal");
+    const settings = openModal(h, "settingsModal");
+
+    const event = new FakeEvent("keydown", { key: "w", ctrlKey: true });
+    h.document.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(settings.classList.contains("open")).toBe(false);
+    expect(help.classList.contains("open")).toBe(true);
+    expect(H.windowApi.close).not.toHaveBeenCalled();
+    expect(closeBehaviorMask(h.document)).toBeNull();
+  });
+
+  it("Windows：中文输入法 code=KeyW 且输入框聚焦时仍生效", async () => {
+    const h = makeHarness({ tauri: true });
+    await loadBridge(h, true);
+    const help = openModal(h, "helpModal");
+    const input = h.document.createElement("input");
+    h.document.body.appendChild(input);
+    input.focus();
+
+    const event = new FakeEvent("keydown", {
+      key: "Process",
+      code: "KeyW",
+      ctrlKey: true,
+      target: input,
+    });
+    h.document.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(help.classList.contains("open")).toBe(false);
+    expect(H.windowApi.close).not.toHaveBeenCalled();
+  });
+
+  it("Windows：Meta+W 不接管，交给系统", async () => {
+    const h = makeHarness({ tauri: true });
+    await loadBridge(h, true);
+    const help = openModal(h, "helpModal");
+
+    const bubble = vi.fn();
+    h.document.addEventListener("keydown", bubble, false);
+    const event = new FakeEvent("keydown", { key: "w", metaKey: true });
+    h.document.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(bubble).toHaveBeenCalledTimes(1);
+    expect(help.classList.contains("open")).toBe(true);
   });
 
   it("Esc 不受影响：设置打开时 Esc 不会被该快捷键拦截", async () => {

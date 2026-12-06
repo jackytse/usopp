@@ -525,15 +525,58 @@ function setupCloseBehaviorSetting(): void {
 }
 
 /**
- * 设置弹窗打开时，⌘W / Ctrl+W 只关闭设置弹窗，不触发窗口关闭与退出确认。
- * 使用捕获阶段确保先于原型自身 keydown 处理；弹窗未打开时完全不拦截。
+ * 可被 Ctrl+W 逐层关闭的原型弹窗；与 index.html 中带 open class 的 modal-mask 一致。
+ * 用 querySelectorAll 的 DOM 顺序定位最上层（最后打开）的弹窗，一次按键只关一层。
  */
-function setupSettingsModalShortcut(): void {
+const CLOSE_SHORTCUT_MODAL_IDS = [
+  "helpModal",
+  "settingsModal",
+  "notesModal",
+  "renameModal",
+  "deleteModal",
+] as const;
+
+/** 按 DOM 顺序取最后一个处于 open 的原型弹窗；没有则返回 null。 */
+function topOpenModal(): HTMLElement | null {
+  const selector = CLOSE_SHORTCUT_MODAL_IDS.map((id) => `#${id}`).join(", ");
+  const candidates = document.querySelectorAll<HTMLElement>(selector);
+  for (let index = candidates.length - 1; index >= 0; index -= 1) {
+    if (candidates[index].classList.contains("open")) return candidates[index];
+  }
+  return null;
+}
+
+/**
+ * ⌘W / Ctrl+W 关闭入口（仅 Tauri 注册，捕获阶段先于原型自身 keydown）：
+ * - Windows：WebView2 不把 Ctrl+W 映射为关闭窗口，这里显式接管。有 open 弹窗时只关
+ *   最上层一层（与该弹窗 X 一致地移除 open class）；无弹窗时走 getCurrentWindow().close()，
+ *   与标题栏 X 共用 Rust 的 CloseRequested → ask/tray/exit 分流，绝不 destroy/exit 或
+ *   自行 emit 退出事件绕开。输入框聚焦时同样生效。
+ * - macOS / 其它平台：保持既有语义——仅设置弹窗打开时消费该键，其余完全交给系统。
+ */
+function setupCloseShortcut(): void {
   if (!isTauri || typeof document === "undefined") return;
   document.addEventListener(
     "keydown",
     (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "w") return;
+      const key = (event.key ?? "").toLowerCase();
+      if (isWindows()) {
+        if (!event.ctrlKey || event.metaKey || (key !== "w" && event.code !== "KeyW")) return;
+        const modal = topOpenModal();
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!modal) {
+          void import("@tauri-apps/api/window")
+            .then(({ getCurrentWindow }) => getCurrentWindow().close())
+            .catch(() => {
+              // 桌面窗口不可用时静默降级，不影响页面内操作。
+            });
+          return;
+        }
+        modal.classList.remove("open");
+        return;
+      }
+      if (!(event.metaKey || event.ctrlKey) || key !== "w") return;
       const modal = document.getElementById("settingsModal");
       if (!modal || !modal.classList.contains("open")) return;
       event.preventDefault();
@@ -551,7 +594,7 @@ function setupSettingsModalShortcut(): void {
  * - 在 isTauri 块外无条件注册，浏览器预览同样生效；
  * - code 兜底中文输入法（此时 event.key 可能不再是逗号）；
  * - 弹窗已 open 则忽略，避免重复 renderSettings() 重置用户正在编辑的控件。
- * 与 setupSettingsModalShortcut()（Cmd+W 守卫、捕获阶段）键位与阶段都不同，互不干扰。
+ * 与 setupCloseShortcut()（Cmd/Ctrl+W 守卫、捕获阶段）键位与阶段都不同，互不干扰。
  */
 function setupOpenSettingsShortcut(): void {
   if (typeof document === "undefined") return;
@@ -2297,7 +2340,7 @@ if (isTauri) {
   setupCloseBehaviorSetting();
   // 托盘退出：Rust 只发事件，前端先落盘原型任务与配置再 destroy 窗口。
   void setupTrayExitListener();
-  setupSettingsModalShortcut();
+  setupCloseShortcut();
   setupWindowsWindowControls();
 }
 
