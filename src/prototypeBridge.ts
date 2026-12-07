@@ -1514,14 +1514,15 @@ function syncTask(task: PrototypeTaskLike): void {
   // 后端独立上报 terminal_listening：平台断开后 state 可能回到 IDLE，但监听端口仍在，
   // 因此以该字段为准；仅字段缺省（旧后端）时才回退按 state 推断。
   // UDP 绑定本地 socket 时后端会显式上报该位，配置页与 TCP 共用同一套状态判定。
-  // ERROR 只反映真实链路错误（例如终端读取失败），监听端口仍在运行；
-  // 此时保留原 terminalListening，绝不冒充「未开启监听」而回退灰色。
+  // ERROR 仅代表链路异常，监听位由后端显式上报决定（UDP 接收循环退出会上报 false，
+  // TCP 平台断开后仍上报 true）。旧后端缺字段时才保留原值，避免误改显示。
   const fallbackListening = state === "LISTENING" || state === "RUNNING";
   const terminalListening =
-    state === "ERROR" ? task.terminalListening : (status?.terminalListening ?? fallbackListening);
+    state === "ERROR" && status?.terminalListening == null
+      ? task.terminalListening
+      : (status?.terminalListening ?? fallbackListening);
   // 平台已连接 + 本地监听已开启即视为「转发中」；终端是否接入只影响终端状态展示。
-  // 不依赖 state === "RUNNING"，也不依赖 terminalUp：ERROR 时保留 terminalListening，
-  // 平台仍连接则依旧判定为运行中。
+  // 不依赖 state === "RUNNING"，也不依赖 terminalUp：ERROR 时同样按后端上报的监听位判定。
   const running = platformUp && terminalListening;
 
   // 运行时间用后端计时：store 的 startedAtByTab / frozenUptimeByTab 已由 status 事件

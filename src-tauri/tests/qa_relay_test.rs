@@ -177,7 +177,7 @@ async fn qa_tcp_forward_flag_off_blocks_relay_and_on_restores() {
         forward_enabled: true,
         hex_display: false,
     };
-    let mut relay = TcpRelay::new(cfg.clone(), &ctx);
+    let mut relay = TcpRelay::new(cfg.clone(), &ctx, std::env::temp_dir());
     relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
     relay.listen_terminal(local_port, &ctx).await.expect("监听终端应成功");
 
@@ -235,7 +235,7 @@ async fn qa_udp_oversize_packet_is_forwarded_complete_not_truncated() {
         forward_enabled: true,
         hex_display: false,
     };
-    let mut relay = UdpRelay::new(cfg.clone());
+    let mut relay = UdpRelay::new(cfg.clone(), std::env::temp_dir());
     relay.start(cfg, &ctx).await.expect("启动 UDP 应成功");
 
     // 从终端侧发来 6 字节，超限但仍应完整转发到平台（不截断、不丢弃）。
@@ -279,7 +279,7 @@ async fn qa_platform_drop_reports_error_without_timeout_polling() {
         hex_display: false,
     };
     let tab = TabMeta::new("qa-link-state".to_string(), "链路状态".to_string(), RelayMode::Tcp);
-    let mut instance = RelayInstance::new(&tab, EventSink::null());
+    let mut instance = RelayInstance::new(&tab, EventSink::null(), std::env::temp_dir());
 
     instance.start_tcp(cfg.clone()).await.expect("连接平台应成功");
     assert_eq!(instance.status().state, ConnState::Connected);
@@ -352,7 +352,7 @@ async fn qa_high_frequency_tcp_relay_no_loss() {
         forward_enabled: true,
         hex_display: false,
     };
-    let mut relay = TcpRelay::new(cfg.clone(), &ctx);
+    let mut relay = TcpRelay::new(cfg.clone(), &ctx, std::env::temp_dir());
     relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
     relay.listen_terminal(local_port, &ctx).await.expect("监听终端应成功");
     let mut terminal = TcpStream::connect(("127.0.0.1", local_port))
@@ -409,7 +409,7 @@ async fn qa_platform_disconnect_keeps_terminal_listening() {
         forward_enabled: true,
         hex_display: false,
     };
-    let mut relay = TcpRelay::new(cfg.clone(), &ctx);
+    let mut relay = TcpRelay::new(cfg.clone(), &ctx, std::env::temp_dir());
     relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
     // Connected 状态由上层 RelayInstance::start_tcp 上报，这里直接补齐平台位。
     ctx.status.lock().expect("锁状态应成功").platform_connected = true;
@@ -476,7 +476,7 @@ async fn qa_platform_passive_drop_clears_active_and_writer() {
         forward_enabled: true,
         hex_display: false,
     };
-    let mut relay = TcpRelay::new(cfg.clone(), &ctx);
+    let mut relay = TcpRelay::new(cfg.clone(), &ctx, std::env::temp_dir());
     relay.connect_platform(cfg.clone(), &ctx).await.expect("连接平台应成功");
     assert!(relay.is_active(), "刚连接时平台应活跃");
 

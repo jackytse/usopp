@@ -187,6 +187,71 @@ describe("异步状态事件刷新原型 UI", () => {
     expect(renderCount(renderAll)).toBe(1);
   });
 
+  it("UDP 接收循环退出上报 ERROR + 监听位 false 时，配置页监听态同步关闭", async () => {
+    const bridge = await loadBridge();
+    const id = bridge.appState.addTab("UDP");
+    bridge.markWired(id);
+
+    const task = stubTask(id);
+    task.mode = "UDP";
+    task.terminalListening = true;
+    task.platformUp = true;
+    task.running = true;
+    const renderAll = vi.fn();
+    (window as unknown as Record<string, unknown>).__usoppTasks = [task];
+    (window as unknown as Record<string, unknown>).__usoppRenderAll = renderAll;
+
+    fire("relay://status", {
+      instance_id: id,
+      state: "RUNNING",
+      platform_connected: true,
+      terminal_connected: true,
+      terminal_listening: true,
+      message: "UDP 已开启",
+    });
+    expect(task.terminalListening).toBe(true);
+
+    // 致命错误退出接收循环：后端明确上报监听位 false。
+    fire("relay://status", {
+      instance_id: id,
+      state: "ERROR",
+      platform_connected: false,
+      terminal_connected: false,
+      terminal_listening: false,
+      message: "UDP 接收失败",
+    });
+    expect(task.platformUp).toBe(false);
+    expect(task.terminalListening).toBe(false);
+    expect(task.terminalUp).toBe(false);
+    expect(task.running).toBe(false);
+    expect(renderCount(renderAll)).toBeGreaterThan(0);
+  });
+
+  it("旧后端 ERROR 缺监听位时仍保留原监听态（TCP 平台断开语义）", async () => {
+    const bridge = await loadBridge();
+    const id = bridge.appState.addTab("TCP");
+    bridge.markWired(id);
+
+    const task = stubTask(id);
+    task.terminalListening = true;
+    task.platformUp = true;
+    task.running = true;
+    (window as unknown as Record<string, unknown>).__usoppTasks = [task];
+    (window as unknown as Record<string, unknown>).__usoppRenderAll = vi.fn();
+
+    fire("relay://status", {
+      instance_id: id,
+      state: "ERROR",
+      platform_connected: false,
+      terminal_connected: false,
+      // 不带 terminal_listening：模拟旧后端。
+      message: "终端读取失败",
+    });
+    expect(task.terminalListening).toBe(true);
+    expect(task.platformUp).toBe(false);
+    expect(task.running).toBe(false);
+  });
+
   it("转发中判定只取决于平台连接与监听开启，与终端是否接入无关", async () => {
     const bridge = await loadBridge();
     const id = bridge.appState.addTab("TCP");

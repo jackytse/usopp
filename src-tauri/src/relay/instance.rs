@@ -1,5 +1,6 @@
 //! RelayInstance：单标签实例，持有 TCP 或 UDP 实现与转发开关。
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -24,7 +25,7 @@ pub struct RelayInstance {
 }
 
 impl RelayInstance {
-    pub fn new(tab: &TabMeta, sink: EventSink) -> Self {
+    pub fn new(tab: &TabMeta, sink: EventSink, log_dir: PathBuf) -> Self {
         let status = Arc::new(Mutex::new(InstanceStatus::new(tab.tab_id.clone())));
         let initial_forward = match tab.mode {
             RelayMode::Tcp => tab.tcp_config.forward_enabled,
@@ -37,8 +38,8 @@ impl RelayInstance {
             status: status.clone(),
             forward_flag: forward_flag.clone(),
         };
-        let tcp = TcpRelay::new(tab.tcp_config.clone(), &ctx);
-        let udp = UdpRelay::new(tab.udp_config.clone());
+        let tcp = TcpRelay::new(tab.tcp_config.clone(), &ctx, log_dir.clone());
+        let udp = UdpRelay::new(tab.udp_config.clone(), log_dir);
         let forward_task = ForwardTask::new(forward_flag.clone());
 
         Self {

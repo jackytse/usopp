@@ -217,8 +217,8 @@ pub fn run() {
             if let Some(recorder) = sink.recorder() {
                 app.manage(recorder);
             }
-            let store = ConfigStore::new(base_dir);
-            let manager = Arc::new(RelayManager::new(store, sink));
+            let store = ConfigStore::new(base_dir.clone());
+            let manager = Arc::new(RelayManager::new(store, sink, base_dir));
             app.manage(manager);
 
             // 防休眠状态：原生命令按边沿调用，状态对象由 AppHandle 长期持有。

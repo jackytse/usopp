@@ -6,6 +6,7 @@ pub mod instance;
 pub mod manager;
 pub mod recorder;
 pub mod tcp;
+pub mod diag_log;
 pub mod udp;
 
 use std::net::SocketAddr;

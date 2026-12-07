@@ -1,5 +1,6 @@
 //! TCP 转发：作为客户端连接平台、作为服务端监听本地端口，两条链路并发双向透传。
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -10,6 +11,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
+use super::diag_log::RelayDiagLog;
 use super::recorder::AnomalyEvent;
 use super::{lock_mutex, resolve_socket_addr, FrameSplitter, RelayContext};
 use crate::error::RelayError;
@@ -108,10 +110,13 @@ pub struct TcpRelay {
     tasks: Arc<Mutex<Vec<AbortHandle>>>,
     platform_active: Arc<AtomicBool>,
     listening: Arc<AtomicBool>,
+    /// 每任务独立诊断日志：{app_config_dir}/logs/tcp-{instance_id}.log
+    diag: RelayDiagLog,
 }
 
 impl TcpRelay {
-    pub fn new(cfg: TcpConfig, ctx: &RelayContext) -> Self {
+    pub fn new(cfg: TcpConfig, ctx: &RelayContext, log_dir: PathBuf) -> Self {
+        let diag = RelayDiagLog::new(&log_dir, &ctx.instance_id, "tcp");
         let platform_writer: TcpWriterHandle = Arc::new(tokio::sync::Mutex::new(None));
         let terminal_writer: TcpWriterHandle = Arc::new(tokio::sync::Mutex::new(None));
         let (platform_tx, mut platform_rx) = mpsc::unbounded_channel::<Vec<u8>>();
@@ -120,11 +125,17 @@ impl TcpRelay {
         // 两条长驻写入任务：手动发送与转发都通过 channel 汇入，避免多处同时持有写半流。
         let writer = platform_writer.clone();
         let writer_ctx = ctx.clone();
+        let platform_writer_diag = diag.clone();
         tokio::spawn(async move {
             while let Some(bytes) = platform_rx.recv().await {
                 let mut guard = writer.lock().await;
                 if let Some(stream) = guard.as_mut() {
                     if let Err(err) = stream.write_all(&bytes).await {
+                        platform_writer_diag.error(&format!(
+                            "PLATFORM_WRITE_FAIL bytes={} err={err} raw={:?}",
+                            bytes.len(),
+                            err.raw_os_error()
+                        ));
                         let prev = capture_prev(&writer_ctx);
                         emit_tcp_anomaly(
                             &writer_ctx,
@@ -142,11 +153,17 @@ impl TcpRelay {
 
         let writer = terminal_writer.clone();
         let writer_ctx = ctx.clone();
+        let terminal_writer_diag = diag.clone();
         tokio::spawn(async move {
             while let Some(bytes) = terminal_rx.recv().await {
                 let mut guard = writer.lock().await;
                 if let Some(stream) = guard.as_mut() {
                     if let Err(err) = stream.write_all(&bytes).await {
+                        terminal_writer_diag.error(&format!(
+                            "TERMINAL_WRITE_FAIL bytes={} err={err} raw={:?}",
+                            bytes.len(),
+                            err.raw_os_error()
+                        ));
                         let prev = capture_prev(&writer_ctx);
                         emit_tcp_anomaly(
                             &writer_ctx,
@@ -175,6 +192,7 @@ impl TcpRelay {
             tasks: Arc::new(Mutex::new(Vec::new())),
             platform_active: Arc::new(AtomicBool::new(false)),
             listening: Arc::new(AtomicBool::new(false)),
+            diag,
         }
     }
 
@@ -189,16 +207,28 @@ impl TcpRelay {
         }
         *self.platform_writer.lock().await = None;
         self.platform_active.store(false, Ordering::Relaxed);
+        self.diag.info(&format!(
+            "CONNECT_BEGIN target={}:{}",
+            cfg.platform_ip, cfg.platform_port
+        ));
 
         let addr = resolve_socket_addr(&cfg.platform_ip, cfg.platform_port, &ctx.instance_id).await?;
         let connect = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr)).await;
         let stream = match connect {
             Ok(Ok(stream)) => stream,
             Ok(Err(err)) => {
-                return Err(RelayError::connect_failed(&ctx.instance_id, &err.to_string()))
+                self.diag.error(&format!(
+                    "CONNECT_FAIL target={addr} err={err} raw={:?}",
+                    err.raw_os_error()
+                ));
+                return Err(RelayError::connect_failed(&ctx.instance_id, &err.to_string()));
             }
-            Err(_) => return Err(RelayError::connect_failed(&ctx.instance_id, "连接超时")),
+            Err(_) => {
+                self.diag.error(&format!("CONNECT_TIMEOUT target={addr}"));
+                return Err(RelayError::connect_failed(&ctx.instance_id, "连接超时"));
+            }
         };
+        self.diag.info(&format!("CONNECT_OK peer={addr}"));
 
         let (mut reader, writer) = stream.into_split();
         *self.platform_writer.lock().await = Some(writer);
@@ -211,6 +241,7 @@ impl TcpRelay {
         // 继续写进已死的 socket，Windows 上反复刷 os error 10053（WSAECONNABORTED）。
         let platform_active = self.platform_active.clone();
         let platform_writer = self.platform_writer.clone();
+        let reader_diag = self.diag.clone();
         let task = tokio::spawn(async move {
             let mut buffer = vec![0u8; 65_536];
             // TCP 字节流按 808 帧边界拆帧：转发仍发原始读取块，显示事件按完整帧逐条上报。
@@ -225,6 +256,7 @@ impl TcpRelay {
                                 &pending,
                             ));
                         }
+                        reader_diag.warn("PLATFORM_EOF platform link closed by peer");
                         // EOF 没有 io::Error，os_error 记 None；变更前状态必须在 update_status 前取。
                         let prev = capture_prev(&reader_ctx);
                         clear_platform_link(&platform_active, &platform_writer).await;
@@ -261,6 +293,10 @@ impl TcpRelay {
                         }
                     }
                     Err(err) => {
+                        reader_diag.error(&format!(
+                            "PLATFORM_READ_ERROR err={err} raw={:?}",
+                            err.raw_os_error()
+                        ));
                         let prev = capture_prev(&reader_ctx);
                         clear_platform_link(&platform_active, &platform_writer).await;
                         update_status(
@@ -297,11 +333,14 @@ impl TcpRelay {
             return Err(RelayError::already_running(&ctx.instance_id));
         }
         if port == 0 {
+            self.diag.error("LISTEN_INVALID port=0");
             return Err(RelayError::invalid_param(&ctx.instance_id, "本地监听端口不能为 0"));
         }
+        self.diag.info(&format!("LISTEN_BEGIN port={port}"));
         let listener = match TcpListener::bind(("0.0.0.0", port)).await {
             Ok(listener) => listener,
             Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                self.diag.error(&format!("LISTEN_PORT_IN_USE port={port}"));
                 let prev = capture_prev(ctx);
                 emit_tcp_anomaly(
                     ctx,
@@ -315,6 +354,10 @@ impl TcpRelay {
                 return Err(RelayError::port_in_use(&ctx.instance_id));
             }
             Err(err) => {
+                self.diag.error(&format!(
+                    "LISTEN_BIND_FAIL port={port} err={err} raw={:?}",
+                    err.raw_os_error()
+                ));
                 let prev = capture_prev(ctx);
                 emit_tcp_anomaly(
                     ctx,
@@ -329,6 +372,7 @@ impl TcpRelay {
             }
         };
         self.listening.store(true, Ordering::Relaxed);
+        self.diag.info(&format!("LISTEN_OK port={port}"));
         // 端口绑定成功即上报独立监听位，无需等终端 accept 才让前端得知监听已开启。
         update_status(
             ctx,
@@ -489,6 +533,7 @@ impl TcpRelay {
     }
 
     pub fn disconnect_platform(&self, ctx: &RelayContext) {
+        self.diag.info("PLATFORM_DISCONNECT_USER");
         // source=user：与被动异常区分，便于排查「用户主动停止」不是故障。
         // prev 必须在任何状态变更前取；emit 放到 update_status 之后，next 才是真实终态。
         let prev = capture_prev(ctx);
@@ -521,6 +566,7 @@ impl TcpRelay {
     }
 
     pub fn stop_listen(&self, ctx: &RelayContext) {
+        self.diag.info("LISTEN_STOP_USER");
         // 同上：prev 先取，emit 在 update_status 之后，保证 prev/next 证据链真实。
         let prev = capture_prev(ctx);
         if let Some(handle) = lock_mutex(&self.listener_task).take() {
@@ -555,6 +601,7 @@ impl TcpRelay {
 
     /// 停止全部链路并释放端口（写入任务随实例销毁自然结束）。
     pub async fn stop(&self, ctx: &RelayContext) {
+        self.diag.info("STOP");
         // 同上：prev 先取，emit 在 update_status 之后，保证 prev/next 证据链真实。
         let prev = capture_prev(ctx);
         let handles: Vec<AbortHandle> = lock_mutex(&self.tasks).drain(..).collect();
@@ -685,7 +732,7 @@ mod qa_anomaly_tests {
             local_listen_port: port,
             ..TcpConfig::default()
         };
-        let mut relay = TcpRelay::new(cfg, &ctx);
+        let mut relay = TcpRelay::new(cfg, &ctx, std::env::temp_dir());
 
         let err = relay
             .listen_terminal(port, &ctx)
@@ -737,7 +784,7 @@ mod qa_anomaly_tests {
         );
 
         {
-            let relay = TcpRelay::new(TcpConfig::default(), &ctx);
+            let relay = TcpRelay::new(TcpConfig::default(), &ctx, std::env::temp_dir());
             relay.stop(&ctx).await;
 
             let anomalies = recorder

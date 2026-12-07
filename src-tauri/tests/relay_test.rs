@@ -99,7 +99,7 @@ async fn tcp_relay_forwards_both_directions_and_releases_port() {
         forward_enabled: true,
         hex_display: false,
     };
-    let mut relay = TcpRelay::new(cfg.clone(), &ctx);
+    let mut relay = TcpRelay::new(cfg.clone(), &ctx, std::env::temp_dir());
     relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
     relay.listen_terminal(local_port, &ctx).await.expect("监听终端应成功");
 
@@ -163,7 +163,7 @@ async fn udp_relay_sends_to_platform_and_terminal_and_releases_port() {
         forward_enabled: true,
         hex_display: false,
     };
-    let mut relay = UdpRelay::new(cfg.clone());
+    let mut relay = UdpRelay::new(cfg.clone(), std::env::temp_dir());
     relay.start(cfg, &ctx).await.expect("启动 UDP 应成功");
     let listening_after_start = { ctx.status.lock().unwrap().terminal_listening };
     assert!(
@@ -223,7 +223,7 @@ async fn new_terminal_replacement_emits_status_event() {
         forward_enabled: true,
         hex_display: false,
     };
-    let mut relay = TcpRelay::new(cfg.clone(), &ctx);
+    let mut relay = TcpRelay::new(cfg.clone(), &ctx, std::env::temp_dir());
     relay.listen_terminal(local_port, &ctx).await.expect("监听应成功");
 
     let first = TcpStream::connect(("127.0.0.1", local_port))

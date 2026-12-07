@@ -16,10 +16,12 @@ pub struct RelayManager {
     config: tokio::sync::Mutex<PersistedConfig>,
     store: ConfigStore,
     sink: EventSink,
+    /// app_config_dir：UDP 诊断日志写在它的 logs/ 子目录下，每任务一个文件。
+    log_dir: PathBuf,
 }
 
 impl RelayManager {
-    pub fn new(store: ConfigStore, sink: EventSink) -> Self {
+    pub fn new(store: ConfigStore, sink: EventSink, log_dir: PathBuf) -> Self {
         let config = store.load().unwrap_or_else(|err| {
             eprintln!("[usopp] 读取配置失败，使用默认配置: {}", err.message);
             PersistedConfig::default()
@@ -31,6 +33,7 @@ impl RelayManager {
             config: tokio::sync::Mutex::new(config),
             store,
             sink,
+            log_dir,
         }
     }
 
@@ -42,7 +45,7 @@ impl RelayManager {
             }
             return Ok(tab.tab_id.clone());
         }
-        let instance = RelayInstance::new(tab, self.sink.clone());
+        let instance = RelayInstance::new(tab, self.sink.clone(), self.log_dir.clone());
         instances.insert(tab.tab_id.clone(), instance);
         Ok(tab.tab_id.clone())
     }

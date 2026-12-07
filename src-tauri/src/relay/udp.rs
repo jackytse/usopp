@@ -2,6 +2,7 @@
 //! 接收字节超限时完整保留并转发，仅发出 4007 提示（1 秒去重）。
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -10,6 +11,7 @@ use tokio::net::UdpSocket;
 use tokio::task::JoinHandle;
 
 use super::tcp::update_status;
+use super::diag_log::RelayDiagLog;
 use super::{lock_mutex, resolve_socket_addr, should_emit_limit_alert, RelayContext};
 use crate::error::{ErrorCode, RelayError};
 use crate::models::config::UdpConfig;
@@ -19,6 +21,16 @@ use crate::models::events::{ConnState, Direction, RelayDataEvent};
 const TERMINAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 /// 终端超时检查间隔。
 const TERMINAL_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+/// 诊断日志周期流量统计间隔（避免逐包写盘拖慢转发）。
+const DIAG_STATS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Windows 下 UDP socket 向不可达端口发包后，对端返回的 ICMP Port Unreachable
+/// 会被 Winsock 映射为下一次 recv_from / send_to 的 WSAECONNRESET (10054)。
+/// 这是瞬态错误：socket 仍然可用，后续报文照常收发。若当成链路故障终止循环，
+/// Windows 上只要平台端口暂时不可达，转发就会「自动停止」。
+fn is_transient_udp_error(err: &std::io::Error) -> bool {
+    err.raw_os_error() == Some(10054) || err.kind() == std::io::ErrorKind::ConnectionReset
+}
 
 #[derive(Clone)]
 pub struct UdpRelay {
@@ -32,10 +44,12 @@ pub struct UdpRelay {
     last_alert: Arc<Mutex<Option<Instant>>>,
     tasks: Arc<Mutex<Vec<JoinHandle<()>>>>,
     active: Arc<AtomicBool>,
+    /// app_config_dir，启动时派生本任务的独立诊断日志文件。
+    log_dir: PathBuf,
 }
 
 impl UdpRelay {
-    pub fn new(cfg: UdpConfig) -> Self {
+    pub fn new(cfg: UdpConfig, log_dir: PathBuf) -> Self {
         Self {
             cfg,
             socket: Arc::new(tokio::sync::Mutex::new(None)),
@@ -46,6 +60,7 @@ impl UdpRelay {
             last_alert: Arc::new(Mutex::new(None)),
             tasks: Arc::new(Mutex::new(Vec::new())),
             active: Arc::new(AtomicBool::new(false)),
+            log_dir,
         }
     }
 
@@ -101,6 +116,17 @@ impl UdpRelay {
         if terminal_ready {
             *lock_mutex(&self.last_terminal_seen) = Some(Instant::now());
         }
+        // 每个任务独立诊断日志：{app_config_dir}/logs/udp-{instance_id}.log
+        let diag = RelayDiagLog::new(&self.log_dir, &ctx.instance_id, "udp");
+        diag.info(&format!(
+            "START platform={}:{} local_port={} terminal={:?} forward={} limit={}",
+            cfg.platform_ip,
+            cfg.platform_port,
+            cfg.local_port,
+            terminal_addr,
+            ctx.forward_flag.load(Ordering::Relaxed),
+            cfg.recv_char_limit
+        ));
         update_status(
             ctx,
             ConnState::Running,
@@ -117,22 +143,49 @@ impl UdpRelay {
         let loop_terminal_connected = self.terminal_connected.clone();
         let limit = cfg.recv_char_limit;
         let last_alert = self.last_alert.clone();
+        let loop_diag = diag.clone();
+        let watchdog_diag = diag.clone();
         let task = tokio::spawn(async move {
             let mut buffer = vec![0u8; 65_535];
+            // 最近一次 send_to 的目标：Windows 的 10054 是延迟上报的 ICMP 错误，
+            // 必须记下它才能知道是哪个方向的转发被对端拒绝。
+            let mut last_send_target: Option<SocketAddr> = None;
+            let mut stats_start = Instant::now();
+            let (mut stats_rr, mut stats_lr, mut stats_rr_bytes, mut stats_lr_bytes) =
+                (0u64, 0u64, 0u64, 0u64);
             loop {
                 let (size, peer) = match loop_socket.recv_from(&mut buffer).await {
                     Ok(result) => result,
                     Err(err) => {
+                        // Windows: ICMP Port Unreachable → 10054。socket 仍可继续接收，
+                        // 直接 continue，不报错误事件、不改状态，避免转发被误停。
+                        if is_transient_udp_error(&err) {
+                            // 10054 是之前某次 send_to 的 ICMP 延迟回执；
+                            // 记下最近目标，才算能定位是哪个方向被对端拒绝。
+                            loop_diag.warn(&format!(
+                                "ICMP_RESET(10054) on recv ignored; last_send_target={:?} raw={:?}",
+                                last_send_target,
+                                err.raw_os_error()
+                            ));
+                            continue;
+                        }
+                        loop_diag.error(&format!(
+                            "RECV_FATAL err={err} kind={:?} raw={:?}",
+                            err.kind(),
+                            err.raw_os_error()
+                        ));
                         loop_ctx.sink.emit_error(RelayError::io_error(
                             &loop_ctx.instance_id,
                             &format!("UDP 接收失败: {err}"),
                         ));
+                        // 接收循环已退出，socket 不再被读取：显式清掉监听位，
+                        // 否则概览显示停止、配置页却仍显示「监听中」，两处状态不一致。
                         update_status(
                             &loop_ctx,
                             ConnState::Error,
                             Some(false),
                             Some(false),
-                            None,
+                            Some(false),
                             "UDP 接收失败",
                         );
                         break;
@@ -153,6 +206,12 @@ impl UdpRelay {
                 // 终端上报（LR）：动态学习地址（设备 IP/端口可能变化），刷新最后上报时间，
                 // 并把地址随事件带出供前端回填转发目标。
                 if !from_platform {
+                    let previous = *lock_mutex(&loop_terminal_addr);
+                    if previous != Some(peer) {
+                        loop_diag.info(&format!(
+                            "TERMINAL_LEARN peer={peer} previous={previous:?}"
+                        ));
+                    }
                     *lock_mutex(&loop_terminal_addr) = Some(peer);
                     *lock_mutex(&loop_last_terminal_seen) = Some(Instant::now());
                     // 终端从无到有时上报连接状态，前端据此显示「已连接」。
@@ -173,6 +232,28 @@ impl UdpRelay {
                     RelayDataEvent::with_peer(loop_ctx.instance_id.clone(), direction, &bytes, peer)
                 };
                 loop_ctx.sink.emit_data(data_event);
+
+                // 周期统计代替逐包写盘：既能看到流量趋势，又不拖慢转发。
+                match direction {
+                    Direction::RR => {
+                        stats_rr += 1;
+                        stats_rr_bytes += size as u64;
+                    }
+                    Direction::LR => {
+                        stats_lr += 1;
+                        stats_lr_bytes += size as u64;
+                    }
+                }
+                if stats_start.elapsed() >= DIAG_STATS_INTERVAL {
+                    loop_diag.info(&format!(
+                        "STATS rr={stats_rr} lr={stats_lr} rr_bytes={stats_rr_bytes} lr_bytes={stats_lr_bytes} last_send_target={last_send_target:?}"
+                    ));
+                    stats_start = Instant::now();
+                    stats_rr = 0;
+                    stats_lr = 0;
+                    stats_rr_bytes = 0;
+                    stats_lr_bytes = 0;
+                }
 
                 if limit > 0 && size > limit as usize {
                     if should_emit_limit_alert(&mut lock_mutex(&last_alert), Instant::now()) {
@@ -204,7 +285,21 @@ impl UdpRelay {
                     } else {
                         platform_addr
                     };
+                    last_send_target = Some(target);
                     if let Err(err) = loop_socket.send_to(&bytes, target).await {
+                        // 同上：10054 是上一次 ICMP 的延迟副作用，不代表本次转发链路故障。
+                        if is_transient_udp_error(&err) {
+                            loop_diag.warn(&format!(
+                                "ICMP_RESET(10054) on send ignored; target={target}"
+                            ));
+                            continue;
+                        }
+                        loop_diag.error(&format!(
+                            "SEND_FAIL target={target} dir={:?} bytes={} err={err} raw={:?}",
+                            direction,
+                            bytes.len(),
+                            err.raw_os_error()
+                        ));
                         loop_ctx.sink.emit_error(RelayError::io_error(
                             &loop_ctx.instance_id,
                             &format!("UDP 转发失败: {err}"),
@@ -241,6 +336,7 @@ impl UdpRelay {
                     None => true,
                 };
                 if expired {
+                    watchdog_diag.warn("TERMINAL_TIMEOUT terminal target cleared after 60s");
                     *lock_mutex(&watchdog_addr) = None;
                     watchdog_connected.store(false, Ordering::SeqCst);
                     update_status(
@@ -259,6 +355,7 @@ impl UdpRelay {
     }
 
     pub async fn stop(&self, ctx: &RelayContext) {
+        RelayDiagLog::new(&self.log_dir, &ctx.instance_id, "udp").info("STOP");
         self.abort_and_wait().await;
         *self.socket.lock().await = None;
         *lock_mutex(&self.platform_addr) = None;
@@ -333,5 +430,27 @@ impl UdpRelay {
 impl Drop for UdpRelay {
     fn drop(&mut self) {
         self.abort_tasks();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_transient_udp_error;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn wsaeconnreset_is_transient() {
+        // Windows 的 WSAECONNRESET；raw_os_error 在任何平台都能构造，便于跨平台验证。
+        assert!(is_transient_udp_error(&Error::from_raw_os_error(10054)));
+        assert!(is_transient_udp_error(&Error::new(
+            ErrorKind::ConnectionReset,
+            "connection reset"
+        )));
+    }
+
+    #[test]
+    fn other_io_errors_are_fatal() {
+        assert!(!is_transient_udp_error(&Error::new(ErrorKind::Other, "io failure")));
+        assert!(!is_transient_udp_error(&Error::from_raw_os_error(10061))); // WSAECONNREFUSED
     }
 }
