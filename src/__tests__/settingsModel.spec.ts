@@ -2,7 +2,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { createDefaultSettings, type GlobalSettings } from "@/types/relay";
+import { createDefaultSettings, createTcpConfig, type GlobalSettings } from "@/types/relay";
 import { useSettingsStore } from "@/stores/settings";
 import { useAppState } from "@/stores/appState";
 import {
@@ -26,6 +26,12 @@ const LEGACY = {
 describe("设置数据模型与兼容归一", () => {
   beforeEach(() => setActivePinia(createPinia()));
 
+  it("TCP 任务默认开启断线自动重连，且可由全局设置关闭", () => {
+    expect(createDefaultSettings().autoReconnect).toBe(true);
+    expect(createTcpConfig().autoReconnect).toBe(true);
+    expect(createTcpConfig(true, false).autoReconnect).toBe(false);
+  });
+
   it("20 字段默认值与唯一默认源一致", () => {
     const defaults = createDefaultSettings();
     expect(Object.keys(defaults)).toHaveLength(20);
@@ -45,7 +51,7 @@ describe("设置数据模型与兼容归一", () => {
       noSleep: true,
       proxy: "direct",
       defaultMode: "TCP",
-      autoReconnect: false,
+      autoReconnect: true,
       theme: "light",
       compactMode: false,
       showSystemEvents: true,

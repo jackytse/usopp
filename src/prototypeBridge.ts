@@ -816,14 +816,23 @@ function readTarget(value: unknown): "platform" | "terminal" | null {
   return value === "platform" || value === "terminal" ? value : null;
 }
 
-function readSendPayload(
-  payload: unknown,
-): { target: "platform" | "terminal"; text: string } | null {
+/**
+ * 手动发送载荷。encoding 缺省 ascii：历史调用方只传 { target, text } 时行为不变。
+ * 导出仅供契约单测使用，运行时行为与内部调用完全一致。
+ */
+export interface SendPayload {
+  target: "platform" | "terminal";
+  text: string;
+  encoding: "ascii" | "hex";
+}
+
+export function readSendPayload(payload: unknown): SendPayload | null {
   if (typeof payload !== "object" || payload === null) return null;
-  const candidate = payload as { target?: unknown; text?: unknown };
+  const candidate = payload as { target?: unknown; text?: unknown; encoding?: unknown };
   const target = readTarget(candidate.target);
   if (!target) return null;
-  return { target, text: toStringValue(candidate.text) };
+  const encoding = candidate.encoding === "hex" ? "hex" : "ascii";
+  return { target, text: toStringValue(candidate.text), encoding };
 }
 
 /**
@@ -1900,8 +1909,8 @@ async function perform(
       } else {
         ok =
           send.target === "platform"
-            ? await appState.sendToPlatform(task.id, send.text)
-            : await appState.sendToTerminal(task.id, send.text);
+            ? await appState.sendToPlatform(task.id, send.text, send.encoding)
+            : await appState.sendToTerminal(task.id, send.text, send.encoding);
         syncTask(task);
       }
       break;

@@ -95,6 +95,25 @@ async fn clear_platform_link(active: &AtomicBool, writer: &TcpWriterHandle) {
     *writer.lock().await = None;
 }
 
+/// 平台链路的全部共享句柄。抽出成独立结构，让「断连后的重连 task」能持有
+/// 与 connect_platform 相同的能力，而不依赖 &mut self（reader 已在 spawn 闭包里）。
+#[derive(Clone)]
+struct PlatformLink {
+    writer: TcpWriterHandle,
+    reader: Arc<Mutex<Option<AbortHandle>>>,
+    active: Arc<AtomicBool>,
+    connected_at: Arc<Mutex<Option<Instant>>>,
+    last_activity: Arc<Mutex<Option<Instant>>>,
+    /// 用户是否允许重连：主动 disconnect/stop 时置 false，阻止断连后的自动重连。
+    reconnect_enabled: Arc<AtomicBool>,
+    /// 当前重连 task 句柄，避免重复拉起。
+    reconnect_task: Arc<Mutex<Option<AbortHandle>>>,
+    /// 所有 task 句柄（供 stop 统一 abort），首次连接与重连共用。
+    tasks: Arc<Mutex<Vec<AbortHandle>>>,
+    terminal_tx: mpsc::UnboundedSender<Vec<u8>>,
+    diag: RelayDiagLog,
+}
+
 #[derive(Clone)]
 pub struct TcpRelay {
     cfg: TcpConfig,
@@ -114,6 +133,8 @@ pub struct TcpRelay {
     /// 判断是否为对端空闲超时（诊断日志可读信息，不参与任何控制流）。
     platform_connected_at: Arc<Mutex<Option<Instant>>>,
     platform_last_activity: Arc<Mutex<Option<Instant>>>,
+    /// 平台链路共享句柄（供重连 task 使用）。
+    link: PlatformLink,
     /// 每任务独立诊断日志：{app_config_dir}/logs/tcp-{instance_id}.log
     diag: RelayDiagLog,
 }
@@ -128,6 +149,22 @@ impl TcpRelay {
         // 诊断用时间戳：连接时刻与最后活动时刻，spawn 的任务与 Self 共享同一份。
         let connected_at: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
         let last_activity: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+        let platform_reader: Arc<Mutex<Option<AbortHandle>>> = Arc::new(Mutex::new(None));
+        let reconnect_enabled = Arc::new(AtomicBool::new(cfg.auto_reconnect));
+        let reconnect_task: Arc<Mutex<Option<AbortHandle>>> = Arc::new(Mutex::new(None));
+        let tasks: Arc<Mutex<Vec<AbortHandle>>> = Arc::new(Mutex::new(Vec::new()));
+        let link = PlatformLink {
+            writer: platform_writer.clone(),
+            reader: platform_reader.clone(),
+            active: Arc::new(AtomicBool::new(false)),
+            connected_at: connected_at.clone(),
+            last_activity: last_activity.clone(),
+            reconnect_enabled: reconnect_enabled.clone(),
+            reconnect_task: reconnect_task.clone(),
+            tasks: tasks.clone(),
+            terminal_tx: terminal_tx.clone(),
+            diag: diag.clone(),
+        };
 
         // 两条长驻写入任务：手动发送与转发都通过 channel 汇入，避免多处同时持有写半流。
         let writer = platform_writer.clone();
@@ -211,81 +248,190 @@ impl TcpRelay {
             terminal_writer,
             platform_tx,
             terminal_tx,
-            platform_reader: Arc::new(Mutex::new(None)),
+            platform_reader,
             terminal_reader: Arc::new(Mutex::new(None)),
             listener_task: Arc::new(Mutex::new(None)),
-            tasks: Arc::new(Mutex::new(Vec::new())),
-            platform_active: Arc::new(AtomicBool::new(false)),
+            tasks,
+            platform_active: link.active.clone(),
             listening: Arc::new(AtomicBool::new(false)),
             platform_connected_at: connected_at,
             platform_last_activity: last_activity,
+            link,
             diag,
         }
     }
 
-    /// 连接平台并完成读半流转发循环注册。
-    pub async fn connect_platform(
-        &mut self,
+    /// 平台链路被动断开后尝试自动重连。由 reader task 在断连时调用。
+    ///
+    /// 重连条件：配置开启 auto_reconnect 且用户未主动断开（reconnect_enabled=true）。
+    /// 退避：1s → 3s → 5s → 10s → 30s（上限），避免平台故障时高频冲击。
+    /// 每次尝试/成功/失败都写诊断日志与异常事件，便于回溯断开原因与恢复过程。
+    fn spawn_reconnect_from_link(
+        link: &PlatformLink,
+        cfg: &TcpConfig,
+        ctx: &RelayContext,
+        reason: &str,
+    ) {
+        if !cfg.auto_reconnect {
+            link.diag.info(&format!(
+                "RECONNECT_SKIP reason={reason} (auto_reconnect=false)"
+            ));
+            return;
+        }
+        // 用户主动断开后禁止重连：即使断连事件晚到也不再拉起。
+        if !link.reconnect_enabled.load(Ordering::Relaxed) {
+            link.diag.info(&format!("RECONNECT_SKIP reason={reason} (user_disabled)"));
+            return;
+        }
+        // 已有重连 task 在跑则不重复拉起。
+        {
+            let guard = lock_mutex(&link.reconnect_task);
+            if guard.is_some() {
+                link.diag.info(&format!("RECONNECT_SKIP reason={reason} (already_running)"));
+                return;
+            }
+        }
+        let link_for_task = link.clone();
+        let cfg = cfg.clone();
+        let ctx = ctx.clone();
+        let reason = reason.to_string();
+        let task = tokio::spawn(async move {
+            Self::reconnect_loop(link_for_task, cfg, ctx, reason).await;
+        });
+        *lock_mutex(&link.reconnect_task) = Some(task.abort_handle());
+    }
+
+    /// 重连循环本体（静态：只持有可 clone 的句柄，不依赖 &mut self）。
+    async fn reconnect_loop(link: PlatformLink, cfg: TcpConfig, ctx: RelayContext, reason: String) {
+        const BACKOFF_MS: &[u64] = &[1_000, 3_000, 5_000, 10_000, 30_000];
+        let mut attempt = 0u32;
+        link.diag.info(&format!(
+            "RECONNECT_BEGIN reason={reason} target={}:{} auto=true",
+            cfg.platform_ip, cfg.platform_port
+        ));
+        loop {
+            if !link.reconnect_enabled.load(Ordering::Relaxed) {
+                link.diag.info("RECONNECT_ABORT user_disabled");
+                break;
+            }
+            let delay = BACKOFF_MS[(attempt as usize).min(BACKOFF_MS.len() - 1)];
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            attempt += 1;
+            if !link.reconnect_enabled.load(Ordering::Relaxed) {
+                link.diag.info("RECONNECT_ABORT user_disabled_during_backoff");
+                break;
+            }
+
+            let prev = capture_prev(&ctx);
+            link.diag.info(&format!(
+                "RECONNECT_TRY attempt={attempt} delay_ms={delay} target={}:{}",
+                cfg.platform_ip, cfg.platform_port
+            ));
+
+            let addr = match resolve_socket_addr(&cfg.platform_ip, cfg.platform_port, &ctx.instance_id).await {
+                Ok(addr) => addr,
+                Err(err) => {
+                    link.diag.error(&format!("RECONNECT_RESOLVE_FAIL attempt={attempt} err={}", err.message));
+                    emit_tcp_anomaly(
+                        &ctx,
+                        &prev,
+                        "TCP_RECONNECT_RESOLVE_FAIL",
+                        "error",
+                        "platform",
+                        None,
+                        &format!("重连地址解析失败: {}", err.message),
+                    );
+                    continue;
+                }
+            };
+            let connect = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr)).await;
+            let stream = match connect {
+                Ok(Ok(stream)) => stream,
+                Ok(Err(err)) => {
+                    link.diag.error(&format!(
+                        "RECONNECT_FAIL attempt={attempt} err={err} raw={:?}",
+                        err.raw_os_error()
+                    ));
+                    emit_tcp_anomaly(
+                        &ctx,
+                        &prev,
+                        "TCP_RECONNECT_FAIL",
+                        "error",
+                        "platform",
+                        err.raw_os_error(),
+                        &format!("自动重连失败: {err}"),
+                    );
+                    continue;
+                }
+                Err(_) => {
+                    link.diag.error(&format!("RECONNECT_TIMEOUT attempt={attempt}"));
+                    emit_tcp_anomaly(
+                        &ctx,
+                        &prev,
+                        "TCP_RECONNECT_TIMEOUT",
+                        "error",
+                        "platform",
+                        None,
+                        "自动重连超时",
+                    );
+                    continue;
+                }
+            };
+
+            // 连上了：重建读写半流与状态。reader 的注册交给 start_reader_task，
+            // 后者会在再次断连时重新拉起本重连循环。
+            let (reader, writer) = stream.into_split();
+            *link.writer.lock().await = Some(writer);
+            link.active.store(true, Ordering::Relaxed);
+            let now = Instant::now();
+            *lock_mutex(&link.connected_at) = Some(now);
+            *lock_mutex(&link.last_activity) = Some(now);
+            link.diag.info(&format!(
+                "RECONNECT_OK attempt={attempt} peer={addr}"
+            ));
+            update_status(
+                &ctx,
+                ConnState::Connected,
+                Some(true),
+                None,
+                None,
+                "平台服务器已连接（自动重连）",
+            );
+            emit_tcp_anomaly(
+                &ctx,
+                &prev,
+                "TCP_RECONNECT_OK",
+                "system",
+                "platform",
+                None,
+                &format!("自动重连成功，尝试 {attempt} 次"),
+            );
+            // 启动新 reader：后续若再断连，会再次触发本重连循环。
+            Self::start_reader_task(link.clone(), reader, cfg, &ctx);
+            *lock_mutex(&link.reconnect_task) = None;
+            return;
+        }
+        // 循环因用户禁用而退出。
+        *lock_mutex(&link.reconnect_task) = None;
+    }
+
+    /// 启动平台 reader task；断连时清链路并按配置触发自动重连。
+    /// connect_platform 与 reconnect_loop 共用，避免两处重复实现断开语义。
+    fn start_reader_task(
+        link: PlatformLink,
+        mut reader: tokio::net::tcp::OwnedReadHalf,
         cfg: TcpConfig,
         ctx: &RelayContext,
-    ) -> Result<(), RelayError> {
-        if let Some(handle) = lock_mutex(&self.platform_reader).take() {
-            // 重复 connect 会无声 abort 旧 reader——这是「连接自动断开」的嫌疑路径之一。
-            // 记录旧连接存活时长，便于区分「用户重连」与「内部重复调用顶掉连接」。
-            let old_age = lock_mutex(&self.platform_connected_at)
-                .map(|started| started.elapsed())
-                .map(|d| d.as_millis())
-                .unwrap_or(0);
-            self.diag.warn(&format!(
-                "CONNECT_SUPERSEDE old_age_ms={old_age} (old reader aborted)"
-            ));
-            handle.abort();
-        }
-        let was_active = self.platform_active.load(Ordering::Relaxed);
-        *self.platform_writer.lock().await = None;
-        self.platform_active.store(false, Ordering::Relaxed);
-        *lock_mutex(&self.platform_connected_at) = None;
-        *lock_mutex(&self.platform_last_activity) = None;
-        self.diag.info(&format!(
-            "CONNECT_BEGIN target={}:{} was_active={}",
-            cfg.platform_ip, cfg.platform_port, was_active
-        ));
-
-        let addr = resolve_socket_addr(&cfg.platform_ip, cfg.platform_port, &ctx.instance_id).await?;
-        let connect = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr)).await;
-        let stream = match connect {
-            Ok(Ok(stream)) => stream,
-            Ok(Err(err)) => {
-                self.diag.error(&format!(
-                    "CONNECT_FAIL target={addr} err={err} raw={:?}",
-                    err.raw_os_error()
-                ));
-                return Err(RelayError::connect_failed(&ctx.instance_id, &err.to_string()));
-            }
-            Err(_) => {
-                self.diag.error(&format!("CONNECT_TIMEOUT target={addr}"));
-                return Err(RelayError::connect_failed(&ctx.instance_id, "连接超时"));
-            }
-        };
-        self.diag.info(&format!("CONNECT_OK peer={addr}"));
-
-        let (mut reader, writer) = stream.into_split();
-        *self.platform_writer.lock().await = Some(writer);
-        self.platform_active.store(true, Ordering::Relaxed);
-        let now = Instant::now();
-        *lock_mutex(&self.platform_connected_at) = Some(now);
-        *lock_mutex(&self.platform_last_activity) = Some(now);
-        self.cfg = cfg;
-
+    ) {
         let reader_ctx = ctx.clone();
-        let terminal_tx = self.terminal_tx.clone();
-        // 断连清理需要这两个句柄：只上报状态而不清活跃位/写半流，会让后续终端数据
-        // 继续写进已死的 socket，Windows 上反复刷 os error 10053（WSAECONNABORTED）。
-        let platform_active = self.platform_active.clone();
-        let platform_writer = self.platform_writer.clone();
-        let platform_connected_at = self.platform_connected_at.clone();
-        let platform_last_activity = self.platform_last_activity.clone();
-        let reader_diag = self.diag.clone();
+        let platform_active = link.active.clone();
+        let platform_writer = link.writer.clone();
+        let platform_connected_at = link.connected_at.clone();
+        let platform_last_activity = link.last_activity.clone();
+        let reader_diag = link.diag.clone();
+        let terminal_tx = link.terminal_tx.clone();
+        let reconnect_link = link.clone();
+        let reconnect_cfg = cfg.clone();
         let task = tokio::spawn(async move {
             // 断连诊断：存活时长与最后一次读活动距今时长，用于识别对端空闲超时。
             let link_stats = || {
@@ -300,7 +446,6 @@ impl TcpRelay {
                 (age, idle)
             };
             let mut buffer = vec![0u8; 65_536];
-            // TCP 字节流按 808 帧边界拆帧：转发仍发原始读取块，显示事件按完整帧逐条上报。
             let mut splitter = FrameSplitter::new();
             loop {
                 match reader.read(&mut buffer).await {
@@ -316,7 +461,6 @@ impl TcpRelay {
                         reader_diag.warn(&format!(
                             "PLATFORM_EOF peer_closed age_ms={age_ms} idle_ms={idle_ms}"
                         ));
-                        // EOF 没有 io::Error，os_error 记 None；变更前状态必须在 update_status 前取。
                         let prev = capture_prev(&reader_ctx);
                         clear_platform_link(&platform_active, &platform_writer).await;
                         update_status(
@@ -336,6 +480,8 @@ impl TcpRelay {
                             None,
                             "服务器端 … 已经断开",
                         );
+                        // 被动断开：按配置触发自动重连（用户主动断开时 reconnect_enabled=false）。
+                        Self::spawn_reconnect_from_link(&reconnect_link, &reconnect_cfg, &reader_ctx, "PLATFORM_EOF");
                         break;
                     }
                     Ok(size) => {
@@ -377,14 +523,75 @@ impl TcpRelay {
                             err.raw_os_error(),
                             &format!("平台读取失败: {err}"),
                         );
+                        Self::spawn_reconnect_from_link(&reconnect_link, &reconnect_cfg, &reader_ctx, "PLATFORM_READ_ERROR");
                         break;
                     }
                 }
             }
         });
         let handle = task.abort_handle();
-        *lock_mutex(&self.platform_reader) = Some(handle.clone());
-        lock_mutex(&self.tasks).push(handle);
+        *lock_mutex(&link.reader) = Some(handle.clone());
+        lock_mutex(&link.tasks).push(handle);
+    }
+
+    /// 连接平台并完成读半流转发循环注册。
+    pub async fn connect_platform(
+        &mut self,
+        cfg: TcpConfig,
+        ctx: &RelayContext,
+    ) -> Result<(), RelayError> {
+        // 显式连接（用户点击/首次启动）表示用户希望保持链路，重新允许自动重连。
+        self.link.reconnect_enabled.store(cfg.auto_reconnect, Ordering::Relaxed);
+        if let Some(handle) = lock_mutex(&self.platform_reader).take() {
+            // 重复 connect 会无声 abort 旧 reader——这是「连接自动断开」的嫌疑路径之一。
+            // 记录旧连接存活时长，便于区分「用户重连」与「内部重复调用顶掉连接」。
+            let old_age = lock_mutex(&self.platform_connected_at)
+                .map(|started| started.elapsed())
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            self.diag.warn(&format!(
+                "CONNECT_SUPERSEDE old_age_ms={old_age} (old reader aborted)"
+            ));
+            handle.abort();
+        }
+        let was_active = self.platform_active.load(Ordering::Relaxed);
+        *self.platform_writer.lock().await = None;
+        self.platform_active.store(false, Ordering::Relaxed);
+        *lock_mutex(&self.platform_connected_at) = None;
+        *lock_mutex(&self.platform_last_activity) = None;
+        self.diag.info(&format!(
+            "CONNECT_BEGIN target={}:{} was_active={}",
+            cfg.platform_ip, cfg.platform_port, was_active
+        ));
+
+        let addr = resolve_socket_addr(&cfg.platform_ip, cfg.platform_port, &ctx.instance_id).await?;
+        let connect = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr)).await;
+        let stream = match connect {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(err)) => {
+                self.diag.error(&format!(
+                    "CONNECT_FAIL target={addr} err={err} raw={:?}",
+                    err.raw_os_error()
+                ));
+                return Err(RelayError::connect_failed(&ctx.instance_id, &err.to_string()));
+            }
+            Err(_) => {
+                self.diag.error(&format!("CONNECT_TIMEOUT target={addr}"));
+                return Err(RelayError::connect_failed(&ctx.instance_id, "连接超时"));
+            }
+        };
+        self.diag.info(&format!("CONNECT_OK peer={addr}"));
+
+        let (reader, writer) = stream.into_split();
+        *self.platform_writer.lock().await = Some(writer);
+        self.platform_active.store(true, Ordering::Relaxed);
+        let now = Instant::now();
+        *lock_mutex(&self.platform_connected_at) = Some(now);
+        *lock_mutex(&self.platform_last_activity) = Some(now);
+        self.cfg = cfg.clone();
+
+        // 统一走 start_reader_task：首次连接与自动重连共用同一套断连语义。
+        Self::start_reader_task(self.link.clone(), reader, cfg, ctx);
         Ok(())
     }
 
@@ -594,6 +801,12 @@ impl TcpRelay {
     }
 
     pub fn disconnect_platform(&self, ctx: &RelayContext) {
+        // 用户主动断开：先关掉重连开关并取消在途重连，避免刚断开又自动连上。
+        self.link.reconnect_enabled.store(false, Ordering::Relaxed);
+        if let Some(handle) = lock_mutex(&self.link.reconnect_task).take() {
+            handle.abort();
+            self.diag.info("RECONNECT_ABORT user_disconnect");
+        }
         let age_ms = lock_mutex(&self.platform_connected_at)
             .map(|v| v.elapsed().as_millis())
             .unwrap_or(0);
@@ -669,6 +882,10 @@ impl TcpRelay {
 
     /// 停止全部链路并释放端口（写入任务随实例销毁自然结束）。
     pub async fn stop(&self, ctx: &RelayContext) {
+        self.link.reconnect_enabled.store(false, Ordering::Relaxed);
+        if let Some(handle) = lock_mutex(&self.link.reconnect_task).take() {
+            handle.abort();
+        }
         self.diag.info("STOP");
         // 同上：prev 先取，emit 在 update_status 之后，保证 prev/next 证据链真实。
         let prev = capture_prev(ctx);

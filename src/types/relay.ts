@@ -27,6 +27,8 @@ export interface TcpConfig {
   localListenPort: number;
   forwardEnabled: boolean;
   hexDisplay: boolean;
+  /** 平台链路异常断开后自动重连，默认开启。 */
+  autoReconnect: boolean;
 }
 
 export interface UdpConfig {
@@ -161,7 +163,7 @@ export interface PersistedConfig {
   sendHistory: SendHistoryEntry[];
 }
 
-export function createTcpConfig(forwardEnabled = true): TcpConfig {
+export function createTcpConfig(forwardEnabled = true, autoReconnect = true): TcpConfig {
   return {
     platformIp: "",
     platformUrl: "",
@@ -169,6 +171,7 @@ export function createTcpConfig(forwardEnabled = true): TcpConfig {
     localListenPort: 0,
     forwardEnabled,
     hexDisplay: false,
+    autoReconnect,
   };
 }
 
@@ -205,7 +208,7 @@ export function createDefaultSettings(): GlobalSettings {
     noSleep: true,
     proxy: "direct",
     defaultMode: "TCP",
-    autoReconnect: false,
+    autoReconnect: true,
     theme: "light",
     compactMode: false,
     showSystemEvents: true,

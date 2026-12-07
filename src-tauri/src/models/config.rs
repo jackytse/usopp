@@ -32,6 +32,13 @@ pub struct TcpConfig {
     pub local_listen_port: u16,
     pub forward_enabled: bool,
     pub hex_display: bool,
+    /// 平台链路异常断开后是否自动重连（默认开启；老配置缺省值兼容为 true）。
+    #[serde(default = "default_auto_reconnect")]
+    pub auto_reconnect: bool,
+}
+
+fn default_auto_reconnect() -> bool {
+    true
 }
 
 impl Default for TcpConfig {
@@ -43,6 +50,7 @@ impl Default for TcpConfig {
             local_listen_port: 0,
             forward_enabled: true,
             hex_display: false,
+            auto_reconnect: true,
         }
     }
 }
@@ -164,7 +172,7 @@ pub struct GlobalSettings {
     pub proxy: String,
     #[serde(default = "default_mode")]
     pub default_mode: String,
-    #[serde(default = "default_false")]
+    #[serde(default = "default_true")]
     pub auto_reconnect: bool,
     #[serde(default = "default_theme")]
     pub theme: String,
@@ -196,7 +204,7 @@ impl Default for GlobalSettings {
             no_sleep: true,
             proxy: default_proxy(),
             default_mode: default_mode(),
-            auto_reconnect: false,
+            auto_reconnect: true,
             theme: default_theme(),
             compact_mode: false,
             show_system_events: true,

@@ -29,8 +29,9 @@ const ENGINE_SOURCE = readFileSync(ENGINE_PATH, "utf8");
 // 使用说明弹窗按当前实现更新过时文案（分页/虚拟滚动、UDP 目标与状态栏、协议切换、
 // 手动发送无复选框、FAQ 无「是否转发」开关），并补充「⑥ 窗口与语言」后再次同步更新。
 // 托盘菜单文案改「显示窗口」后静态文本同步更新。
+// 手动发送区新增「发送格式」切换控件（含 ASCII/HEX 选项与提示文案）后再次同步更新。
 const BASELINE_STATIC_TEXT_SHA256 =
-  "1141c2aabd6b9712ff6d6921b10f5632ced72d51dd2592de27fe5b168e596338";
+  "edbc8fd0a7704f7a41b34fcec3540a09617c4478f9548dd99ebca59e829d4ab8";
 /** HEAD 中 54 个 WIRED 锚点的有序指纹（27 对 BEGIN/END）。 */
 const BASELINE_WIRED_SEQUENCE =
   "BEGIN:toggleRunStaticLabel END:toggleRunStaticLabel " +

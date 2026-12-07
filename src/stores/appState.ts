@@ -27,7 +27,8 @@ import type {
 } from "@/types/views";
 import { createChartSeries, createSendDrafts } from "@/types/views";
 import type { RuntimeSnapshotPayload, RuntimeSystemEventPayload } from "@/types/runtime";
-import { hexToBytes } from "@/utils/format";
+import { formatHex, hexToBytes } from "@/utils/format";
+import { encodeSendPayload, type SendEncoding } from "@/utils/hexPayload";
 import { bucketStartOf, pruneBuckets, upsertBucket, upsertConnectionBucket } from "@/utils/chart";
 import { createDemoFixture } from "@/utils/demoData";
 import { invokeCommand } from "@/utils/ipc";
@@ -485,7 +486,7 @@ export const useAppState = defineStore("appState", () => {
 
   function addTab(mode: RelayMode = "TCP"): string {
     const tabId = newTabId();
-    const tcpConfig = createTcpConfig(settings.forwardDefault);
+    const tcpConfig = createTcpConfig(settings.forwardDefault, settings.autoReconnect);
     const udpConfig = createUdpConfig(settings.forwardDefault);
     tcpConfig.hexDisplay = settings.hexDisplayDefault;
     udpConfig.hexDisplay = settings.hexDisplayDefault;
@@ -1211,13 +1212,28 @@ export const useAppState = defineStore("appState", () => {
     return startUdp(tab.tabId, { ...tab.udpConfig });
   }
 
-  async function sendToPlatform(tabId: string, text: string): Promise<boolean> {
-    const bytes = Array.from(new TextEncoder().encode(text));
+  /**
+   * 按编码转换手动发送输入；解析失败只写 lastError，绝不落历史或发命令。
+   * encoding 省略时走 ASCII，保持历史调用方行为不变。
+   */
+  async function sendToPlatform(
+    tabId: string,
+    text: string,
+    encoding: SendEncoding = "ascii",
+  ): Promise<boolean> {
+    const decoded = encodeSendPayload(text, encoding);
+    if (!decoded.ok) {
+      pushError(4006, decoded.error, tabId);
+      return false;
+    }
+    const bytes = decoded.bytes;
+    // 历史统一存十六进制字节，便于协议调试；ASCII/HEX 两种模式显示口径一致。
+    const content = formatHex(bytes);
     if (demoGuard("发送至平台")) {
       appendSendHistory({
         instanceId: tabId,
         target: "platform",
-        content: text,
+        content,
         timestampMs: Date.now(),
       });
       appendData({
@@ -1240,19 +1256,29 @@ export const useAppState = defineStore("appState", () => {
     appendSendHistory({
       instanceId: tabId,
       target: "platform",
-      content: text,
+      content,
       timestampMs: Date.now(),
     });
     return true;
   }
 
-  async function sendToTerminal(tabId: string, text: string): Promise<boolean> {
-    const bytes = Array.from(new TextEncoder().encode(text));
+  async function sendToTerminal(
+    tabId: string,
+    text: string,
+    encoding: SendEncoding = "ascii",
+  ): Promise<boolean> {
+    const decoded = encodeSendPayload(text, encoding);
+    if (!decoded.ok) {
+      pushError(4006, decoded.error, tabId);
+      return false;
+    }
+    const bytes = decoded.bytes;
+    const content = formatHex(bytes);
     if (demoGuard("发送至终端")) {
       appendSendHistory({
         instanceId: tabId,
         target: "terminal",
-        content: text,
+        content,
         timestampMs: Date.now(),
       });
       appendData({
@@ -1275,7 +1301,7 @@ export const useAppState = defineStore("appState", () => {
     appendSendHistory({
       instanceId: tabId,
       target: "terminal",
-      content: text,
+      content,
       timestampMs: Date.now(),
     });
     return true;

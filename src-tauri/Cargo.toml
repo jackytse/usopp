@@ -1,6 +1,6 @@
 [package]
 name = "usopp"
-version = "0.1.11"
+version = "0.1.12"
 description = "TCP/UDP 数据中转工具"
 authors = ["usopp"]
 edition = "2021"

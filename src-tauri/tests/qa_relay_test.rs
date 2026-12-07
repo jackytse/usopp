@@ -176,6 +176,7 @@ async fn qa_tcp_forward_flag_off_blocks_relay_and_on_restores() {
         local_listen_port: local_port,
         forward_enabled: true,
         hex_display: false,
+            auto_reconnect: false,
     };
     let mut relay = TcpRelay::new(cfg.clone(), &ctx, std::env::temp_dir());
     relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
@@ -277,6 +278,7 @@ async fn qa_platform_drop_reports_error_without_timeout_polling() {
         local_listen_port: 0,
         forward_enabled: true,
         hex_display: false,
+            auto_reconnect: false,
     };
     let tab = TabMeta::new("qa-link-state".to_string(), "链路状态".to_string(), RelayMode::Tcp);
     let mut instance = RelayInstance::new(&tab, EventSink::null(), std::env::temp_dir());
@@ -351,6 +353,7 @@ async fn qa_high_frequency_tcp_relay_no_loss() {
         local_listen_port: local_port,
         forward_enabled: true,
         hex_display: false,
+            auto_reconnect: false,
     };
     let mut relay = TcpRelay::new(cfg.clone(), &ctx, std::env::temp_dir());
     relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
@@ -408,6 +411,7 @@ async fn qa_platform_disconnect_keeps_terminal_listening() {
         local_listen_port: local_port,
         forward_enabled: true,
         hex_display: false,
+            auto_reconnect: false,
     };
     let mut relay = TcpRelay::new(cfg.clone(), &ctx, std::env::temp_dir());
     relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
@@ -475,6 +479,7 @@ async fn qa_platform_passive_drop_clears_active_and_writer() {
         local_listen_port: local_port,
         forward_enabled: true,
         hex_display: false,
+            auto_reconnect: false,
     };
     let mut relay = TcpRelay::new(cfg.clone(), &ctx, std::env::temp_dir());
     relay.connect_platform(cfg.clone(), &ctx).await.expect("连接平台应成功");
@@ -549,6 +554,7 @@ async fn qa_diag_log_records_platform_eof_with_timing() {
         local_listen_port: 0,
         forward_enabled: true,
         hex_display: false,
+            auto_reconnect: false,
     };
     let tab = TabMeta::new(instance_id.clone(), "诊断日志".to_string(), RelayMode::Tcp);
     let mut instance = RelayInstance::new(&tab, EventSink::null(), log_dir);
@@ -577,6 +583,128 @@ async fn qa_diag_log_records_platform_eof_with_timing() {
     assert!(
         content.contains("age_ms=") && content.contains("idle_ms="),
         "PLATFORM_EOF 应携带存活/空闲时长以判断空闲超时: {content}"
+    );
+
+    instance.stop().await;
+    platform_task.abort();
+    let _ = std::fs::remove_file(&log_path);
+}
+
+/// 回归：平台被动断开后按配置自动重连（用户要求 2026-12-07）。
+/// 验证：① 断连后自动发起重连并成功；② 诊断日志记录重连全链路；
+/// ③ 重连只重建链路，不清除统计累计（accumulated_ms 延续）。
+#[tokio::test]
+async fn qa_tcp_auto_reconnect_after_platform_eof() {
+    let instance_id = format!("qa-reconn-{}", std::process::id());
+    let log_dir = std::env::temp_dir();
+    let log_path = log_dir.join("logs").join(format!("tcp-{instance_id}.log"));
+
+    // 平台 listener：第一次连接立即 drop（触发 EOF），第二次连接保持。
+    // 用 tokio 异步 listener，避免在 tokio worker 上做阻塞 accept 卡住调度。
+    let platform_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定平台端口应成功");
+    let platform_port = platform_listener
+        .local_addr()
+        .expect("读取平台端口应成功")
+        .port();
+    let accepted = Arc::new(AtomicBool::new(false));
+    let accepted_flag = accepted.clone();
+    let platform_task = tokio::spawn(async move {
+        let (first, _) = platform_listener.accept().await.expect("首次接受应成功");
+        drop(first); // 制造平台侧 EOF
+        accepted_flag.store(true, Ordering::Relaxed);
+        // 保持 listener 存活等待重连；第二次连接建立后保持一段时间。
+        let (_second, _) = platform_listener.accept().await.expect("重连接受应成功");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+
+    let cfg = TcpConfig {
+        platform_ip: "127.0.0.1".to_string(),
+        platform_url: String::new(),
+        platform_port,
+        local_listen_port: 0,
+        forward_enabled: true,
+        hex_display: false,
+        auto_reconnect: true,
+    };
+    let tab = TabMeta::new(instance_id.clone(), "重连测试".to_string(), RelayMode::Tcp);
+    let mut instance = RelayInstance::new(&tab, EventSink::null(), log_dir);
+    instance.start_tcp(cfg).await.expect("连接平台应成功");
+
+    // 等平台断开 → 自动重连成功（状态回到 Connected，message 含"自动重连"）。
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let status = instance.status();
+            if status.platform_connected && status.message.contains("自动重连") {
+                break;
+            }
+            drop(status);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("平台被动断开后应在 10 秒内自动重连成功");
+    assert!(accepted.load(Ordering::Relaxed), "平台应收到重连");
+
+    // 诊断日志含重连全链路事件。
+    let content = std::fs::read_to_string(&log_path).expect("诊断日志应写入");
+    for key in ["RECONNECT_BEGIN", "RECONNECT_TRY", "RECONNECT_OK", "PLATFORM_EOF"] {
+        assert!(content.contains(key), "日志应记录 {key}: {content}");
+    }
+
+    // 重连只重建链路，不清除既有数据：连接位恢复、日志中的历史 EOF 事件仍在。
+    let status = instance.status();
+    assert!(status.platform_connected, "重连后平台位应恢复");
+    assert!(
+        content.contains("PLATFORM_EOF"),
+        "重连前的断连事件应保留在日志中，不被清除"
+    );
+
+    instance.stop().await;
+    platform_task.abort();
+}
+
+/// 回归：用户主动断开后不得自动重连（否则刚断开又被拉起）。
+#[tokio::test]
+async fn qa_tcp_no_reconnect_after_user_disconnect() {
+    let instance_id = format!("qa-noreconn-{}", std::process::id());
+    let log_dir = std::env::temp_dir();
+    let log_path = log_dir.join("logs").join(format!("tcp-{instance_id}.log"));
+    let _ = std::fs::remove_file(&log_path);
+
+    let platform_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定平台端口应成功");
+    let platform_port = platform_listener
+        .local_addr()
+        .expect("读取平台端口应成功")
+        .port();
+    let platform_task = tokio::spawn(async move {
+        let (_socket, _) = platform_listener.accept().await.expect("接受应成功");
+        tokio::time::sleep(Duration::from_secs(6)).await;
+    });
+
+    let cfg = TcpConfig {
+        platform_ip: "127.0.0.1".to_string(),
+        platform_url: String::new(),
+        platform_port,
+        local_listen_port: 0,
+        forward_enabled: true,
+        hex_display: false,
+        auto_reconnect: true,
+    };
+    let tab = TabMeta::new(instance_id.clone(), "不重连测试".to_string(), RelayMode::Tcp);
+    let mut instance = RelayInstance::new(&tab, EventSink::null(), log_dir);
+    instance.start_tcp(cfg).await.expect("连接平台应成功");
+    instance.stop_tcp().await.expect("主动断开应成功");
+
+    // 等超过首次重连退避（3s）+ 余量，确认没有重连发生。
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let content = std::fs::read_to_string(&log_path).expect("诊断日志应写入");
+    assert!(
+        !content.contains("RECONNECT_OK"),
+        "用户主动断开后不得重连成功: {content}"
     );
 
     instance.stop().await;

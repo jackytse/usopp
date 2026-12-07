@@ -721,6 +721,14 @@
                 <div><h3 data-i18n="报文发送">报文发送</h3><p id="sendSub" data-i18n="当前任务：现场 A 通道">当前任务：现场 A 通道</p></div>
               </div>
               <div class="card-body">
+                <div class="target-row">
+                  <span class="target-label" data-i18n="发送格式">发送格式</span>
+                  <select class="input mono" id="sendEncoding" style="flex:none;width:130px">
+                    <option value="ascii">ASCII</option>
+                    <option value="hex">HEX</option>
+                  </select>
+                  <span style="font-size:11.5px;color:var(--subtle);line-height:1.7" data-i18n="切换后同时作用于平台与终端输入框">切换后同时作用于平台与终端输入框</span>
+                </div>
                 <div class="send-grid">
                   <div>
                     <div class="target-row">
@@ -1203,6 +1211,24 @@
     '监听': '监听#结果', '连接': '连接#结果', '运行': '运行#结果'
   };
   const trResult = (label) => tr(RESULT_I18N_KEYS[label] || label);
+
+  // 手动发送 HEX 严格解析（WIRED 区外定义，send 分支只调用）；与 TS 侧
+  // src/utils/hexPayload.ts 规则一致：连续/空白分隔/0x 前缀均可，奇数位或非法字符明确报错。
+  const HEX_EMPTY_MSG = '发送内容不能为空';
+  const HEX_ODD_MSG = 'HEX 格式错误：长度必须为偶数';
+  const HEX_BAD_MSG = 'HEX 格式错误：含非法字符';
+  function parseHexPayload(input) {
+    const compact = (typeof input === 'string' ? input : '').replace(/\s+/g, '');
+    if (!compact) return { ok: false, error: HEX_EMPTY_MSG };
+    const normalized = compact.replace(/0x/gi, '');
+    if (!normalized) return { ok: false, error: HEX_ODD_MSG };
+    const bad = normalized.match(/[^0-9a-fA-F]/);
+    if (bad) return { ok: false, error: HEX_BAD_MSG, detail: bad[0] };
+    if (normalized.length % 2 !== 0) return { ok: false, error: HEX_ODD_MSG };
+    const bytes = [];
+    for (let i = 0; i < normalized.length; i += 2) bytes.push(parseInt(normalized.slice(i, i + 2), 16));
+    return { ok: true, bytes: bytes };
+  }
 
   // i18n 动态 DOM 同步：render*() 用中文原文重建 innerHTML 后调用本函数，对这些容器做
   // TreeWalker 扫描，仅当文本节点 trim 后恰好是词表 key 才换成译文（保留首尾空白）。
@@ -2001,7 +2027,7 @@
 /* __USOPP_WIRED_BEGIN__ prototypeDefaultSettings */
     language: 'zh-CN', fontSize: 1, autoStart: false, autoUpdate: true, minimizeToTray: 'ask',
     lockRun: 'off', noSleep: true, proxy: 'direct',
-    defaultMode: 'TCP', defaultForward: true, autoReconnect: false,
+    defaultMode: 'TCP', defaultForward: true, autoReconnect: true,
     defaultHex: true, autoScroll: true,
     theme: 'light', compactMode: false, showSystemEvents: true, detailedStatus: true, expandGroups: true,
     channel: 'stable', source: 'cnb'
@@ -3211,6 +3237,28 @@
       active().sendContents[target] = e.target.value;
     });
   });
+  // 发送格式：一个控件同时作用于两个目标输入框；切换后同步 placeholder 及其 i18n key，
+  // 这样运行时切换语言时 applyLocale 仍按当前模式的原文重新翻译。
+  const sendEncodingSelect = $('#sendEncoding');
+  const sendPlaceholders = {
+    ascii: ['发往平台的报文，例如：AT+READ?', '发往终端的报文，例如：SERVER,1,TEST.COM,7561'],
+    hex: ['HEX 报文，例如：5F 8D 52 B6', 'HEX 报文，例如：5F8D52B6']
+  };
+  const applySendEncodingUi = () => {
+    const mode = sendEncodingSelect.value === 'hex' ? 'hex' : 'ascii';
+    const keys = sendPlaceholders[mode];
+    ['platform', 'terminal'].forEach((target, index) => {
+      const input = $('#' + sendInputId[target]);
+      // 先更新 i18n key，再写 placeholder：切语言时 applyLocale 会按当前模式的原文重算。
+      input.setAttribute('data-i18n-placeholder', keys[index]);
+      input.placeholder = tr(keys[index]);
+    });
+  };
+  sendEncodingSelect.addEventListener('change', () => {
+    applySendEncodingUi();
+    toast(tr('发送格式已切换为 ' + (sendEncodingSelect.value === 'hex' ? 'HEX' : 'ASCII')));
+  });
+  applySendEncodingUi();
   $$('[data-fill]').forEach((b) => b.addEventListener('click', () => {
     const target = b.dataset.fill;
     const text = $('#sendText').value;
@@ -3225,10 +3273,22 @@
     const t = active();
     const text = $('#' + sendInputId[target]).value.trim();
     if (!text) { toast('发送内容不能为空', true); return; }
-    const bytes = new TextEncoder().encode(text);
+    const encoding = $('#sendEncoding').value === 'hex' ? 'hex' : 'ascii';
+    let bytes;
+    if (encoding === 'hex') {
+      const parsed = parseHexPayload(text);
+      if (!parsed.ok) {
+        toast(tr(parsed.error) + (parsed.detail ? ' ' + parsed.detail : ''), true);
+        return;
+      }
+      bytes = parsed.bytes;
+    } else {
+      bytes = Array.from(new TextEncoder().encode(text));
+    }
+    const hex = Array.from(bytes).map((n) => pad(n.toString(16).toUpperCase(), 2)).join(' ');
     const usopp = window.__usopp;
     if (usopp && usopp.isWired(t.id)) {
-      void usopp.perform(t, 'send', { target: target, text: text }).then((r) => {
+      void usopp.perform(t, 'send', { target: target, text: text, encoding: encoding }).then((r) => {
         if (!r.ok) { toast(r.message, true); return; }
         t.sendContents[target] = '';
         markConsoleDirty(); renderOverview(); renderConfig(); renderSend(); renderHistory();
@@ -3237,9 +3297,8 @@
       });
       return;
     }
-    const hex = Array.from(bytes).map((n) => pad(n.toString(16).toUpperCase(), 2)).join(' ');
     pushEvent(t, { t: now(), dir: target === 'platform' ? 'LR' : 'RR', hex: hex });
-    t.history.unshift({ target: target, content: text, t: now() });
+    t.history.unshift({ target: target, content: hex, t: now() });
     t.sendContents[target] = '';
     markConsoleDirty(); renderOverview(); renderConfig(); renderSend(); renderHistory();
     toast('已发送至' + (target === 'platform' ? '平台（LR）' : '终端（RR）') + ' · ' + bytes.length + ' 字节');

@@ -98,6 +98,7 @@ async fn tcp_relay_forwards_both_directions_and_releases_port() {
         local_listen_port: local_port,
         forward_enabled: true,
         hex_display: false,
+            auto_reconnect: false,
     };
     let mut relay = TcpRelay::new(cfg.clone(), &ctx, std::env::temp_dir());
     relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
@@ -222,6 +223,7 @@ async fn new_terminal_replacement_emits_status_event() {
         local_listen_port: local_port,
         forward_enabled: true,
         hex_display: false,
+            auto_reconnect: false,
     };
     let mut relay = TcpRelay::new(cfg.clone(), &ctx, std::env::temp_dir());
     relay.listen_terminal(local_port, &ctx).await.expect("监听应成功");

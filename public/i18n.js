@@ -255,6 +255,15 @@
         'After switching, the data area immediately re-parses the current messages with the new protocol and shows a parse icon at the end of each row; hidden when "No parsing" is selected.',
 
       // 手动发送
+      发送格式: "Send Format",
+      切换后同时作用于平台与终端输入框:
+        "Applies to both platform and terminal inputs after switching",
+      "HEX 报文，例如：5F 8D 52 B6": "HEX message, e.g. 5F 8D 52 B6",
+      "HEX 报文，例如：5F8D52B6": "HEX message, e.g. 5F8D52B6",
+      "发送格式已切换为 ASCII": "Send format switched to ASCII",
+      "发送格式已切换为 HEX": "Send format switched to HEX",
+      "HEX 格式错误：长度必须为偶数": "Invalid HEX: even number of hex digits required",
+      "HEX 格式错误：含非法字符": "Invalid HEX: illegal character",
       报文草稿: "Message Draft",
       "报文草稿（可选）": "Message Draft (optional)",
       发送至平台: "Send to Platform",
@@ -1070,6 +1079,14 @@
         "切換後資料區會立即以新協定重新解析目前報文，報文行尾顯示解析圖示；選擇「不解析」時不顯示。",
 
       // 手动发送
+      发送格式: "傳送格式",
+      切换后同时作用于平台与终端输入框: "切換後同時作用於平台與終端輸入框",
+      "HEX 报文，例如：5F 8D 52 B6": "HEX 報文，例如：5F 8D 52 B6",
+      "HEX 报文，例如：5F8D52B6": "HEX 報文，例如：5F8D52B6",
+      "发送格式已切换为 ASCII": "傳送格式已切換為 ASCII",
+      "发送格式已切换为 HEX": "傳送格式已切換為 HEX",
+      "HEX 格式错误：长度必须为偶数": "HEX 格式錯誤：十六進位位數必須為偶數",
+      "HEX 格式错误：含非法字符": "HEX 格式錯誤：含非法字元",
       报文草稿: "報文草稿",
       "报文草稿（可选）": "報文草稿（選填）",
       发送至平台: "傳送至平台",

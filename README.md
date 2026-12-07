@@ -5,7 +5,7 @@
 > It provides live bidirectional traffic view, protocol-aware message parsing, isolated multi-task instances, tray background mode, auto-update, and a zh-CN / zh-TW / English interface.  
 > Available for Windows, macOS and Linux. MIT licensed. Full English version: [README.en.md](README.en.md).
 
-Usopp 是一款基于 Tauri v2 的桌面端 TCP/UDP 数据中转工具，在平台服务器与终端/设备之间做双向透明转发。每个任务独立运行一个 TCP 或 UDP 实例，适用于协议联调、设备接入与报文排障。当前版本：**v0.1.11**。
+Usopp 是一款基于 Tauri v2 的桌面端 TCP/UDP 数据中转工具，在平台服务器与终端/设备之间做双向透明转发。每个任务独立运行一个 TCP 或 UDP 实例，适用于协议联调、设备接入与报文排障。当前版本：**v0.1.12**。
 
 ![Usopp 主界面：任务树、标签栏、运行概览与活动图表](docs/screenshots/overview.png)
 
@@ -50,10 +50,10 @@ Usopp 是一款基于 Tauri v2 的桌面端 TCP/UDP 数据中转工具，在平�
 
 按操作系统任选一个平台下载即可，两处产物同源同版本。
 
-| 平台   | 仓库                                                           | v0.1.11 Release                                                   | 产物说明                                                                  |
+| 平台   | 仓库                                                           | v0.1.12 Release                                                   | 产物说明                                                                  |
 | ------ | -------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| CNB    | [cnb.cool/jackytse/usopp](https://cnb.cool/jackytse/usopp)     | [v0.1.11](https://cnb.cool/jackytse/usopp/-/releases/tag/v0.1.11) | Windows / macOS / Linux 安装包，含 minisign 签名与 `latest.json` 更新清单 |
-| GitHub | [github.com/jackytse/usopp](https://github.com/jackytse/usopp) | [v0.1.11](https://github.com/jackytse/usopp/releases/tag/v0.1.11) | Windows / macOS / Linux 免签名安装包 + sha256 校验文件                    |
+| CNB    | [cnb.cool/jackytse/usopp](https://cnb.cool/jackytse/usopp)     | [v0.1.12](https://cnb.cool/jackytse/usopp/-/releases/tag/v0.1.12) | Windows / macOS / Linux 安装包，含 minisign 签名与 `latest.json` 更新清单 |
+| GitHub | [github.com/jackytse/usopp](https://github.com/jackytse/usopp) | [v0.1.12](https://github.com/jackytse/usopp/releases/tag/v0.1.12) | Windows / macOS / Linux 免签名安装包 + sha256 校验文件                    |
 
 说明：GitHub 包为**免签名安装包**，与 zoro 模式一致；客户端应用内更新默认走 **CNB** 的更新清单，建议保持默认 CNB 更新源。若系统对未签名应用有安全提示，请按操作系统指引放行，或改用 CNB 的签名产物。
 
