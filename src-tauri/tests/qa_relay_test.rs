@@ -711,3 +711,266 @@ async fn qa_tcp_no_reconnect_after_user_disconnect() {
     platform_task.abort();
     let _ = std::fs::remove_file(&log_path);
 }
+
+/// 回归：终端断开后手动向平台发报文，平台回复不应写进死终端 socket 触发 10053。
+/// 用户报告场景（2026-12-07 17:48）：终端 17:31 已断开，手动发 LR 后平台回 RR，
+/// 仍尝试写终端 → os error 10053。修复后应静默丢弃并记 TERMINAL_WRITE_DROPPED。
+#[tokio::test]
+async fn qa_platform_reply_without_terminal_does_not_error() {
+    let instance_id = format!("qa-no-term-{}", std::process::id());
+    let log_dir = std::env::temp_dir();
+    let log_path = log_dir.join("logs").join(format!("tcp-{instance_id}.log"));
+    let _ = std::fs::remove_file(&log_path);
+
+    // 平台 mock：接受连接，收到任意数据后立即回复一段字节。
+    let platform_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定平台端口应成功");
+    let platform_port = platform_listener
+        .local_addr()
+        .expect("读取平台端口应成功")
+        .port();
+    let platform_task = tokio::spawn(async move {
+        let (mut socket, _) = platform_listener.accept().await.expect("平台接受应成功");
+        let mut buf = [0u8; 256];
+        let _ = socket.read(&mut buf).await;
+        let _ = socket.write_all(b"REPLY").await; // 平台回复
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    });
+
+    // 本地终端监听端口：只监听，不接入终端。
+    let local_port = free_port();
+    let cfg = TcpConfig {
+        platform_ip: "127.0.0.1".to_string(),
+        platform_url: String::new(),
+        platform_port,
+        local_listen_port: local_port,
+        forward_enabled: true,
+        hex_display: false,
+        auto_reconnect: false, // 避免测试期间重连干扰
+    };
+    let (sink, status_log) = EventSink::with_status_log();
+    let ctx = RelayContext {
+        instance_id: instance_id.clone(),
+        sink,
+        status: Arc::new(Mutex::new(InstanceStatus::new(instance_id))),
+        forward_flag: Arc::new(AtomicBool::new(true)),
+    };
+    let mut relay = TcpRelay::new(cfg.clone(), &ctx, log_dir);
+    relay.connect_platform(cfg, &ctx).await.expect("连接平台应成功");
+    relay.listen_terminal(local_port, &ctx).await.expect("监听应成功");
+
+    // 先接入一个终端再断开，复现「终端曾连接但已断开」的真实场景。
+    let terminal = TcpStream::connect(("127.0.0.1", local_port))
+        .await
+        .expect("终端连接应成功");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    drop(terminal); // 终端断开
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !ctx.status.lock().expect("锁状态应成功").terminal_connected,
+        "终端断开后状态位应清零"
+    );
+
+    // 终端断开后手动向平台发报文（模拟用户手动发送），平台会回复。
+    relay.send_to_platform(b"HELLO".to_vec()).expect("手动发送应成功");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let content = std::fs::read_to_string(&log_path).expect("诊断日志应写入");
+    assert!(
+        !content.contains("TERMINAL_WRITE_FAIL"),
+        "无终端时平台回复不应写死 socket 触发 10053: {content}"
+    );
+    assert!(
+        content.contains("TERMINAL_WRITE_DROPPED"),
+        "无终端时回复应被静默丢弃并记录: {content}"
+    );
+
+    // 系统事件里不应出现「写入终端失败」异常。
+    let logs = status_log.lock().expect("锁日志应成功").clone();
+    assert!(
+        !logs.iter().any(|m| m.contains("写入终端失败")),
+        "无终端时不应上报写入终端异常: {logs:?}"
+    );
+
+    relay.stop(&ctx).await;
+    platform_task.abort();
+    let _ = std::fs::remove_file(&log_path);
+}
+
+/// 回归：状态事件推送必须带真实计时字段（重连后运行时间不重置的关键）。
+/// emit_status 若只推原始 status（无计时），前端会用本地时钟兜底导致归零。
+#[tokio::test]
+async fn qa_status_events_carry_timing_fields() {
+    use usopp_lib::relay::recorder::RuntimeRecorder;
+
+    let instance_id = format!("qa-timing-evt-{}", std::process::id());
+    let recorder = Arc::new(RuntimeRecorder::new(
+        std::env::temp_dir().join(format!("{instance_id}-runtime.json")),
+    ));
+    let (sink, log) = EventSink::with_recorder_and_status_log(recorder);
+
+    // 模拟平台连接 → 断连 → 重连的状态序列。
+    let connected = InstanceStatus {
+        instance_id: instance_id.clone(),
+        state: ConnState::Connected,
+        platform_connected: true,
+        terminal_connected: false,
+        terminal_listening: true,
+        message: "平台服务器已连接".to_string(),
+        started_at_ms: None,
+        accumulated_ms: 0,
+    };
+    sink.emit_status(connected);
+
+    tokio::time::sleep(Duration::from_millis(30)).await;
+
+    let error = InstanceStatus {
+        instance_id: instance_id.clone(),
+        state: ConnState::Error,
+        platform_connected: false,
+        terminal_connected: false,
+        terminal_listening: true,
+        message: "服务器端 … 已经断开".to_string(),
+        started_at_ms: None,
+        accumulated_ms: 0,
+    };
+    sink.emit_status(error);
+
+    tokio::time::sleep(Duration::from_millis(30)).await;
+
+    let reconnected = InstanceStatus {
+        instance_id: instance_id.clone(),
+        state: ConnState::Connected,
+        platform_connected: true,
+        terminal_connected: false,
+        terminal_listening: true,
+        message: "平台服务器已连接（自动重连）".to_string(),
+        started_at_ms: None,
+        accumulated_ms: 0,
+    };
+    sink.emit_status(reconnected);
+
+    let events = log.lock().expect("锁日志应成功").clone();
+    assert_eq!(events.len(), 3, "应记录三次状态事件");
+    // 首次连接：带本轮起点。
+    assert!(events[0].started_at_ms.is_some(), "连接事件应带 started_at_ms");
+    // 断连：累计时长 > 0，起点清空。
+    assert!(events[1].started_at_ms.is_none(), "断连事件应清空本轮起点");
+    assert!(events[1].accumulated_ms > 0, "断连事件应带累计时长");
+    // 重连：带新一轮起点，且累计时长保留（未被清零）。
+    assert!(events[2].started_at_ms.is_some(), "重连事件应带新起点");
+    assert_eq!(
+        events[2].accumulated_ms, events[1].accumulated_ms,
+        "重连事件的累计时长不得清零"
+    );
+    let _ = std::fs::remove_file(std::env::temp_dir().join(format!("{instance_id}-runtime.json")));
+}
+
+/// 端到端回归（真实重连链路，非拼装 status）：连接运行一段时间 → 平台 EOF →
+/// 自动重连 → 再次 EOF → 再重连。每次 status 推送的累计时长必须单调不减，
+/// 重连后绝不归零。用户明确要求「自动重连后运行时间不要重置」。
+#[tokio::test]
+async fn qa_e2e_uptime_survives_repeated_reconnects() {
+    use usopp_lib::relay::recorder::RuntimeRecorder;
+
+    let instance_id = format!("qa-e2e-uptime-{}", std::process::id());
+    let log_dir = std::env::temp_dir();
+    let recorder = Arc::new(RuntimeRecorder::new(
+        log_dir.join(format!("{instance_id}-runtime.json")),
+    ));
+    // 带真实 recorder + payload log：每条 status 事件都记录回填后的计时字段。
+    let (sink, payload_log) = EventSink::with_recorder_and_status_log(recorder);
+
+    // 平台 listener：接受 4 次连接（首连 + 3 次重连），每次保持短时后 drop 制造下一轮 EOF。
+    let platform_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定平台端口应成功");
+    let platform_port = platform_listener.local_addr().unwrap().port();
+    let platform_task = tokio::spawn(async move {
+        for _ in 0..4 {
+            if let Ok((socket, _)) = platform_listener.accept().await {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                drop(socket); // 平台侧 EOF → 触发重连（最后一次由测试收尾）
+            }
+        }
+    });
+
+    let cfg = TcpConfig {
+        platform_ip: "127.0.0.1".to_string(),
+        platform_url: String::new(),
+        platform_port,
+        local_listen_port: 0,
+        forward_enabled: true,
+        hex_display: false,
+        auto_reconnect: true,
+    };
+    let tab = TabMeta::new(instance_id.clone(), "e2e 运行时间".to_string(), RelayMode::Tcp);
+    let mut instance = RelayInstance::new(&tab, sink, log_dir.clone());
+    instance.start_tcp(cfg).await.expect("连接平台应成功");
+
+    // 等待至少 2 次重连发生（日志里出现 2 条 RECONNECT_OK）。
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let ok_count = payload_log
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|s| s.message.contains("自动重连"))
+                .count();
+            if ok_count >= 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("应至少发生 2 次自动重连");
+
+    // 采集所有带计时的 status 事件，按时间顺序检查累计时长单调不减。
+    let events = payload_log.lock().unwrap().clone();
+    let accumulated_series: Vec<i64> = events
+        .iter()
+        .filter(|s| s.state != ConnState::Idle && s.state != ConnState::Error)
+        .map(|s| s.accumulated_ms)
+        .collect();
+    assert!(
+        accumulated_series.len() >= 2,
+        "应有多个活跃态事件用于比较，实际 {}",
+        accumulated_series.len()
+    );
+
+    // 关键断言：活跃态事件的 accumulated_ms 不得归一（重连后不清零）。
+    // 注意：断连瞬间会累加本段，所以序列应单调不减。
+    for w in accumulated_series.windows(2) {
+        assert!(
+            w[1] >= w[0],
+            "累计运行时长不得回退/归零: {:?}",
+            accumulated_series
+        );
+    }
+
+    // 重连后的事件：累计时长应 > 0（保留了重连前的运行时间）。
+    let reconnect_events: Vec<&InstanceStatus> = events
+        .iter()
+        .filter(|s| s.message.contains("自动重连"))
+        .collect();
+    assert!(reconnect_events.len() >= 2);
+    assert!(
+        reconnect_events[1].accumulated_ms > 0,
+        "第 2 次重连后累计时长应 > 0（保留此前运行时间），实际 {}",
+        reconnect_events[1].accumulated_ms
+    );
+    assert!(
+        reconnect_events[1].accumulated_ms >= reconnect_events[0].accumulated_ms,
+        "后续重连的累计时长不得小于前一次: {:?}",
+        reconnect_events
+            .iter()
+            .map(|s| s.accumulated_ms)
+            .collect::<Vec<_>>()
+    );
+
+    instance.stop().await;
+    platform_task.abort();
+    let _ = std::fs::remove_file(log_dir.join(format!("{instance_id}-runtime.json")));
+}

@@ -95,6 +95,13 @@ async fn clear_platform_link(active: &AtomicBool, writer: &TcpWriterHandle) {
     *writer.lock().await = None;
 }
 
+/// 终端链路断开时的收尾：释放写半流。
+/// 与平台侧对称——终端 EOF/读错误后若不释放，平台回复会被写进死 socket，
+/// Windows 上触发 os error 10053。释放后写入任务发现无 writer 会静默丢弃并节流记录。
+async fn clear_terminal_writer(writer: &TcpWriterHandle) {
+    *writer.lock().await = None;
+}
+
 /// 平台链路的全部共享句柄。抽出成独立结构，让「断连后的重连 task」能持有
 /// 与 connect_platform 相同的能力，而不依赖 &mut self（reader 已在 spawn 闭包里）。
 #[derive(Clone)]
@@ -217,8 +224,21 @@ impl TcpRelay {
         let writer_ctx = ctx.clone();
         let terminal_writer_diag = diag.clone();
         tokio::spawn(async move {
+            // 终端未接入（或已断开）时，平台回复无处可去：静默丢弃并节流记录，
+            // 不再往死 socket 写触发 os error 10053 刷屏（与平台写入任务对称）。
+            let mut dropped = 0u64;
             while let Some(bytes) = terminal_rx.recv().await {
                 let mut guard = writer.lock().await;
+                if guard.is_none() {
+                    dropped += 1;
+                    if dropped == 1 || dropped % 100 == 0 {
+                        terminal_writer_diag.warn(&format!(
+                            "TERMINAL_WRITE_DROPPED bytes={bytes_len} dropped_total={dropped} (no terminal)",
+                            bytes_len = bytes.len()
+                        ));
+                    }
+                    continue;
+                }
                 if let Some(stream) = guard.as_mut() {
                     if let Err(err) = stream.write_all(&bytes).await {
                         terminal_writer_diag.error(&format!(
@@ -703,6 +723,8 @@ impl TcpRelay {
 
                         let reader_ctx = accept_ctx.clone();
                         let platform_tx = platform_tx.clone();
+                        // 终端断开时释放写半流：否则平台回复会写进死 socket 触发 10053。
+                        let terminal_writer_for_reader = terminal_writer.clone();
                         let reader_task = tokio::spawn(async move {
                             let mut buffer = vec![0u8; 65_536];
                             // 终端方向同样按 808 帧边界拆帧，转发仍发原始读取块。
@@ -717,7 +739,8 @@ impl TcpRelay {
                                                 &pending,
                                             ));
                                         }
-                                        // 用户所说「异常终端」的高频场景：只记录，不改任何行为。
+                                        // 终端断开：释放写半流，避免平台回复写进死 socket。
+                                        clear_terminal_writer(&terminal_writer_for_reader).await;
                                         let prev = capture_prev(&reader_ctx);
                                         update_status(
                                             &reader_ctx,
@@ -752,6 +775,7 @@ impl TcpRelay {
                                         }
                                     }
                                     Err(err) => {
+                                        clear_terminal_writer(&terminal_writer_for_reader).await;
                                         let prev = capture_prev(&reader_ctx);
                                         update_status(
                                             &reader_ctx,
@@ -992,6 +1016,7 @@ mod qa_anomaly_tests {
             pending: Arc::new(Mutex::new(Vec::new())),
             recorder: Some(recorder.clone()),
             status_log: None,
+            status_payload_log: None,
         };
         (sink, recorder)
     }

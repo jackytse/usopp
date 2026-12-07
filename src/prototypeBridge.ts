@@ -526,6 +526,22 @@ function setupCloseBehaviorSetting(): void {
     },
     true,
   );
+
+  // 打开设置弹窗时，用 Rust 持久化的真实偏好回填下拉。
+  // 原型 renderSettings() 会把 appSettings.minimizeToTray（布尔值）写进 select，
+  // 而这里的值是 ask/tray/exit 字符串枚举，两者不匹配导致下拉显示空。
+  // 捕获阶段注册 click，queueMicrotask 确保在 index.html 的 renderSettings 之后再回填。
+  // 测试环境的 document stub 可能没有 getElementById，缺失时静默跳过。
+  const railSettings = document.getElementById?.("railSettings");
+  railSettings?.addEventListener?.(
+    "click",
+    () => {
+      queueMicrotask(() => {
+        void syncSettingToggle();
+      });
+    },
+    true,
+  );
 }
 
 /**
@@ -1097,9 +1113,12 @@ async function refreshActivePrototypeStatuses(force = false, render = true): Pro
   // 恢复链路由调用方统一 syncTask + renderAll，避免同一帧重复重绘。
   if (!render && !force) return;
   if (!force) {
-    const runningTask = (task: (typeof tasks)[number] | undefined): boolean =>
-      !!task && isWired(task.id) && task.running === true;
-    if (!tasks.some(runningTask)) {
+    // 断连等待重连的任务 running=false，但其后端计时/状态仍需轮询同步。
+    // 门槛放宽到「wired 且仍在监听」——TCP 平台断开后 terminal_listening 仍为 true，
+    // 自动重连后才能靠 poll/事件把 running 与运行时间正确恢复，避免卡在断连态。
+    const activeTask = (task: (typeof tasks)[number] | undefined): boolean =>
+      !!task && isWired(task.id) && (task.running === true || task.terminalListening === true);
+    if (!tasks.some(activeTask)) {
       return;
     }
   }
@@ -1538,12 +1557,21 @@ function syncTask(task: PrototypeTaskLike): void {
   // 不依赖 state === "RUNNING"，也不依赖 terminalUp：ERROR 时同样按后端上报的监听位判定。
   const running = platformUp && terminalListening;
 
-  // 运行时间用后端计时：store 的 startedAtByTab / frozenUptimeByTab 已由 status 事件
+  // 运行时间用后端计时：store 的 startedAtByTab / accumulatedByTab 已由 status 事件
   // 从后端 started_at_ms / accumulated_ms 还原，前端刷新后不会归零。
+  // 关键：概览页用 `now - task.startedAt` 计时，而自动重连会给后端换一个新的
+  // started_at_ms。若不把此前累计时长折算进起点，重连后显示会从 0 重新开始。
+  // 将起点前移 accumulated，使 now - startedAt = 本段时长 + 历史累计。
   const backendStarted = appState.startedAtByTab[task.id];
+  const accumulated = appState.accumulatedByTab[task.id] ?? 0;
   const frozenUptime = appState.frozenUptimeByTab[task.id] ?? 0;
   if (running) {
-    task.startedAt = backendStarted ?? (running && !task.running ? Date.now() : task.startedAt);
+    task.startedAt =
+      backendStarted != null
+        ? backendStarted - accumulated
+        : running && !task.running
+          ? Date.now()
+          : task.startedAt;
     task.stoppedMs = 0;
   } else {
     if (!running && task.running) {

@@ -313,7 +313,9 @@
   /* 方向配色对齐功能参考图：RR 蓝、LR 红；连接事件用中性灰，避免与报文混淆 */
   .console-line .dir { color: #8ec5ff; flex: none; }
   .console-line .dir.lr { color: #ffadad; }
-  .console-line .dir.sys { color: var(--console-muted); flex: 0 1 auto; min-width: 0; }
+  /* 系统事件名可能很长（含 reason_code/时间戳），必须省略而非撑开，
+     否则会挤占右侧地址/状态列造成重叠；地址与状态保持完整可读。 */
+  .console-line .dir.sys { color: var(--console-muted); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .console-line .payload { color: var(--console-fg); flex: 1 1 auto; min-width: 0; }
   .console-line .payload.hex { color: var(--console-hex); }
   /* 报文正文按方向着色：RR 蓝、LR 红，与方向标签一致；方向规则置于 hex 之后，hex 模式同样可区分方向 */
@@ -2041,6 +2043,9 @@
   tasks.forEach((t) => { t.hex = appSettings.defaultHex; });
   function renderSettings() {
     $$('#settingsModal [data-setting]').forEach((input) => {
+      // 关闭窗口时：桌面端由 prototypeBridge 从 Rust 偏好读回 ask/tray/exit，
+      // 这里 appSettings.minimizeToTray 是布尔设置项（另一语义），不应用它覆盖下拉。
+      if (input.dataset.setting === 'minimizeToTray' && window.__TAURI_INTERNALS__) return;
       const value = appSettings[input.dataset.setting];
       if (input.type === 'checkbox') input.checked = !!value;
       else input.value = String(value);
@@ -2309,7 +2314,8 @@
     if (e.sys) {
       // i18n：系统事件 label/result 是后端中文原文，显示时翻译；e.sys/e.action 本身保持
       // 原文供 eventKey 去重与 /断开|关闭/ 样式判定使用，只在写入 DOM 前查词表。
-      return '<div class="console-line"' + ek + '><span class="dir sys">[' + esc(tr(e.sys)) + '::' + stamp + ']</span>' +
+      const sysLabel = '[' + esc(tr(e.sys)) + '::' + stamp + ']';
+      return '<div class="console-line"' + ek + '><span class="dir sys" title="' + esc('[' + e.sys + '::' + stamp + ']') + '">' + sysLabel + '</span>' +
         '<span class="sys-addr">' + esc(e.addr) + '</span><span class="sys-act ' + (/断开|关闭/.test(e.action) ? 'off' : '') + '">' + esc(trResult(e.action)) + '</span></div>';
     }
     const isLR = e.dir === 'LR';
@@ -3370,9 +3376,15 @@
       : (input.type === 'range' || input.type === 'number') ? Number(input.value)
       : input.value;
     // 渲染镜像先写，再把所有持久化与系统副作用收敛到 bridge 单一入口。
-    appSettings[key] = value;
+    // 关闭窗口时：桌面端下拉是 ask/tray/exit 枚举，由 bridge 写 Rust close_behavior；
+    // 不经过布尔设置项 applySetting，否则字符串被归一化成 false 污染全局设置。
     const usopp = window.__usopp;
-    if (usopp) void usopp.applySetting(key, value);
+    if (key === 'minimizeToTray' && usopp?.isTauri) {
+      appSettings[key] = value;
+    } else {
+      appSettings[key] = value;
+      if (usopp) void usopp.applySetting(key, value);
+    }
     // 更新源镜像：AutoUpdateController 从 localStorage 读取，applySetting 只写 Rust 配置。
     if (usopp && usopp.isTauri && key === 'source') localStorage.setItem('usopp.update-source', String(value));
     // 仅保留 UI 重绘；默认十六进制不再批量覆写已有任务。

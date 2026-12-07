@@ -157,6 +157,8 @@ interface RealStateSnapshot {
   chartSeriesByTab: Record<string, ChartSeries>;
   startedAtByTab: Record<string, number | null>;
   frozenUptimeByTab: Record<string, number>;
+  /** 后端累计运行时间（自动重连后保留），活跃态显示 = 本值 + (now - startedAt)。 */
+  accumulatedByTab: Record<string, number>;
   sendDraftsByTab: Record<string, SendDrafts>;
   lastError: AppError | null;
   errorSequence: number;
@@ -208,6 +210,7 @@ export const useAppState = defineStore("appState", () => {
   const chartSeriesByTab = reactive<Record<string, ChartSeries>>({});
   const startedAtByTab = reactive<Record<string, number | null>>({});
   const frozenUptimeByTab = reactive<Record<string, number>>({});
+  const accumulatedByTab = reactive<Record<string, number>>({});
   /**
    * 本轮运行起点的下界：转发重新开启后，后端 status/快照可能仍带回上一轮的旧
    * started_at_ms（记录器未重置或从旧快照恢复），不得让它覆盖新起点。
@@ -320,7 +323,11 @@ export const useAppState = defineStore("appState", () => {
     const tabId = activeTabId.value;
     if (!tabId) return null;
     const startedAt = startedAtByTab[tabId];
-    if (startedAt != null) return Math.max(0, nowTick.value - startedAt);
+    // 活跃态：startedAtByTab 是后端本轮起点；重连累计已由 syncPrototypeFromEvent
+    // 折算进原型 task.startedAt。此处保持本段时长口径，避免与折算双重累加。
+    if (startedAt != null) {
+      return Math.max(0, nowTick.value - startedAt);
+    }
     const frozen = frozenUptimeByTab[tabId] ?? 0;
     return frozen > 0 ? frozen : null;
   });
@@ -364,6 +371,7 @@ export const useAppState = defineStore("appState", () => {
     for (const key of Object.keys(chartSeriesByTab)) delete chartSeriesByTab[key];
     for (const key of Object.keys(startedAtByTab)) delete startedAtByTab[key];
     for (const key of Object.keys(frozenUptimeByTab)) delete frozenUptimeByTab[key];
+    for (const key of Object.keys(accumulatedByTab)) delete accumulatedByTab[key];
     for (const key of Object.keys(runStartBarrierByTab)) delete runStartBarrierByTab[key];
     for (const key of Object.keys(sendDraftsByTab)) delete sendDraftsByTab[key];
     lastError.value = null;
@@ -385,6 +393,7 @@ export const useAppState = defineStore("appState", () => {
       chartSeriesByTab: clonePlain(chartSeriesByTab),
       startedAtByTab: clonePlain(startedAtByTab),
       frozenUptimeByTab: clonePlain(frozenUptimeByTab),
+      accumulatedByTab: clonePlain(accumulatedByTab),
       sendDraftsByTab: clonePlain(sendDraftsByTab),
       lastError: lastError.value ? { ...lastError.value } : null,
       errorSequence,
@@ -410,6 +419,7 @@ export const useAppState = defineStore("appState", () => {
     replaceRecord(chartSeriesByTab, state.chartSeriesByTab);
     replaceRecord(startedAtByTab, state.startedAtByTab);
     replaceRecord(frozenUptimeByTab, state.frozenUptimeByTab);
+    replaceRecord(accumulatedByTab, state.accumulatedByTab ?? {});
     replaceRecord(sendDraftsByTab, state.sendDraftsByTab);
     lastError.value = state.lastError ? { ...state.lastError } : null;
     errorSequence = state.errorSequence;
@@ -529,6 +539,7 @@ export const useAppState = defineStore("appState", () => {
     delete chartSeriesByTab[tabId];
     delete startedAtByTab[tabId];
     delete frozenUptimeByTab[tabId];
+    delete accumulatedByTab[tabId];
     delete sendDraftsByTab[tabId];
     sendHistory.value = sendHistory.value.filter((entry) => entry.instanceId !== tabId);
     if (activeTabId.value === tabId) {
@@ -644,6 +655,7 @@ export const useAppState = defineStore("appState", () => {
     delete limitExceeded[tabId];
     startedAtByTab[tabId] = null;
     frozenUptimeByTab[tabId] = 0;
+    accumulatedByTab[tabId] = 0;
     runStartBarrierByTab[tabId] = Date.now();
     dataRevision.value += 1;
   }
@@ -703,7 +715,13 @@ export const useAppState = defineStore("appState", () => {
     // 后端计时为准：每次 status 都带回 started_at_ms / accumulated_ms，
     // 前端刷新后据此还原，避免用 Date.now() 重置导致运行时间归零。
     const backendStarted = status.startedAtMs;
-    const backendAccumulated = Math.max(0, status.accumulatedMs ?? 0);
+    // 后端累计时长（含此前各段运行）：自动重连后不重置，活跃态显示时叠加本段时长。
+    // 事件推送的 status 不带该字段（undefined），此时保留上次从 list_instances 拿到的值，
+    // 避免重连瞬间的 status 事件把累计值清成 0。
+    const backendAccumulated = status.accumulatedMs;
+    if (backendAccumulated != null && Number.isFinite(backendAccumulated)) {
+      accumulatedByTab[tabId] = Math.max(0, backendAccumulated);
+    }
     if (ACTIVE_STATES.has(status.state)) {
       const barrier = runStartBarrierByTab[tabId] ?? 0;
       if (backendStarted != null && Number.isFinite(backendStarted) && backendStarted >= barrier) {
@@ -715,8 +733,9 @@ export const useAppState = defineStore("appState", () => {
       frozenUptimeByTab[tabId] = 0;
     } else if (status.state === "IDLE" || status.state === "ERROR") {
       const startedAt = startedAtByTab[tabId];
-      if (backendAccumulated > 0) {
-        frozenUptimeByTab[tabId] = backendAccumulated;
+      const accumulated = accumulatedByTab[tabId] ?? 0;
+      if (accumulated > 0) {
+        frozenUptimeByTab[tabId] = accumulated;
       } else if (startedAt != null) {
         frozenUptimeByTab[tabId] = Math.max(0, Date.now() - startedAt);
       }
@@ -1394,6 +1413,7 @@ export const useAppState = defineStore("appState", () => {
     chartSeriesByTab,
     startedAtByTab,
     frozenUptimeByTab,
+    accumulatedByTab,
     sendDraftsByTab,
     // 新增派生值
     activeSystemEvents,

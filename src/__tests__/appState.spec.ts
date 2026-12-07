@@ -235,6 +235,50 @@ describe("appState store", () => {
     expect(state.startedAtByTab["timing-tab"]).toBeNull();
     expect(state.frozenUptimeByTab["timing-tab"]).toBe(125_000);
   });
+
+  it("keeps accumulated uptime across an auto reconnect (no reset)", () => {
+    const state = useAppState();
+    const tabId = state.addTab("TCP");
+    const now = Date.now();
+    // 第一段：已运行 125s，平台断开（ERROR）带回累计时长。
+    state.applyStatusForMetrics(tabId, {
+      instanceId: tabId,
+      state: "ERROR",
+      platformConnected: false,
+      terminalConnected: false,
+      message: "服务器端已经断开",
+      startedAtMs: null,
+      accumulatedMs: 125_000,
+    });
+    expect(state.accumulatedByTab[tabId]).toBe(125_000);
+
+    // 自动重连：新起点，后端仍带回此前累计 125s。
+    const restartedAt = now - 3_000;
+    state.applyStatusForMetrics(tabId, {
+      instanceId: tabId,
+      state: "CONNECTED",
+      platformConnected: true,
+      terminalConnected: false,
+      message: "平台服务器已连接（自动重连）",
+      startedAtMs: restartedAt,
+      accumulatedMs: 125_000,
+    });
+    state.nowTick = now;
+    expect(state.startedAtByTab[tabId]).toBe(restartedAt);
+    // 累计时长必须保留：syncPrototypeFromEvent 会据此折算原型 task.startedAt，
+    // 使概览页的 now - startedAt 包含重连前的运行时间。
+    expect(state.accumulatedByTab[tabId]).toBe(125_000);
+
+    // 事件推送的 status 不带累计字段，不得把已保存的累计清成 0。
+    state.applyStatusForMetrics(tabId, {
+      instanceId: tabId,
+      state: "CONNECTED",
+      platformConnected: true,
+      terminalConnected: false,
+      message: "平台服务器已连接（自动重连）",
+    });
+    expect(state.accumulatedByTab[tabId]).toBe(125_000);
+  });
 });
 
 describe("exportTaskConfigFile", () => {

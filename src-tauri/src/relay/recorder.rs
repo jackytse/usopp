@@ -750,7 +750,12 @@ impl RuntimeRecorder {
             .unwrap_or(false)
     }
 
-    /// 活跃态首次记起点；停止/异常冻结累计时长。
+    /// 活跃态首次记起点；停止/异常把本段时长累加进总时长（不覆盖）。
+    ///
+    /// 自动重连会多次经历 Running→Error→Connected：若用覆盖，第二次断连会把
+    /// 第一次断连前累计的时长抹掉，用户看到运行时间「回退/重置」。
+    /// 改为累加后，多次断连重连的运行时间持续累计；主动清数据/重启转发
+    /// 仍由 clear_instance(keep_timing=false) 显式清零，两条路径互不干扰。
     fn migrate_runtime(&self, instance: &mut InstanceRuntimeState, state: ConnState, now: i64) {
         if is_active_state(state) {
             if instance.started_at_ms.is_none() {
@@ -758,7 +763,9 @@ impl RuntimeRecorder {
             }
         } else if state == ConnState::Idle || state == ConnState::Error {
             if let Some(started) = instance.started_at_ms.take() {
-                instance.accumulated_ms = (now - started).max(0);
+                instance.accumulated_ms = instance
+                    .accumulated_ms
+                    .saturating_add((now - started).max(0));
             }
         }
     }
@@ -1455,6 +1462,44 @@ mod tests {
         let restarted = recorder.snapshot().instances.get("tab").cloned().unwrap();
         assert_eq!(restarted.started_at_ms, Some(restart_at));
         assert_eq!(restarted.accumulated_ms, 3_500);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 自动重连会反复 Running→Error→Connected：运行时间必须持续累加，
+    /// 不能因多次断连把之前累计的时长覆盖掉（用户 2026-12-07 明确要求）。
+    #[test]
+    fn runtime_accumulates_across_auto_reconnects() {
+        let dir = temp_dir();
+        let clock = Arc::new(AtomicI64::new(1_700_000_000_000));
+        let recorder = recorder_with_clock(dir.join(RUNTIME_FILE), clock.clone());
+
+        // 第一段：运行 2s 后平台断开（Error）。
+        recorder.record_status(&status("tab", ConnState::Running, "转发中"));
+        clock.store(1_700_000_002_000, Ordering::Relaxed);
+        recorder.record_status(&status("tab", ConnState::Error, "服务器端已经断开"));
+        assert_eq!(
+            recorder.snapshot().instances["tab"].accumulated_ms,
+            2_000
+        );
+
+        // 自动重连：新起点，再运行 3s 后第二次断开。
+        clock.store(1_700_000_010_000, Ordering::Relaxed);
+        recorder.record_status(&status("tab", ConnState::Connected, "自动重连成功"));
+        clock.store(1_700_000_013_000, Ordering::Relaxed);
+        recorder.record_status(&status("tab", ConnState::Error, "服务器端已经断开"));
+        let snap = recorder.snapshot();
+        assert_eq!(
+            snap.instances["tab"].accumulated_ms,
+            5_000,
+            "两次断连的运行时间应累加（2s+3s），不能覆盖为 3s"
+        );
+
+        // 再次重连后，累计时长仍在（前端据此还原，运行时间不重置）。
+        clock.store(1_700_000_020_000, Ordering::Relaxed);
+        recorder.record_status(&status("tab", ConnState::Connected, "自动重连成功"));
+        let snap = recorder.snapshot();
+        assert_eq!(snap.instances["tab"].accumulated_ms, 5_000);
+        assert!(snap.instances["tab"].started_at_ms.is_some());
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -279,6 +279,95 @@ describe("桥接层复用落盘时钟主动刷新", () => {
     expect(bridge.appState.systemEventsByTab[tabId]).toBeUndefined();
   });
 
+  it("运行→断连→自动重连整段序列后，运行时间不归零", async () => {
+    const bridge = await setupBridge();
+    const tabId = bridge.appState.addTab("TCP");
+    bridge.markWired(tabId);
+    const task = makeTask(tabId);
+    const { tick } = mountTask(task);
+    const now = Date.now();
+    const runStart = now - 125_000;
+
+    // ① 运行中：起点 T0，累计 0。
+    H.invoke.mockReset();
+    H.invoke.mockResolvedValue({
+      code: 0,
+      data: [{ ...backendStatus(tabId, "转发中"), started_at_ms: runStart, accumulated_ms: 0 }],
+      message: "",
+    });
+    tick();
+    await flush();
+    console.log(
+      "[PROBE1] " +
+        JSON.stringify({
+          startedAt: task.startedAt,
+          acc: bridge.appState.accumulatedByTab[tabId],
+          started: bridge.appState.startedAtByTab[tabId],
+          running: task.running,
+        }),
+    );
+
+    // ② 平台断开：ERROR，累计冻结为 125s，起点清空。
+    H.invoke.mockReset();
+    H.invoke.mockResolvedValue({
+      code: 0,
+      data: [
+        {
+          ...backendStatus(tabId, "服务器端已经断开"),
+          state: "ERROR",
+          platform_connected: false,
+          terminal_listening: true,
+          started_at_ms: null,
+          accumulated_ms: 125_000,
+        },
+      ],
+      message: "",
+    });
+    tick();
+    await flush();
+    console.log(
+      "[PROBE2] " +
+        JSON.stringify({
+          startedAt: task.startedAt,
+          acc: bridge.appState.accumulatedByTab[tabId],
+          started: bridge.appState.startedAtByTab[tabId],
+          running: task.running,
+          frozen: bridge.appState.frozenUptimeByTab[tabId],
+        }),
+    );
+
+    // ③ 自动重连：新起点 T2（仅比现在早 3s），累计仍 125s。
+    const reconnectStart = Date.now() - 3_000;
+    H.invoke.mockReset();
+    H.invoke.mockResolvedValue({
+      code: 0,
+      data: [
+        {
+          ...backendStatus(tabId, "平台服务器已连接（自动重连）"),
+          started_at_ms: reconnectStart,
+          accumulated_ms: 125_000,
+        },
+      ],
+      message: "",
+    });
+    tick();
+    await flush();
+    console.log(
+      "[PROBE3] " +
+        JSON.stringify({
+          startedAt: task.startedAt,
+          acc: bridge.appState.accumulatedByTab[tabId],
+          started: bridge.appState.startedAtByTab[tabId],
+          running: task.running,
+          reconnectStart: reconnectStart,
+        }),
+    );
+
+    // 关键：startedAt 必须是「新起点 - 累计」，运行时间 = 125s + 本段 3s，不归零。
+    expect(task.startedAt).toBe(reconnectStart - 125_000);
+    expect(Date.now() - task.startedAt).toBeGreaterThanOrEqual(125_000);
+  });
+
   it("非 wired 或已停止的任务不拉取", async () => {
     const bridge = await setupBridge();
     const tabId = bridge.appState.addTab("TCP");
@@ -461,5 +550,77 @@ describe("桥接层复用落盘时钟主动刷新", () => {
     expect(task.charts!.mem!.slice(-1)[0]).toBe(128.5);
     // 采样只写数据，重绘由原型唯一的 1s 时钟统一触发。
     expect(renderCharts).not.toHaveBeenCalled();
+  });
+});
+
+/** 真实重连走的是 STATUS 事件推送（非 poll），这里直接驱动事件回调验证整段序列。 */
+describe("桥接层 STATUS 事件推送下的运行时间连续性", () => {
+  it("运行→平台 EOF→自动重连，task.startedAt 折算累计后不归零", async () => {
+    installGlobals();
+    H.intervals.length = 0; // 测试隔离：每个 describe 独立挂载 1s 时钟
+    // 用 mockImplementation 捕获 listen 的 STATUS 回调
+    H.listen.mockReset();
+    H.listen.mockImplementation(async (event: string, cb: (e: { payload: unknown }) => void) => {
+      if (event === "relay://status") (globalThis as any).__statusCb = cb;
+      return () => {};
+    });
+    H.invoke.mockReset();
+    H.invoke.mockResolvedValue({ code: 0, data: null, message: "" });
+    vi.resetModules();
+    const bridge = (await import("../prototypeBridge")).default;
+    const tabId = bridge.appState.addTab("TCP");
+    bridge.markWired(tabId);
+    const task = makeTask(tabId);
+    mountTask(task);
+
+    const cb = (globalThis as any).__statusCb as (e: { payload: unknown }) => void;
+    expect(typeof cb).toBe("function");
+    const now = Date.now();
+    const runStart = now - 125_000;
+    const push = (payload: unknown) => cb({ payload });
+
+    // ① 运行中
+    push({
+      instance_id: tabId,
+      state: "RUNNING",
+      platform_connected: true,
+      terminal_connected: true,
+      terminal_listening: true,
+      message: "转发中",
+      started_at_ms: runStart,
+      accumulated_ms: 0,
+    });
+    await flush();
+    expect(task.startedAt).toBe(runStart);
+
+    // ② 平台 EOF（真实重连链路：Error，累计冻结）
+    push({
+      instance_id: tabId,
+      state: "ERROR",
+      platform_connected: false,
+      terminal_connected: false,
+      terminal_listening: true,
+      message: "服务器端 … 已经断开",
+      started_at_ms: null,
+      accumulated_ms: 125_000,
+    });
+    await flush();
+
+    // ③ 自动重连（新起点 + 累计 125s）
+    const reconnectStart = Date.now() - 3_000;
+    push({
+      instance_id: tabId,
+      state: "CONNECTED",
+      platform_connected: true,
+      terminal_connected: false,
+      terminal_listening: true,
+      message: "平台服务器已连接（自动重连）",
+      started_at_ms: reconnectStart,
+      accumulated_ms: 125_000,
+    });
+    await flush();
+
+    expect(task.startedAt).toBe(reconnectStart - 125_000);
+    expect(Date.now() - task.startedAt).toBeGreaterThanOrEqual(125_000);
   });
 });
