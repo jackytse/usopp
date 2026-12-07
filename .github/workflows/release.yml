@@ -12,10 +12,11 @@
 #      若存在 .sig 更新包签名，则额外生成 latest.json / latest-beta.json
 #      上传到 updater-manifest tag（为将来切换「更新源 = GitHub」保留能力）。
 #
-# 应用内自动更新不走本流水线：tauri.conf.json 的 updater endpoints 指向 CNB，
-# 更新包签名与 latest.json 由 CNB tag 流水线生成并维护。本流水线只产出普通
-# 安装包，因此**无需配置更新签名密钥**（与 zoro 项目一致）：无 .sig 时
-# gh-publish.sh 跳过清单生成并正常成功结束。
+# 更新包签名与清单：三端构建必须拿到 TAURI_SIGNING_PRIVATE_KEY 产出 .sig，
+# gh-publish.sh 据此生成 latest.json / latest-beta.json 上传到 updater-manifest。
+# 缺少 .sig 时 publish job 直接失败，避免「Release 成功但没有清单」被漏掉。
+# 注意：tauri.conf.json 的 updater endpoints 目前仍指向 CNB；GitHub 清单是
+# 为「更新源 = GitHub」保留的镜像能力，切换端点即可生效。
 #
 # 产物架构：Linux amd64 / macOS arm64（macos-latest）/ Windows amd64。
 # macOS 沿用 tauri.conf.json 的 signingIdentity "-"（ad-hoc 签名），无需 Apple 证书。

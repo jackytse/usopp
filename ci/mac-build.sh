@@ -69,7 +69,7 @@ fi
 
 if [[ "$REF" == v* ]]; then
   if [[ "v$VERSION" != "$REF" ]]; then
-    echo "tag 与版本号不一致：tag=$REF，tauri.conf.json version=$VERSION。" >&2
+    echo "tag 与版本号不一致：tag=${REF}，tauri.conf.json version=${VERSION}。" >&2
     echo "请同步修改 src-tauri/tauri.conf.json 与 package.json 的 version 后重新打 tag。" >&2
     exit 1
   fi
@@ -127,7 +127,7 @@ DMG_DIR="$TARGET_ROOT/release/bundle/dmg"
 APP="$(ls -d "$APP_DIR"/*.app 2>/dev/null | head -1 || true)"
 DMG="$(ls "$DMG_DIR"/*.dmg 2>/dev/null | head -1 || true)"
 if [[ -z "$APP" || -z "$DMG" ]]; then
-  echo "未找到 .app 或 .dmg 产物（$APP_DIR / $DMG_DIR）" >&2
+  echo "未找到 .app 或 .dmg 产物（${APP_DIR} / ${DMG_DIR}）" >&2
   exit 1
 fi
 echo "产物: $APP"
@@ -174,7 +174,7 @@ if [[ -n "$UPDATER_TAR" ]]; then
   tar -xzf "$UPDATER_TAR" -C "$TAR_VERIFY_DIR"
   codesign --verify --strict "$TAR_VERIFY_DIR"/*.app >/dev/null
   rm -rf "$TAR_VERIFY_DIR"
-  echo "✓ 热更新包内 .app 签名有效（$UPDATER_TAR）"
+  echo "✓ 热更新包内 .app 签名有效（${UPDATER_TAR}）"
 else
   echo "WARN: 未找到 usopp.app.tar.gz，应用内更新将无 macOS 条目" >&2
 fi

@@ -13,9 +13,10 @@
 #     在三个 build job 完成后统一调用，只负责把安装包传到 GitHub Release。
 #     构建脚本本身不感知 GitHub。
 #
-# 兼容保留：若三端产物里确实带了 .sig（例如将来切换更新源到 GitHub），
-# 仍会顺带生成清单并上传到 updater-manifest；没有 .sig 则跳过该步，
-# 「无签名」不影响版本 Release 发布成功。
+# 清单要求：三端必须产出 .sig（由 TAURI_SIGNING_PRIVATE_KEY 签名），
+# 本脚本据此生成 latest.json / latest-beta.json 并上传到 updater-manifest，
+# 使「更新源 = GitHub」可用。缺少 .sig 视为发布失败——静默跳过会掩盖
+# secret 漏配或签名产物收集失败，造成「Release 成功但无清单」的假象。
 #
 # 用法（在仓库根目录、GitHub Actions 环境）：
 #   bash ci/gh-publish.sh <版本tag> [stable|beta]
@@ -83,12 +84,13 @@ for sig in "$ASSET_ROOT"/*.sig; do
   ARGS+=(--platform "$platform" --url "$DOWNLOAD_BASE/$name" --signature "@$sig")
 done
 if [[ ${#ARGS[@]} -eq 0 ]]; then
-  # 与 zoro 项目一致：GitHub 流水线只产出普通安装包，应用内更新走 CNB
-  # （tauri.conf.json 的 updater endpoints 指向 CNB，签名与清单由 CNB 生成）。
-  # 没有 .sig 时跳过清单生成，安装包上传已完成，发布仍算成功。
-  echo "未找到 .sig 更新包签名：跳过 GitHub 更新清单生成（应用内更新继续走 CNB）"
-  echo "✓ 发布完成: $TAG（安装包已上传，无更新清单）"
-  exit 0
+  # 没有 .sig 说明三端构建未拿到 TAURI_SIGNING_PRIVATE_KEY（或签名产物收集失败）。
+  # 此时若静默成功，就会出现「Release 显示成功但 updater-manifest 没有清单」的
+  # 假象，排查成本很高。直接失败让 CI 变红，逼出根因。
+  echo "✗ 未找到任何 .sig 更新包签名，无法生成 GitHub 更新清单。" >&2
+  echo "  请检查 Repository Secrets：TAURI_SIGNING_PRIVATE_KEY 是否配置、" >&2
+  echo "  以及构建日志中是否出现「检测到签名密钥，开启应用内更新产物」。" >&2
+  exit 1
 fi
 
 MANIFEST="latest.json"

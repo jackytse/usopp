@@ -54,7 +54,7 @@ fi
 
 if [[ "$REF" == v* ]]; then
   if [[ "v$VERSION" != "$REF" ]]; then
-    echo "tag 与版本号不一致：tag=$REF，tauri.conf.json version=$VERSION。" >&2
+    echo "tag 与版本号不一致：tag=${REF}，tauri.conf.json version=${VERSION}。" >&2
     echo "请同步修改 src-tauri/tauri.conf.json 与 package.json 的 version 后重新打 tag。" >&2
     exit 1
   fi
@@ -113,7 +113,7 @@ fi
 DEB_DIR="$TARGET_ROOT/release/bundle/deb"
 DEB="$(ls "$DEB_DIR"/*.deb 2>/dev/null | head -1 || true)"
 if [[ -z "$DEB" ]]; then
-  echo "未找到 deb 产物（查找目录: $DEB_DIR）" >&2
+  echo "未找到 deb 产物（查找目录: ${DEB_DIR}）" >&2
   exit 1
 fi
 echo "产物: $DEB"
