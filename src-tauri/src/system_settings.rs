@@ -3,9 +3,16 @@
 //! 前端只发送意图，平台差异全部收敛在此模块；非 Windows 的防休眠为空实现，
 //! 保证设置保存流程在所有平台都返回成功，不阻断转发功能。
 
+// Ordering / AtomicBool / thread 仅用于 Windows 防休眠心跳线程；
+// 非 Windows 下 apply_windows 整段不参与编译，故一并条件编译，避免 unused 警告。
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+#[cfg(windows)]
+use std::sync::Arc;
+use std::sync::Mutex;
+#[cfg(windows)]
+use std::thread;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, Runtime};
@@ -19,6 +26,7 @@ pub const SLEEP_HEARTBEAT: Duration = Duration::from_secs(30);
 /// 受 Tauri 管理的防休眠状态；持有心跳线程句柄，保证幂等启停。
 pub struct SleepInhibitor {
     handle: Mutex<Option<JoinHandle<()>>>,
+    #[cfg(windows)]
     stop: Arc<AtomicBool>,
 }
 
@@ -26,6 +34,7 @@ impl Default for SleepInhibitor {
     fn default() -> Self {
         Self {
             handle: Mutex::new(None),
+            #[cfg(windows)]
             stop: Arc::new(AtomicBool::new(false)),
         }
     }

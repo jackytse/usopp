@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::OwnedWriteHalf;
@@ -110,6 +110,10 @@ pub struct TcpRelay {
     tasks: Arc<Mutex<Vec<AbortHandle>>>,
     platform_active: Arc<AtomicBool>,
     listening: Arc<AtomicBool>,
+    /// 平台连接建立时刻与最后一次数据活动时刻，用于断连时输出存活/空闲时长，
+    /// 判断是否为对端空闲超时（诊断日志可读信息，不参与任何控制流）。
+    platform_connected_at: Arc<Mutex<Option<Instant>>>,
+    platform_last_activity: Arc<Mutex<Option<Instant>>>,
     /// 每任务独立诊断日志：{app_config_dir}/logs/tcp-{instance_id}.log
     diag: RelayDiagLog,
 }
@@ -121,18 +125,39 @@ impl TcpRelay {
         let terminal_writer: TcpWriterHandle = Arc::new(tokio::sync::Mutex::new(None));
         let (platform_tx, mut platform_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let (terminal_tx, mut terminal_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        // 诊断用时间戳：连接时刻与最后活动时刻，spawn 的任务与 Self 共享同一份。
+        let connected_at: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+        let last_activity: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
 
         // 两条长驻写入任务：手动发送与转发都通过 channel 汇入，避免多处同时持有写半流。
         let writer = platform_writer.clone();
         let writer_ctx = ctx.clone();
         let platform_writer_diag = diag.clone();
+        let platform_connected_at = connected_at.clone();
         tokio::spawn(async move {
+            // 平台写半流已释放（断连后）时数据会被静默丢弃；节流记录首条与每 100 条，
+            // 避免用户看到「连接中但无数据」却查不到任何线索。
+            let mut dropped = 0u64;
             while let Some(bytes) = platform_rx.recv().await {
                 let mut guard = writer.lock().await;
+                if guard.is_none() {
+                    dropped += 1;
+                    if dropped == 1 || dropped % 100 == 0 {
+                        platform_writer_diag.warn(&format!(
+                            "PLATFORM_WRITE_DROPPED bytes={bytes_len} dropped_total={dropped} (no writer)",
+                            bytes_len = bytes.len()
+                        ));
+                    }
+                    continue;
+                }
                 if let Some(stream) = guard.as_mut() {
                     if let Err(err) = stream.write_all(&bytes).await {
+                        let age_ms = lock_mutex(&platform_connected_at)
+                            .map(|v| v.elapsed())
+                            .map(|d| d.as_millis())
+                            .unwrap_or(0);
                         platform_writer_diag.error(&format!(
-                            "PLATFORM_WRITE_FAIL bytes={} err={err} raw={:?}",
+                            "PLATFORM_WRITE_FAIL bytes={} err={err} raw={:?} age_ms={age_ms}",
                             bytes.len(),
                             err.raw_os_error()
                         ));
@@ -192,6 +217,8 @@ impl TcpRelay {
             tasks: Arc::new(Mutex::new(Vec::new())),
             platform_active: Arc::new(AtomicBool::new(false)),
             listening: Arc::new(AtomicBool::new(false)),
+            platform_connected_at: connected_at,
+            platform_last_activity: last_activity,
             diag,
         }
     }
@@ -203,13 +230,25 @@ impl TcpRelay {
         ctx: &RelayContext,
     ) -> Result<(), RelayError> {
         if let Some(handle) = lock_mutex(&self.platform_reader).take() {
+            // 重复 connect 会无声 abort 旧 reader——这是「连接自动断开」的嫌疑路径之一。
+            // 记录旧连接存活时长，便于区分「用户重连」与「内部重复调用顶掉连接」。
+            let old_age = lock_mutex(&self.platform_connected_at)
+                .map(|started| started.elapsed())
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            self.diag.warn(&format!(
+                "CONNECT_SUPERSEDE old_age_ms={old_age} (old reader aborted)"
+            ));
             handle.abort();
         }
+        let was_active = self.platform_active.load(Ordering::Relaxed);
         *self.platform_writer.lock().await = None;
         self.platform_active.store(false, Ordering::Relaxed);
+        *lock_mutex(&self.platform_connected_at) = None;
+        *lock_mutex(&self.platform_last_activity) = None;
         self.diag.info(&format!(
-            "CONNECT_BEGIN target={}:{}",
-            cfg.platform_ip, cfg.platform_port
+            "CONNECT_BEGIN target={}:{} was_active={}",
+            cfg.platform_ip, cfg.platform_port, was_active
         ));
 
         let addr = resolve_socket_addr(&cfg.platform_ip, cfg.platform_port, &ctx.instance_id).await?;
@@ -233,6 +272,9 @@ impl TcpRelay {
         let (mut reader, writer) = stream.into_split();
         *self.platform_writer.lock().await = Some(writer);
         self.platform_active.store(true, Ordering::Relaxed);
+        let now = Instant::now();
+        *lock_mutex(&self.platform_connected_at) = Some(now);
+        *lock_mutex(&self.platform_last_activity) = Some(now);
         self.cfg = cfg;
 
         let reader_ctx = ctx.clone();
@@ -241,8 +283,22 @@ impl TcpRelay {
         // 继续写进已死的 socket，Windows 上反复刷 os error 10053（WSAECONNABORTED）。
         let platform_active = self.platform_active.clone();
         let platform_writer = self.platform_writer.clone();
+        let platform_connected_at = self.platform_connected_at.clone();
+        let platform_last_activity = self.platform_last_activity.clone();
         let reader_diag = self.diag.clone();
         let task = tokio::spawn(async move {
+            // 断连诊断：存活时长与最后一次读活动距今时长，用于识别对端空闲超时。
+            let link_stats = || {
+                let age = lock_mutex(&platform_connected_at)
+                    .map(|v| v.elapsed())
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                let idle = lock_mutex(&platform_last_activity)
+                    .map(|v| v.elapsed())
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                (age, idle)
+            };
             let mut buffer = vec![0u8; 65_536];
             // TCP 字节流按 808 帧边界拆帧：转发仍发原始读取块，显示事件按完整帧逐条上报。
             let mut splitter = FrameSplitter::new();
@@ -256,7 +312,10 @@ impl TcpRelay {
                                 &pending,
                             ));
                         }
-                        reader_diag.warn("PLATFORM_EOF platform link closed by peer");
+                        let (age_ms, idle_ms) = link_stats();
+                        reader_diag.warn(&format!(
+                            "PLATFORM_EOF peer_closed age_ms={age_ms} idle_ms={idle_ms}"
+                        ));
                         // EOF 没有 io::Error，os_error 记 None；变更前状态必须在 update_status 前取。
                         let prev = capture_prev(&reader_ctx);
                         clear_platform_link(&platform_active, &platform_writer).await;
@@ -280,6 +339,7 @@ impl TcpRelay {
                         break;
                     }
                     Ok(size) => {
+                        *lock_mutex(&platform_last_activity) = Some(Instant::now());
                         let bytes = buffer[..size].to_vec();
                         for frame in splitter.push(&bytes) {
                             reader_ctx.sink.emit_data(RelayDataEvent::new(
@@ -293,8 +353,9 @@ impl TcpRelay {
                         }
                     }
                     Err(err) => {
+                        let (age_ms, idle_ms) = link_stats();
                         reader_diag.error(&format!(
-                            "PLATFORM_READ_ERROR err={err} raw={:?}",
+                            "PLATFORM_READ_ERROR err={err} raw={:?} age_ms={age_ms} idle_ms={idle_ms}",
                             err.raw_os_error()
                         ));
                         let prev = capture_prev(&reader_ctx);
@@ -533,7 +594,14 @@ impl TcpRelay {
     }
 
     pub fn disconnect_platform(&self, ctx: &RelayContext) {
-        self.diag.info("PLATFORM_DISCONNECT_USER");
+        let age_ms = lock_mutex(&self.platform_connected_at)
+            .map(|v| v.elapsed().as_millis())
+            .unwrap_or(0);
+        self.diag.info(&format!(
+            "PLATFORM_DISCONNECT_USER age_ms={age_ms} (explicit stop)"
+        ));
+        *lock_mutex(&self.platform_connected_at) = None;
+        *lock_mutex(&self.platform_last_activity) = None;
         // source=user：与被动异常区分，便于排查「用户主动停止」不是故障。
         // prev 必须在任何状态变更前取；emit 放到 update_status 之后，next 才是真实终态。
         let prev = capture_prev(ctx);
@@ -666,6 +734,14 @@ impl TcpRelay {
 
 impl Drop for TcpRelay {
     fn drop(&mut self) {
+        // 实例被回收会无声 abort 所有任务（含平台 reader），不会有 EOF/读错误日志。
+        // 这是「连接自动断开却查不到原因」的高嫌疑路径，必须留痕。
+        let age_ms = lock_mutex(&self.platform_connected_at)
+            .map(|v| v.elapsed().as_millis())
+            .unwrap_or(0);
+        self.diag.warn(&format!(
+            "INSTANCE_DROP_ABORT platform_age_ms={age_ms} (tasks aborted, no EOF)"
+        ));
         // source=system：实例被回收时任务被动中止，区别于用户显式停止。
         let prev = capture_prev(&self.ctx);
         emit_tcp_anomaly(

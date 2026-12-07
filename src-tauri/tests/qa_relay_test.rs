@@ -519,3 +519,67 @@ async fn qa_platform_passive_drop_clears_active_and_writer() {
     relay.stop(&ctx).await;
     platform_task.abort();
 }
+
+/// 诊断日志增强的回归：平台被动断开应写入带 age_ms/idle_ms 的 PLATFORM_EOF，
+/// 便于定位「对端空闲超时」导致的自动断开（用户 2026-12-07 报告场景）。
+#[tokio::test]
+async fn qa_diag_log_records_platform_eof_with_timing() {
+    let instance_id = format!("qa-diag-eof-{}", std::process::id());
+    let log_dir = std::env::temp_dir();
+    let log_path = log_dir
+        .join("logs")
+        .join(format!("tcp-{instance_id}.log"));
+    let _ = std::fs::remove_file(&log_path);
+
+    let platform_listener = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("绑定平台端口应成功");
+    let platform_port = platform_listener
+        .local_addr()
+        .expect("读取平台端口应成功")
+        .port();
+    let platform_task = tokio::spawn(async move {
+        let (_socket, _) = platform_listener.accept().expect("接受平台连接应成功");
+        // 立即 drop 制造被动 EOF。
+    });
+
+    let cfg = TcpConfig {
+        platform_ip: "127.0.0.1".to_string(),
+        platform_url: String::new(),
+        platform_port,
+        local_listen_port: 0,
+        forward_enabled: true,
+        hex_display: false,
+    };
+    let tab = TabMeta::new(instance_id.clone(), "诊断日志".to_string(), RelayMode::Tcp);
+    let mut instance = RelayInstance::new(&tab, EventSink::null(), log_dir);
+    instance.start_tcp(cfg).await.expect("连接平台应成功");
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let status = instance.status();
+            if !status.platform_connected && status.state == ConnState::Error {
+                break;
+            }
+            drop(status);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("平台断开应上报 ERROR");
+
+    // 诊断日志立即刷盘（不缓冲），此处可直接读取。
+    let content = std::fs::read_to_string(&log_path).expect("诊断日志应已写入");
+    assert!(content.contains("CONNECT_OK"), "应记录连接建立: {content}");
+    assert!(
+        content.contains("PLATFORM_EOF"),
+        "应记录平台被动断开: {content}"
+    );
+    assert!(
+        content.contains("age_ms=") && content.contains("idle_ms="),
+        "PLATFORM_EOF 应携带存活/空闲时长以判断空闲超时: {content}"
+    );
+
+    instance.stop().await;
+    platform_task.abort();
+    let _ = std::fs::remove_file(&log_path);
+}

@@ -178,6 +178,10 @@ function setupWindowsWindowControls(): void {
   const style = document.createElement("style");
   style.setAttribute(WIN_CONTROLS_MARKER, "");
   style.textContent = [
+    // Overlay 标题栏让 WebView 顶到窗口边缘，系统只在左右下三边画 DWM 灰边，
+    // 顶部缺边框显得不一致。用 inset box-shadow 在内容四边补一圈浅灰细线，
+    // 不占布局、不影响点击，左右下与系统边框贴合，顶部补齐，视觉四边统一。
+    ".window { box-shadow: inset 0 0 0 1px #d0d4da; }",
     ".titlebar { padding-right: 0 !important; }",
     ".win-controls { display: flex; align-self: stretch; align-items: stretch; }",
     ".win-controls .win-sep { width: 1px; height: 18px; align-self: center; margin-right: 6px; background: #e2e8f0; }",
