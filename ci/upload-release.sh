@@ -34,8 +34,17 @@
 #     https://cnb.cool/jackytse/usopp/-/releases/download/updater-manifest/latest-beta.json（预发布）。
 #     每次发版覆盖同名附件即完成清单更新，客户端端点永不变化
 #     （releases/download 附件地址匿名可下载）。
-#     三平台流水线并行，谁最后完成谁写入最全的清单；单平台失败时清单里
-#     缺该平台条目，对应平台用户表现为「无更新」，不影响其他平台升级。
+#   - 三平台流水线并行，但先 finalize 的平台**不能**用残缺清单覆盖线上：
+#     覆盖上传前统一经过 ci/build-manifest.mjs 的「发布关卡」——候选必须
+#     覆盖全部期望平台且版本不低于线上，否则只打 WARN 并保留线上完整清单。
+#     旧实现误以为「缺平台 = 该平台无更新、不影响其他平台」，实测 Tauri
+#     updater 在当前平台没有条目时会直接报错；关卡修复的正是这个中间态。
+#     与 GitHub 侧共用同一脚本，逻辑不会漂移（详见 docs/11-updater-manifest-gate.md）。
+#
+# 环境变量：
+#   EXPECTED_PLATFORMS  逗号分隔的期望平台集合，默认
+#                       darwin-aarch64,windows-x86_64,linux-x86_64；
+#                       仅供将来有意下架某平台时覆盖，日常无需设置。
 set -euo pipefail
 
 API_BASE="${CNB_API_ENDPOINT:-https://api.cnb.cool}"
@@ -46,6 +55,14 @@ TAG="${CNB_BRANCH:?缺少 CNB_BRANCH（tag_push 事件下即 tag 名）}"
 AUTH_HEADER="Authorization: Bearer ${CNB_TOKEN:?缺少 CNB_TOKEN（流水线内置，本地调试请自行导出）}"
 # OpenAPI 要求显式 JSON Accept，缺失时会返回 406
 ACCEPT_HEADER="Accept: application/json"
+
+# 共用发布关卡脚本目录：Windows git-bash 下 node.exe 是原生程序，需把 POSIX
+# 路径转成 C:/ 形式（cygpath 只在 git-bash 存在，Linux/mac 上自动跳过）
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+command -v cygpath >/dev/null 2>&1 && SCRIPT_DIR="$(cygpath -m "$SCRIPT_DIR")"
+MANIFEST_SCRIPT="$SCRIPT_DIR/build-manifest.mjs"
+# 显式给出默认平台顺序，允许 CI 用 EXPECTED_PLATFORMS 覆盖（如将来下架某端）
+export EXPECTED_PLATFORMS="${EXPECTED_PLATFORMS:-darwin-aarch64,windows-x86_64,linux-x86_64}"
 
 RELEASE_API="$API_BASE/$REPO_SLUG/-/releases"
 
@@ -178,7 +195,7 @@ finalize_updater_manifest() {
   local sig_assets
   code="$(curl -s --retry 5 --retry-all-errors --retry-delay 2 -o "$RESP_FILE" -w '%{http_code}' -H "$AUTH_HEADER" -H "$ACCEPT_HEADER" "$RELEASE_API/$RELEASE_ID")"
   if [[ ! "$code" =~ ^2 ]]; then
-    echo "WARN: finalize 跳过（读取 release 附件列表失败 HTTP $code）" >&2
+    echo "WARN: finalize 跳过（读取 release 附件列表失败 HTTP ${code}）" >&2
     rm -rf "$SIG_DIR"; return 0
   fi
   node -e '
@@ -210,52 +227,90 @@ finalize_updater_manifest() {
   #   - 预发布 tag（含连字符，如 v0.1.6-beta.1）：只写预发布清单，
   #     避免预发布版本污染正式版通道。
   local OUT="$SIG_DIR/release-meta.json"
-  node -e '
-    const fs = require("fs");
-    const dir = process.argv[1], tag = process.argv[2], slug = process.argv[3];
-    const base = "https://cnb.cool/" + slug + "/-/releases/download/" + tag;
-    // 只下载过 .sig 签名，包本体不在临时目录——所以从签名文件名反推包名
-    // （tauri 的签名文件就是包文件名 + ".sig"），再按平台后缀归类
-    const sigs = fs.readdirSync(dir).filter((f) => f.endsWith(".sig"));
-    // Linux 唯一支持应用内更新的 bundle 是 AppImage；mac 是 .app.tar.gz；
-    // Windows 是 NSIS setup.exe（msi 面向企业部署，不进更新链路）
-    const candidates = [
-      ["linux-x86_64", ".AppImage"],
-      ["darwin-aarch64", ".app.tar.gz"],
-      ["windows-x86_64", "-setup.exe"],
-    ];
-    const platforms = {};
-    for (const [platform, suffix] of candidates) {
-      // 包名 = 签名文件名去掉 .sig 后缀；防前缀混淆取最长匹配
-      const pkg = sigs
-        .map((s) => s.slice(0, -".sig".length))
-        .filter((n) => n.endsWith(suffix))
-        .sort((a, b) => b.length - a.length)[0];
-      if (pkg) platforms[platform] = {
-        signature: fs.readFileSync(dir + "/" + pkg + ".sig", "utf8").trim(),
-        url: base + "/" + pkg,
-      };
-    }
-    const version = tag.replace(/^v/, "");
-    const meta = {
-      version,
-      notes: "usopp " + tag,
-      pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-      platforms,
-    };
-    fs.writeFileSync(dir + "/release-meta.json", JSON.stringify(meta, null, 2));
-    console.log(JSON.stringify(meta.platforms, null, 2));
-  ' "$SIG_DIR" "$TAG" "$REPO_SLUG" || {
+  # 与 GitHub 侧共用 ci/build-manifest.mjs：平台识别 / URL 生成 / 关卡规则
+  # 只在一处维护；URL 统一写 cnb.cool 域名（附件匿名可下载）。
+  if ! node "$MANIFEST_SCRIPT" assemble \
+      --sigs-dir "$SIG_DIR" --tag "$TAG" --url-mode cnb --repo-slug "$REPO_SLUG" --out "$OUT"; then
     echo "WARN: finalize 跳过（更新清单组装失败）" >&2
     rm -rf "$SIG_DIR"; return 0
-  }
-
+  fi
   if [[ "$(node -p "Object.keys(JSON.parse(require('fs').readFileSync('$OUT')).platforms).length")" -eq 0 ]]; then
     echo "WARN: finalize 跳过（无任何平台更新包，通常意味着签名密钥 usopp.yaml 未配置或打包失败）" >&2
     rm -rf "$SIG_DIR"; return 0
   fi
 
-  # ---- 4.3 覆盖上传到固定 tag「updater-manifest」的 Release ----
+  # ---- 4.3 发布关卡：完整性 + 版本单调（线上清单匿名可下载） ----
+  # 分别取两个通道的线上清单做比较。下载失败（非 404）一律保守跳过，
+  # 避免网络抖动时用候选清单贸然覆盖一份可能更新的线上清单。
+  local MANIFEST_BASE="https://cnb.cool/$REPO_SLUG/-/releases/download/updater-manifest"
+  local FETCH_STATE="absent" FETCH_FILE=""
+  fetch_current_manifest() {
+    local name="$1" dest="$SIG_DIR/current-$1" http
+    FETCH_FILE="$dest"
+    http="$(curl -sL --retry 3 --retry-all-errors --retry-delay 2 -o "$dest" -w '%{http_code}' \
+      "$MANIFEST_BASE/$name" || true)"
+    if [[ "$http" == "200" ]] && node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$dest" 2>/dev/null; then
+      FETCH_STATE="ok"
+    elif [[ "$http" == "404" ]]; then
+      FETCH_STATE="absent"
+    else
+      FETCH_STATE="error"
+    fi
+  }
+
+  fetch_current_manifest "latest.json"
+  local STATE_STABLE="$FETCH_STATE" FILE_STABLE="$FETCH_FILE"
+  fetch_current_manifest "latest-beta.json"
+  local STATE_BETA="$FETCH_STATE" FILE_BETA="$FETCH_FILE"
+
+  if [[ "$STATE_STABLE" == "error" || "$STATE_BETA" == "error" ]]; then
+    echo "WARN: finalize 跳过（读取线上清单失败：stable=${STATE_STABLE} beta=${STATE_BETA}，保守不覆盖）" >&2
+    rm -rf "$SIG_DIR"; return 0
+  fi
+
+  # gate 退出码：0 = 允许发布，10 = 策略拒绝，其它 = 脚本错误
+  gate_candidate() {
+    if [[ "$1" == "ok" ]]; then
+      node "$MANIFEST_SCRIPT" gate --candidate "$OUT" --current "$2" --tag "$TAG"
+    else
+      node "$MANIFEST_SCRIPT" gate --candidate "$OUT" --tag "$TAG"
+    fi
+  }
+
+  local IS_PRERELEASE="false" PASS_STABLE="false" PASS_BETA="false" rc=0
+  [[ "$TAG" == *-* ]] && IS_PRERELEASE="true"
+
+  if [[ "$IS_PRERELEASE" == "true" ]]; then
+    echo "INFO: 预发布 tag，stable 通道不参与发布"
+  elif gate_candidate "$STATE_STABLE" "$FILE_STABLE"; then
+    PASS_STABLE="true"
+  else
+    rc=$?
+    if [[ "$rc" -ne 10 ]]; then
+      echo "WARN: finalize 跳过（stable 关卡脚本错误，exit=${rc}）" >&2
+      rm -rf "$SIG_DIR"; return 0
+    fi
+    echo "INFO: stable 通道未通过发布关卡，保留线上清单（tag=${TAG}）"
+  fi
+
+  if gate_candidate "$STATE_BETA" "$FILE_BETA"; then
+    PASS_BETA="true"
+  else
+    rc=$?
+    if [[ "$rc" -ne 10 ]]; then
+      echo "WARN: finalize 跳过（beta 关卡脚本错误，exit=${rc}）" >&2
+      rm -rf "$SIG_DIR"; return 0
+    fi
+    echo "INFO: beta 通道未通过发布关卡，保留线上清单（tag=${TAG}）"
+  fi
+
+  # 两个通道都没通过 → 完全不碰线上清单（残缺清单绝不发布）
+  if [[ "$PASS_STABLE" == "false" && "$PASS_BETA" == "false" ]]; then
+    echo "WARN: finalize 结束——无通道通过发布关卡，线上清单保持原样（tag=${TAG}）" >&2
+    rm -rf "$SIG_DIR"; return 0
+  fi
+
+  # ---- 4.4 覆盖上传到固定 tag「updater-manifest」的 Release ----
   # 清单附件化（参考 zoro 热更新链路）：固定 tag 的 Release 充当「latest」
   # 角色，每次发版 overwrite 上传同名附件；客户端端点
   # /-/releases/download/updater-manifest/<清单名> 永不变化且匿名可下载。
@@ -295,32 +350,38 @@ finalize_updater_manifest() {
       -H "$AUTH_HEADER" -H "$ACCEPT_HEADER" -H "Content-Type: application/json" \
       -d "$body" "$RELEASE_API")"
     if [[ ! "$code" =~ ^2 ]]; then
-      echo "WARN: finalize 跳过（创建 updater-manifest release 失败 HTTP $code）" >&2
+      echo "WARN: finalize 跳过（创建 updater-manifest release 失败 HTTP ${code}）" >&2
       cat "$RESP_FILE" >&2 || true
       rm -rf "$SIG_DIR"; return 0
     fi
     RELEASE_ID="$(node -p "JSON.parse(require('fs').readFileSync('$RESP_FILE')).id")"
     echo "✓ updater-manifest release 已创建（id=${RELEASE_ID}）"
   else
-    echo "WARN: finalize 跳过（查询 updater-manifest release 失败 HTTP $code）" >&2
+    echo "WARN: finalize 跳过（查询 updater-manifest release 失败 HTTP ${code}）" >&2
     rm -rf "$SIG_DIR"; return 0
   fi
 
   # overwrite=true：同名附件覆盖（upload_asset 内部已处理），重跑流水线幂等。
-  # 注意附件名必须叫 latest.json / latest-beta.json（客户端端点固定），
-  # 先 cp 成目标名字再上传
-  if [[ "$TAG" == *-* ]]; then
-    cp "$OUT" "$SIG_DIR/latest-beta.json"
-    upload_asset "$SIG_DIR/latest-beta.json"
+  # 附件名必须叫 latest.json / latest-beta.json（客户端端点固定），先 cp 成目标名。
+  # 只上传通过关卡的通道——残缺清单绝不覆盖线上完整清单。
+  if [[ "$IS_PRERELEASE" == "true" ]]; then
+    if [[ "$PASS_BETA" == "true" ]]; then
+      cp "$OUT" "$SIG_DIR/latest-beta.json"
+      upload_asset "$SIG_DIR/latest-beta.json"
+    fi
     echo "（预发布 tag：正式通道清单保持不变）"
   else
-    cp "$OUT" "$SIG_DIR/latest.json"
-    upload_asset "$SIG_DIR/latest.json"
-    cp "$OUT" "$SIG_DIR/latest-beta.json"
-    upload_asset "$SIG_DIR/latest-beta.json"
+    if [[ "$PASS_STABLE" == "true" ]]; then
+      cp "$OUT" "$SIG_DIR/latest.json"
+      upload_asset "$SIG_DIR/latest.json"
+    fi
+    if [[ "$PASS_BETA" == "true" ]]; then
+      cp "$OUT" "$SIG_DIR/latest-beta.json"
+      upload_asset "$SIG_DIR/latest-beta.json"
+    fi
   fi
 
-  echo "✓ 更新清单已发布:"
+  echo "✓ 更新清单已发布（仅通过关卡的通道）:"
   echo "    正式版: https://cnb.cool/$REPO_SLUG/-/releases/download/updater-manifest/latest.json"
   echo "    预发布: https://cnb.cool/$REPO_SLUG/-/releases/download/updater-manifest/latest-beta.json"
   rm -rf "$SIG_DIR"
